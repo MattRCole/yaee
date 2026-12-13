@@ -175,6 +175,7 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 		FoldDirection:  make([]sphere.Vec, n),
 		Uplift:         make([]float64, n),
 		Trench:         make([]float64, n),
+		CollisionTrace: make([][]model.CollisionTrace, n),
 	}
 	err := model.ParallelRange(ctx, n, func(lo, hi int) {
 		for i := lo; i < hi; i++ {
@@ -225,6 +226,7 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 				next.FoldDirection[i] = w.FoldDirection[s]
 				next.Uplift[i] = w.Uplift[s]
 				next.Trench[i] = w.Trench[s]
+				next.CollisionTrace[i] = append(next.CollisionTrace[i], w.CollisionTrace[s]...)
 				continue
 			}
 			a, b, c := corners[0], corners[1], corners[2]
@@ -273,6 +275,10 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 				}
 				next.OrogenyAge[i] = age / share
 			}
+			next.CollisionTrace[i] = resampleCollisionTrace(
+				w.CollisionTrace[a], w.CollisionTrace[b], w.CollisionTrace[c],
+				weights, w.PlateRotation[plate], q,
+			)
 		}
 	})
 	if err != nil {
@@ -295,6 +301,7 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 	w.FoldDirection = next.FoldDirection
 	w.Uplift = next.Uplift
 	w.Trench = next.Trench
+	w.CollisionTrace = next.CollisionTrace
 	clear(w.Subducted)
 	for k := range w.PlateRotation {
 		w.PlateRotation[k] = sphere.Identity()
@@ -302,6 +309,51 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 	w.PlateOceanAge = PlateOceanAges(w)
 	limitSpeeds(w) // step 5
 	return nil
+}
+
+// resampleCollisionTrace interpolates the sparse per-event collision
+// fields from the three corners used for the crust. The event identity
+// follows the crust rather than the plate number. This is additive to the
+// paper's Table 1 resampling (§6): §5 uses the local fold and orogeny data,
+// but those values alone describe only the latest mountain-building event.
+func resampleCollisionTrace(a, b, c []model.CollisionTrace, weights [3]float64, rotation sphere.Rotation, at sphere.Vec) []model.CollisionTrace {
+	sources := [3][]model.CollisionTrace{a, b, c}
+	var offsets [3]int
+	var out []model.CollisionTrace
+	for {
+		event := ^uint32(0)
+		found := false
+		for k, source := range sources {
+			if offsets[k] < len(source) && (!found || source[offsets[k]].Event < event) {
+				event = source[offsets[k]].Event
+				found = true
+			}
+		}
+		if !found {
+			return out
+		}
+		var influence, share float64
+		var fold sphere.Vec
+		for k, source := range sources {
+			if offsets[k] == len(source) || source[offsets[k]].Event != event {
+				continue
+			}
+			trace := source[offsets[k]]
+			offsets[k]++
+			influence += weights[k] * trace.Influence
+			if weights[k] > 0 {
+				share += weights[k]
+				fold = fold.Add(rotation.Apply(trace.FoldDirection).Scale(weights[k]))
+			}
+		}
+		if influence > 0 {
+			influence = min(1, influence)
+			if share > 0 {
+				fold = fold.Scale(1 / share).Tangent(at)
+			}
+			out = append(out, model.CollisionTrace{Event: event, Influence: influence, FoldDirection: fold})
+		}
+	}
 }
 
 // plateCaps returns a bounding cap for each plate, as the plate lay at

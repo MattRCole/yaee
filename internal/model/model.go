@@ -188,6 +188,35 @@ type World struct {
 	// RockType is RockIgneous, RockMetamorphic, or RockSedimentary once
 	// the rock type stage has run, and RockUnclassified before it.
 	RockType []uint8
+
+	// CollisionEvents holds one record for each continental terrane
+	// accreted in a collision. Indices are stable within this list and do
+	// not refer to plate numbers.
+	CollisionEvents []CollisionEvent
+
+	// CollisionTrace holds the collision influence carried by each
+	// sample's crust. Resample interpolates and rotates it with that crust.
+	CollisionTrace [][]CollisionTrace
+}
+
+// CollisionEvent records a terrane accretion at one collision (§4.2).
+// Its sample footprint is in CollisionTrace, keyed by this event's index.
+type CollisionEvent struct {
+	Time                 float64 // My since simulation start
+	Area                 float64 // km²
+	PeakSurge            float64 // km; CollisionCoefficient × Area before elevation limiting
+	InfluenceRadius      float64 // km
+	Centroid             sphere.Vec
+	ConvergenceDirection sphere.Vec // unit tangent, terrane-giving plate relative to recipient
+	ConvergenceSpeed     float64    // km/My at Centroid
+}
+
+// CollisionTrace records the local profile and fold direction for one
+// event at one sample.
+type CollisionTrace struct {
+	Event         uint32
+	Influence     float64 // dimensionless profile, in [0, 1]
+	FoldDirection sphere.Vec
 }
 
 // NewWorld returns a World over the mesh with every per-sample slice
@@ -212,6 +241,7 @@ func NewWorld(mesh *sphere.Mesh, params Params) *World {
 		Uplift:         make([]float64, n),
 		Trench:         make([]float64, n),
 		RockType:       make([]uint8, n),
+		CollisionTrace: make([][]CollisionTrace, n),
 	}
 }
 

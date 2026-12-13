@@ -55,6 +55,64 @@ type World struct {
 	// plate-motion section, as in files written before library version
 	// 1.2.0. Generate always provides it.
 	PlateMotions []PlateMotion
+
+	// CollisionHistory holds each accreted continental terrane's collision
+	// record and its surviving material-following footprint. It is empty
+	// when no continental terrane was accreted.
+	CollisionHistory []CollisionEvent
+}
+
+// CollisionEvent records one continental terrane accreted in a collision.
+// Events are ordered by occurrence; they have no plate-number identity.
+type CollisionEvent struct {
+	// Time is the time of collision since simulation start, in My.
+	// Range: 0 to Config.Duration.
+	Time float64
+
+	// Area is the terrane area at collision, in km². Range: greater than 0.
+	Area float64
+
+	// PeakSurge is CollisionCoefficient × Area before the elevation limit,
+	// in km. Range: at least 0.
+	PeakSurge float64
+
+	// InfluenceRadius is the collision's radius of influence, in km.
+	// Range: 0 to Config.CollisionDistance.
+	InfluenceRadius float64
+
+	// Centroid is the terrane's area-weighted unit-vector centroid at
+	// collision, in the axes of Positions. It is zero for a terrane that
+	// circles the sphere; otherwise it is a unit vector.
+	Centroid [3]float64
+
+	// ConvergenceDirection is the unit tangent vector at Centroid in the
+	// direction the terrane-giving plate moved relative to the recipient,
+	// or zero when that direction is undefined. It has no unit.
+	ConvergenceDirection [3]float64
+
+	// ConvergenceSpeed is the relative speed at Centroid, in km/My.
+	// Range: 0 to 2 × Config.MaxPlateSpeed.
+	ConvergenceSpeed float64
+
+	// Samples contains the surviving footprint of this collision, in
+	// ascending sample-number order. It may be empty if no footprint
+	// remains at the end of the simulation.
+	Samples []CollisionSample
+}
+
+// CollisionSample is one sample's contribution to a CollisionEvent.
+type CollisionSample struct {
+	// Sample is the sample number in World.Positions.
+	Sample int32
+
+	// Influence is the dimensionless collision-profile weight. It is
+	// greater than 0 and at most 1; resampling may interpolate it.
+	Influence float64
+
+	// FoldDirection is the collision fold vector at this sample, in the
+	// axes of World.Positions. It is tangent to the sphere and has length
+	// at most 1.
+	FoldDirection [3]float64
 }
 
 // PlateMotion is the final rigid rotation of one tectonic plate.

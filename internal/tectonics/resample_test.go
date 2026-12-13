@@ -73,6 +73,37 @@ func resample(t testing.TB, w *model.World, elapsed float64) {
 	}
 }
 
+func TestResampleCollisionTrace(t *testing.T) {
+	got := resampleCollisionTrace(
+		[]model.CollisionTrace{
+			{Event: 1, Influence: 0.5, FoldDirection: sphere.Vec{X: 1}},
+			{Event: 3, Influence: 1, FoldDirection: sphere.Vec{Y: 1}},
+		},
+		[]model.CollisionTrace{
+			{Event: 1, Influence: 0.25, FoldDirection: sphere.Vec{X: 1}},
+			{Event: 2, Influence: 0.5, FoldDirection: sphere.Vec{Y: 1}},
+		},
+		nil,
+		[3]float64{0.2, 0.3, 0.5},
+		sphere.Identity(),
+		sphere.Vec{Z: 1},
+	)
+	want := []model.CollisionTrace{
+		{Event: 1, Influence: 0.175, FoldDirection: sphere.Vec{X: 1}},
+		{Event: 2, Influence: 0.15, FoldDirection: sphere.Vec{Y: 1}},
+		{Event: 3, Influence: 0.2, FoldDirection: sphere.Vec{Y: 1}},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range got {
+		if got[i].Event != want[i].Event || math.Abs(got[i].Influence-want[i].Influence) > 1e-12 ||
+			got[i].FoldDirection.Sub(want[i].FoldDirection).Len() > 1e-12 {
+			t.Errorf("trace %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 // With every speed zero, resampling leaves every attribute of every
 // sample unchanged.
 func TestResampleAtRest(t *testing.T) {

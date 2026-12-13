@@ -340,8 +340,20 @@ func (s *Subduction) Pending() []Collision { return s.pending }
 // fastest sample would move faster than MaxPlateSpeed is lowered, and
 // World.PlateOceanAge is set from the samples.
 func (s *Subduction) Collide(w *model.World, events []Collision) (moved int) {
+	return s.CollideAt(w, events, 0)
+}
+
+// CollideAt is Collide with the time since simulation start in My. Along
+// with the paper's current orogeny age and fold direction (§4.2), it
+// records one material-following footprint per accreted terrane for
+// downstream relief generation (§5). The footprint is tracked separately
+// because Table 1's orogeny fields are overwritten by later events.
+func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64) (moved int) {
 	mesh := w.Mesh
 	n := len(mesh.Points)
+	if len(w.CollisionTrace) != n {
+		w.CollisionTrace = make([][]model.CollisionTrace, n)
+	}
 	if s.surge2 == nil {
 		s.surge2 = make([]float64, n)
 		s.surgeAt = make([]int32, n)
@@ -422,7 +434,23 @@ func (s *Subduction) Collide(w *model.World, events []Collision) (moved int) {
 		// Step 5.
 		for k, t := range moving {
 			r, tr := radius[k], &terranes[t]
-			if !(r > 0) || !(w.CollisionCoefficient*tr.Area > 0) {
+			relative := Velocity(w, int(from), tr.Centroid).Sub(Velocity(w, int(to), tr.Centroid))
+			speed := relative.Len()
+			var convergence sphere.Vec
+			if speed > 0 {
+				convergence = relative.Scale(1 / speed)
+			}
+			eventID := uint32(len(w.CollisionEvents))
+			w.CollisionEvents = append(w.CollisionEvents, model.CollisionEvent{
+				Time:                 time,
+				Area:                 tr.Area,
+				PeakSurge:            w.CollisionCoefficient * tr.Area,
+				InfluenceRadius:      r,
+				Centroid:             tr.Centroid,
+				ConvergenceDirection: convergence,
+				ConvergenceSpeed:     speed,
+			})
+			if !(r > 0) {
 				continue
 			}
 			var edge []int32
@@ -436,13 +464,22 @@ func (s *Subduction) Collide(w *model.World, events []Collision) (moved int) {
 			}
 			limit := kmToChord2(r, w.Radius)
 			rise := func(j int32) {
-				dz := CollisionSurge(w.Params, tr.Area, chordToKm(s.surge2[j], w.Radius), r)
+				d := chordToKm(s.surge2[j], w.Radius)
+				x := d / r
+				influence := (1 - x*x) * (1 - x*x)
+				fold := CollisionFold(mesh.Points[j], tr.Centroid)
+				w.CollisionTrace[j] = append(w.CollisionTrace[j], model.CollisionTrace{
+					Event:         eventID,
+					Influence:     influence,
+					FoldDirection: fold,
+				})
+				dz := CollisionSurge(w.Params, tr.Area, d, r)
 				if !(dz > 0) {
 					return
 				}
 				w.Elevation[j] = Raise(w.Params, w.Elevation[j], dz, w.CollisionCoefficient*tr.Area)
 				w.OrogenyType[j], w.OrogenyAge[j] = model.OrogenyHimalayan, 0
-				w.FoldDirection[j] = CollisionFold(mesh.Points[j], tr.Centroid)
+				w.FoldDirection[j] = fold
 			}
 			touched = spread(mesh, &heap, len(edge),
 				func(k int) sphere.Vec { return mesh.Points[edge[k]] },

@@ -343,8 +343,30 @@ func TestCollide(t *testing.T) {
 		}
 		wasOne := slices.Clone(w.Plate)
 
-		if moved := s.Collide(w, []Collision{contact(w, terrane, order[0], order[1])}); moved != 1 {
+		if moved := s.CollideAt(w, []Collision{contact(w, terrane, order[0], order[1])}, 50); moved != 1 {
 			t.Fatalf("order %v: %d terranes moved, want 1", order, moved)
+		}
+		if len(w.CollisionEvents) != 1 {
+			t.Fatalf("order %v: recorded %d collision events, want 1", order, len(w.CollisionEvents))
+		}
+		event := w.CollisionEvents[0]
+		if event.Time != 50 || event.Area != tr.Area || event.PeakSurge != peak {
+			t.Errorf("order %v: collision history = %+v, want time 50, area %v, peak surge %v", order, event, tr.Area, peak)
+		}
+		if event.ConvergenceSpeed != RelativeSpeed(w, int(order[0]), int(order[1]), tr.Centroid) {
+			t.Errorf("order %v: recorded convergence speed %v", order, event.ConvergenceSpeed)
+		}
+		var footprint int
+		for _, traces := range w.CollisionTrace {
+			for _, trace := range traces {
+				if trace.Event != 0 || !(trace.Influence > 0 && trace.Influence <= 1) {
+					t.Errorf("order %v: invalid collision trace %+v", order, trace)
+				}
+				footprint++
+			}
+		}
+		if footprint == 0 {
+			t.Errorf("order %v: collision has no material-following footprint", order)
 		}
 		if got := continentalArea(w, -1); got != before {
 			t.Errorf("order %v: continental area %v, was %v", order, got, before)

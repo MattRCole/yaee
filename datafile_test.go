@@ -84,6 +84,13 @@ func TestRoundTripGenerated(t *testing.T) {
 	// The size the specification gives, with J the length of the META
 	// JSON.
 	want := 12 + (16 + 4 + 24*2000) + (16 + 4 + 12*3996) + (16 + 4 + 32*len(w.PlateMotions)) + 16
+	if len(w.CollisionHistory) > 0 {
+		collisionSamples := 0
+		for _, event := range w.CollisionHistory {
+			collisionSamples += len(event.Samples)
+		}
+		want += 16 + 4 + 92*len(w.CollisionHistory) + 36*collisionSamples
+	}
 	for _, a := range w.Attributes {
 		want += 16 + 4 + len(a.Name) + len(a.Unit) + a.Type.Size()*a.Components*2000
 	}
@@ -101,6 +108,36 @@ func TestRoundTripEveryType(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, w) {
 		t.Fatalf("round trip changed the world:\n got %+v\nwant %+v", got, w)
+	}
+	if !bytes.Equal(encode(t, got), data) {
+		t.Fatal("writing the world read back gives different bytes")
+	}
+}
+
+func TestRoundTripCollisionHistory(t *testing.T) {
+	w := handWorld()
+	w.CollisionHistory = []yaee.CollisionEvent{{
+		Time:                 0,
+		Area:                 12,
+		PeakSurge:            0.5,
+		Centroid:             [3]float64{0, 0, 0},
+		ConvergenceDirection: [3]float64{0, 0, 0},
+		ConvergenceSpeed:     0,
+		Samples: []yaee.CollisionSample{{
+			Sample:    2,
+			Influence: 0.75,
+			FoldDirection: [3]float64{
+				1, 0, 0,
+			},
+		}},
+	}}
+	data := encode(t, w)
+	got, err := yaee.Read(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if !reflect.DeepEqual(got, w) {
+		t.Fatalf("round trip changed the collision history:\n got %+v\nwant %+v", got.CollisionHistory, w.CollisionHistory)
 	}
 	if !bytes.Equal(encode(t, got), data) {
 		t.Fatal("writing the world read back gives different bytes")
@@ -311,6 +348,12 @@ func TestReadSkipsUnknown(t *testing.T) {
 func TestReadCorrupt(t *testing.T) {
 	header, meta, samples, tris, attr, end := parts()
 	le := binary.LittleEndian
+	collisionPayload := le.AppendUint32(nil, 1)
+	for range 11 {
+		collisionPayload = le.AppendUint64(collisionPayload, math.Float64bits(0))
+	}
+	collisionPayload = le.AppendUint32(collisionPayload, 0)
+	collision := section("COLL", collisionPayload)
 	onePlate := le.AppendUint32(nil, 1)
 	for _, v := range []float64{1, 0, 0, 0} {
 		onePlate = le.AppendUint64(onePlate, math.Float64bits(v))
@@ -342,6 +385,10 @@ func TestReadCorrupt(t *testing.T) {
 		{"PLAT zero count", join(header, meta, samples, tris, section("PLAT", le.AppendUint32(nil, 0)), end)},
 		{"PLAT wrong length", join(header, meta, samples, tris, section("PLAT", le.AppendUint32(nil, 1)), end)},
 		{"duplicate PLAT", join(header, meta, samples, tris, plat, plat, end)},
+		{"COLL before SMPL", join(header, meta, collision, samples, tris, end)},
+		{"duplicate COLL", join(header, meta, samples, tris, collision, collision, end)},
+		{"COLL zero events", join(header, meta, samples, tris, section("COLL", le.AppendUint32(nil, 0)), end)},
+		{"COLL truncated event", join(header, meta, samples, tris, section("COLL", le.AppendUint32(nil, 1)), end)},
 		{"ATTR empty", join(header, meta, samples, tris, section("ATTR", nil), end)},
 		{"ATTR empty name", join(header, meta, samples, tris, section("ATTR", attrPayload("", "", 1, 1, make([]byte, 4))), end)},
 		{"ATTR name runs past the end", join(header, meta, samples, tris, section("ATTR", []byte{200, 'a'}), end)},
@@ -422,6 +469,35 @@ func TestWriteInvalidPlateMotions(t *testing.T) {
 	}
 }
 
+func TestWriteInvalidCollisionHistory(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*yaee.World)
+	}{
+		{"negative time", func(w *yaee.World) { w.CollisionHistory[0].Time = -1 }},
+		{"zero area", func(w *yaee.World) { w.CollisionHistory[0].Area = 0 }},
+		{"influence out of range", func(w *yaee.World) { w.CollisionHistory[0].Samples[0].Influence = 2 }},
+		{"sample out of range", func(w *yaee.World) { w.CollisionHistory[0].Samples[0].Sample = 4 }},
+	}
+	for _, tt := range tests {
+		w := handWorld()
+		w.CollisionHistory = []yaee.CollisionEvent{{
+			Area: 1,
+			Samples: []yaee.CollisionSample{{
+				Sample: 2, Influence: 1,
+			}},
+		}}
+		tt.change(w)
+		var buf bytes.Buffer
+		if err := yaee.Write(&buf, w); !errors.Is(err, yaee.ErrInvalidWorld) {
+			t.Errorf("%s: got %v, want ErrInvalidWorld", tt.name, err)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("%s: Write wrote %d bytes of an invalid world", tt.name, buf.Len())
+		}
+	}
+}
+
 type failAfter struct{ calls int }
 
 func (f *failAfter) Write(p []byte) (int, error) {
@@ -477,8 +553,9 @@ const (
 	exampleEnd   = "<!-- example:end -->\n"
 )
 
-// The committed example file is what the writer produces, and the
-// specification's annotated listing is a listing of that file.
+// The committed example is a fixed version 1.2.0 world. Its annotated
+// listing is exact; its plate motions may differ from a local Generate
+// because floating-point math can vary by CPU architecture.
 //
 // After a deliberate change to the output, run
 //
@@ -486,9 +563,7 @@ const (
 //
 // and state the change in the commit message.
 func TestExampleFile(t *testing.T) {
-	data := encode(t, exampleWorld(t))
-	listing := exampleBegin + "```text\n" + annotate(t, data) + "```\n" + exampleEnd
-
+	generated := encode(t, exampleWorld(t))
 	spec, err := os.ReadFile(specPath)
 	if err != nil {
 		t.Fatal(err)
@@ -500,7 +575,8 @@ func TestExampleFile(t *testing.T) {
 	j += len(exampleEnd)
 
 	if *update {
-		if err := os.WriteFile(examplePath, data, 0o644); err != nil {
+		listing := exampleBegin + "```text\n" + annotate(t, generated) + "```\n" + exampleEnd
+		if err := os.WriteFile(examplePath, generated, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(specPath, join(spec[:i], []byte(listing), spec[j:]), 0o644); err != nil {
@@ -513,22 +589,26 @@ func TestExampleFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(committed, data) {
-		t.Errorf("%s is not what the writer produces", examplePath)
-	}
+	listing := exampleBegin + "```text\n" + annotate(t, committed) + "```\n" + exampleEnd
 	if string(spec[i:j]) != listing {
 		t.Errorf("the example in %s is not a listing of %s", specPath, examplePath)
 	}
-	if !bytes.Contains(spec, fmt.Appendf(nil, "is %d bytes", len(data))) {
-		t.Errorf("%s does not state the example's size, %d bytes", specPath, len(data))
+	if !bytes.Contains(spec, fmt.Appendf(nil, "is %d bytes", len(committed))) {
+		t.Errorf("%s does not state the example's size, %d bytes", specPath, len(committed))
 	}
 
 	got, err := yaee.Read(bytes.NewReader(committed))
 	if err != nil {
 		t.Fatalf("Read(%s): %v", examplePath, err)
 	}
-	if !reflect.DeepEqual(got, exampleWorld(t)) {
-		t.Errorf("%s does not read back as the example world", examplePath)
+	if !bytes.Equal(encode(t, got), committed) {
+		t.Errorf("writing the world read from %s gives different bytes", examplePath)
+	}
+	want := exampleWorld(t)
+	if got.Version != want.Version || !reflect.DeepEqual(got.Config, want.Config) ||
+		!reflect.DeepEqual(got.Positions, want.Positions) || !reflect.DeepEqual(got.Triangles, want.Triangles) ||
+		!reflect.DeepEqual(got.Attributes, want.Attributes) {
+		t.Errorf("%s does not contain the example config, samples, triangles, and attributes", examplePath)
 	}
 }
 

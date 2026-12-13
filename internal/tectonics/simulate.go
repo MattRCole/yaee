@@ -110,6 +110,7 @@ func simulate(ctx context.Context, w *model.World, rng *rand.Rand, distance floa
 	sub := NewSubduction(w)
 	var moved float64   // km, since the last resampling
 	var elapsed float64 // My, since the last resampling
+	var time float64    // My, since simulation start
 	for s := range steps {
 		if err := ctx.Err(); err != nil {
 			return resamplings, err
@@ -120,6 +121,7 @@ func simulate(ctx context.Context, w *model.World, rng *rand.Rand, distance floa
 		}
 		moved += maxSpeed(w) * dt
 		elapsed += dt
+		time += dt
 		if err := sub.Step(ctx, w, dt); err != nil {
 			return resamplings, err
 		}
@@ -129,7 +131,7 @@ func simulate(ctx context.Context, w *model.World, rng *rand.Rand, distance floa
 			if err := Resample(ctx, w, elapsed); err != nil {
 				return resamplings, err
 			}
-			sub.Collide(w, collisions)
+			sub.CollideAt(w, collisions, time)
 			for _, k := range rifts {
 				if _, err := Rift(ctx, w, sub.areas, k, rng); err != nil {
 					return resamplings, err

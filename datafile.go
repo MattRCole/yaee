@@ -51,6 +51,7 @@ const (
 	kindSamples     = "SMPL"
 	kindTris        = "TRIS"
 	kindPlateMotion = "PLAT"
+	kindCollision   = "COLL"
 	kindAttr        = "ATTR"
 	kindEnd         = "END "
 )
@@ -137,6 +138,36 @@ func Write(w io.Writer, world *World) error {
 				buf = le.AppendUint64(buf, math.Float64bits(v))
 			}
 			buf = le.AppendUint64(buf, math.Float64bits(motion.AngularSpeed))
+		}
+		if err := end(); err != nil {
+			return err
+		}
+	}
+
+	if len(world.CollisionHistory) > 0 {
+		samples := 0
+		for _, event := range world.CollisionHistory {
+			samples += len(event.Samples)
+		}
+		begin(kindCollision, 4+92*len(world.CollisionHistory)+36*samples)
+		buf = le.AppendUint32(buf, uint32(len(world.CollisionHistory)))
+		for _, event := range world.CollisionHistory {
+			for _, v := range []float64{
+				event.Time, event.Area, event.PeakSurge, event.InfluenceRadius,
+				event.Centroid[0], event.Centroid[1], event.Centroid[2],
+				event.ConvergenceDirection[0], event.ConvergenceDirection[1], event.ConvergenceDirection[2],
+				event.ConvergenceSpeed,
+			} {
+				buf = le.AppendUint64(buf, math.Float64bits(v))
+			}
+			buf = le.AppendUint32(buf, uint32(len(event.Samples)))
+			for _, sample := range event.Samples {
+				buf = le.AppendUint32(buf, uint32(sample.Sample))
+				buf = le.AppendUint64(buf, math.Float64bits(sample.Influence))
+				for _, v := range sample.FoldDirection {
+					buf = le.AppendUint64(buf, math.Float64bits(v))
+				}
+			}
 		}
 		if err := end(); err != nil {
 			return err
@@ -267,7 +298,148 @@ func (w *World) check() error {
 			}
 		}
 	}
+	if err := checkCollisionHistory(w.CollisionHistory, w.Positions, w.Config.Duration, w.Config.MaxPlateSpeed, w.Config.CollisionDistance); err != nil {
+		return invalid("%s", err)
+	}
 	return nil
+}
+
+// checkCollisionHistory validates the public collision-history contract.
+func checkCollisionHistory(history []CollisionEvent, positions [][3]float64, duration, maxPlateSpeed, collisionDistance float64) error {
+	finite := func(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
+	vector := func(v [3]float64) (length float64, ok bool) {
+		for _, x := range v {
+			if !finite(x) {
+				return 0, false
+			}
+			length += x * x
+		}
+		return math.Sqrt(length), true
+	}
+	var previousTime float64
+	for i, event := range history {
+		if !finite(event.Time) || event.Time < 0 || !finite(duration) || event.Time > duration {
+			return fmt.Errorf("event %d time is outside 0 to Config.Duration", i)
+		}
+		if i > 0 && event.Time < previousTime {
+			return fmt.Errorf("event %d is earlier than the preceding event", i)
+		}
+		previousTime = event.Time
+		if !finite(event.Area) || event.Area <= 0 {
+			return fmt.Errorf("event %d area is not finite and greater than 0", i)
+		}
+		if !finite(event.PeakSurge) || event.PeakSurge < 0 {
+			return fmt.Errorf("event %d peak surge is not finite and non-negative", i)
+		}
+		if !finite(event.InfluenceRadius) || !finite(collisionDistance) ||
+			event.InfluenceRadius < 0 || event.InfluenceRadius > collisionDistance {
+			return fmt.Errorf("event %d influence radius is outside 0 to Config.CollisionDistance", i)
+		}
+		if !finite(event.ConvergenceSpeed) || event.ConvergenceSpeed < 0 ||
+			!finite(maxPlateSpeed) || event.ConvergenceSpeed > 2*maxPlateSpeed*(1+1e-12) {
+			return fmt.Errorf("event %d convergence speed is outside 0 to 2 × Config.MaxPlateSpeed", i)
+		}
+		centroidLength, ok := vector(event.Centroid)
+		if !ok || centroidLength != 0 && math.Abs(centroidLength-1) > 1e-12 {
+			return fmt.Errorf("event %d centroid is not zero or a unit vector", i)
+		}
+		directionLength, ok := vector(event.ConvergenceDirection)
+		if !ok || directionLength != 0 && math.Abs(directionLength-1) > 1e-12 {
+			return fmt.Errorf("event %d convergence direction is not zero or a unit vector", i)
+		}
+		if directionLength > 0 && math.Abs(
+			event.Centroid[0]*event.ConvergenceDirection[0]+
+				event.Centroid[1]*event.ConvergenceDirection[1]+
+				event.Centroid[2]*event.ConvergenceDirection[2],
+		) > 1e-10 {
+			return fmt.Errorf("event %d convergence direction is not tangent to its centroid", i)
+		}
+		last := int32(-1)
+		for j, sample := range event.Samples {
+			if sample.Sample < 0 || int(sample.Sample) >= len(positions) || sample.Sample <= last {
+				return fmt.Errorf("event %d sample %d is out of range or not in ascending order", i, j)
+			}
+			last = sample.Sample
+			if !finite(sample.Influence) || sample.Influence <= 0 || sample.Influence > 1 {
+				return fmt.Errorf("event %d sample %d influence is outside (0, 1]", i, sample.Sample)
+			}
+			foldLength, ok := vector(sample.FoldDirection)
+			if !ok || foldLength > 1+1e-12 {
+				return fmt.Errorf("event %d sample %d fold direction is not finite or is longer than 1", i, sample.Sample)
+			}
+			p := positions[sample.Sample]
+			dot := p[0]*sample.FoldDirection[0] + p[1]*sample.FoldDirection[1] + p[2]*sample.FoldDirection[2]
+			if math.Abs(dot) > 1e-10 {
+				return fmt.Errorf("event %d sample %d fold direction is not tangent to its position", i, sample.Sample)
+			}
+		}
+	}
+	return nil
+}
+
+// decodeCollisionHistory decodes the COLL section payload. Config-dependent
+// checks are deferred until END because section order does not constrain META.
+func decodeCollisionHistory(payload []byte, samples int) ([]CollisionEvent, error) {
+	if len(payload) < 4 {
+		return nil, errors.New("payload is too short for an event count")
+	}
+	le := binary.LittleEndian
+	count := uint64(le.Uint32(payload))
+	if count == 0 {
+		return nil, errors.New("event count is 0")
+	}
+	payload = payload[4:]
+	if count > uint64(len(payload))/92 {
+		return nil, errors.New("payload is too short for its event count")
+	}
+	history := make([]CollisionEvent, int(count))
+	for i := range history {
+		if len(payload) < 92 {
+			return nil, errors.New("payload is too short for an event")
+		}
+		values := make([]float64, 11)
+		for j := range values {
+			values[j] = math.Float64frombits(le.Uint64(payload[8*j:]))
+		}
+		event := CollisionEvent{
+			Time:                 values[0],
+			Area:                 values[1],
+			PeakSurge:            values[2],
+			InfluenceRadius:      values[3],
+			Centroid:             [3]float64{values[4], values[5], values[6]},
+			ConvergenceDirection: [3]float64{values[7], values[8], values[9]},
+			ConvergenceSpeed:     values[10],
+		}
+		n := uint64(le.Uint32(payload[88:]))
+		payload = payload[92:]
+		if n > uint64(len(payload))/36 {
+			return nil, errors.New("payload is too short for an event's sample count")
+		}
+		if n > 0 {
+			event.Samples = make([]CollisionSample, int(n))
+		}
+		for j := range event.Samples {
+			sample := CollisionSample{
+				Sample:    int32(le.Uint32(payload)),
+				Influence: math.Float64frombits(le.Uint64(payload[4:])),
+				FoldDirection: [3]float64{
+					math.Float64frombits(le.Uint64(payload[12:])),
+					math.Float64frombits(le.Uint64(payload[20:])),
+					math.Float64frombits(le.Uint64(payload[28:])),
+				},
+			}
+			if sample.Sample < 0 || int(sample.Sample) >= samples {
+				return nil, fmt.Errorf("event %d has sample %d outside 0 to %d", i, sample.Sample, samples-1)
+			}
+			event.Samples[j] = sample
+			payload = payload[36:]
+		}
+		history[i] = event
+	}
+	if len(payload) != 0 {
+		return nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
+	}
+	return history, nil
 }
 
 // Read decodes a datafile written by Write, in the format specified in
@@ -308,7 +480,7 @@ func Read(r io.Reader) (*World, error) {
 	}
 
 	world := &World{}
-	var haveMeta, haveSamples, haveTris, havePlateMotions bool
+	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory bool
 	names := map[string]bool{}
 	for index := 0; ; index++ {
 		what := fmt.Sprintf("section %d", index)
@@ -419,6 +591,20 @@ func Read(r io.Reader) (*World, error) {
 				}
 			}
 
+		case kindCollision:
+			if haveCollisionHistory {
+				return nil, corrupt("%s: more than one COLL section", what)
+			}
+			if !haveSamples {
+				return nil, corrupt("%s: COLL comes before SMPL", what)
+			}
+			haveCollisionHistory = true
+			history, err := decodeCollisionHistory(payload, len(world.Positions))
+			if err != nil {
+				return nil, corrupt("%s: %v", what, err)
+			}
+			world.CollisionHistory = history
+
 		case kindAttr:
 			if !haveSamples {
 				return nil, corrupt("%s: ATTR comes before SMPL", what)
@@ -441,6 +627,9 @@ func Read(r io.Reader) (*World, error) {
 			}
 			if !haveMeta || !haveSamples || !haveTris {
 				return nil, corrupt("the file ends without a META, SMPL, or TRIS section")
+			}
+			if err := checkCollisionHistory(world.CollisionHistory, world.Positions, world.Config.Duration, world.Config.MaxPlateSpeed, world.Config.CollisionDistance); err != nil {
+				return nil, corrupt("COLL: %v", err)
 			}
 			return world, nil
 

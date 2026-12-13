@@ -133,6 +133,34 @@ func export(cfg Config, mw *model.World) *World {
 			AngularSpeed: mw.PlateSpeed[k],
 		}
 	}
+	if len(mw.CollisionEvents) > 0 {
+		w.CollisionHistory = make([]CollisionEvent, len(mw.CollisionEvents))
+		for i, event := range mw.CollisionEvents {
+			w.CollisionHistory[i] = CollisionEvent{
+				Time:                 event.Time,
+				Area:                 event.Area,
+				PeakSurge:            event.PeakSurge,
+				InfluenceRadius:      event.InfluenceRadius,
+				Centroid:             [3]float64{event.Centroid.X, event.Centroid.Y, event.Centroid.Z},
+				ConvergenceDirection: [3]float64{event.ConvergenceDirection.X, event.ConvergenceDirection.Y, event.ConvergenceDirection.Z},
+				ConvergenceSpeed:     event.ConvergenceSpeed,
+			}
+		}
+		for sample, traces := range mw.CollisionTrace {
+			for _, trace := range traces {
+				event := &w.CollisionHistory[trace.Event]
+				event.Samples = append(event.Samples, CollisionSample{
+					Sample:    int32(sample),
+					Influence: trace.Influence,
+					FoldDirection: [3]float64{
+						trace.FoldDirection.X,
+						trace.FoldDirection.Y,
+						trace.FoldDirection.Z,
+					},
+				})
+			}
+		}
+	}
 	return w
 }
 

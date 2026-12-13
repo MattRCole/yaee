@@ -68,21 +68,23 @@ It is what `zlib.crc32` returns in Python, `crc32.ChecksumIEEE` in Go, and `java
 
 ### Section kinds and their order
 
-A version 1.2.0 file written by `Generate` has exactly these sections, in this order:
+A version 1.3.0 file written by `Generate` has these sections, in this order:
 
 | Order | Kind | Hexadecimal | Count | Payload |
 |-------|------|-------------|-------|---------|
 | 1 | `META` | `4d 45 54 41` | 1 | The library version and the configuration, as JSON |
 | 2 | `SMPL` | `53 4d 50 4c` | 1 | Sample positions |
 | 3 | `TRIS` | `54 52 49 53` | 1 | Triangles |
-| 4 | `PLAT` | `50 4c 41 54` | 1 | Final motion of each tectonic plate |
-| 5 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
-| 6 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
+| 4 | `PLAT` | `50 4c 41 54` | 0 or 1 | Final motion of each tectonic plate |
+| 5 | `COLL` | `43 4f 4c 4c` | 0 or 1 | Historical continental collision records |
+| 6 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
+| 7 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
 
 A later version of the library may add sections of other kinds, anywhere between the header and `END `, without changing the format version.
 A reader must skip a section whose kind it does not know; see "Reading a file".
 Files written before library version 1.2.0 do not have `PLAT`.
 `Write` omits `PLAT` when `World.PlateMotions` is empty; `Generate` always supplies it.
+`Write` omits `COLL` when `World.CollisionHistory` is empty; `Generate` supplies it only when at least one terrane was accreted in a collision.
 
 ### Reading a file
 
@@ -94,6 +96,7 @@ This is what the library's reader does. A reader that follows it accepts every f
 4. Act on the kind:
    - `META`, `SMPL`, `TRIS`: decode the payload. A second section of the same kind makes the file corrupt.
    - `PLAT`: corrupt if no `SMPL` section has been read, if a second `PLAT` section has been read, if P is 0 or greater than N, or if the payload length is not exactly 4 + 32 × P.
+    - `COLL`: corrupt if no `SMPL` section has been read, if a second `COLL` section has been read, or if its payload is invalid as specified below.
    - `TRIS` and `ATTR`: corrupt if no `SMPL` section has been read, because N is not known.
    - `ATTR`: corrupt if A is 0, C is 0, the name or the unit is not valid UTF-8, or an earlier `ATTR` section had the same name. These are checked before the element type, so they apply to an attribute that is then skipped. If the element type code is known, the payload length must be exactly as `ATTR` states.
    - `END `: corrupt if L is not 0, or if `META`, `SMPL`, or `TRIS` has not been read. Otherwise the file is complete: stop, and read nothing after the section's checksum. Bytes that follow are not part of the file.
@@ -240,6 +243,35 @@ The rotation is about the sphere's centre.
 At unit position **p**, the plate's instantaneous surface velocity, in km/My, is `radius_km × angular_speed × (axis × p)`.
 This is the plate motion at the end of generation; it does not record the path the plate took to reach that state.
 
+### `COLL`
+
+`COLL` is present only when at least one continental terrane was accreted. It has no plate numbers: plate identifiers change during rifting and removal.
+
+| Offset | Width | Type | Field | Meaning |
+|--------|-------|------|-------|---------|
+| 0 | 4 | `u32` | E | Number of collision records; at least 1 |
+| 4 + preceding records | 92 | fields below | event | One record per accreted terrane, ordered by collision occurrence |
+| event + 0 | 8 | `f64` | time | Time of collision since simulation start, in My; 0 to `duration_my` |
+| event + 8 | 8 | `f64` | area | Terrane area at collision, in km²; greater than 0 |
+| event + 16 | 8 | `f64` | peak surge | `collision_coefficient_per_km` × `area`, in km, before the elevation limit |
+| event + 24 | 8 | `f64` | influence radius | Radius of influence, in km; 0 to `collision_distance_km` |
+| event + 32 | 24 | `f64` × 3 | centroid | Terrane's area-weighted unit-vector centroid at collision; zero if the terrane circles the sphere |
+| event + 56 | 24 | `f64` × 3 | convergence direction | Unit tangent vector at the centroid, in the direction the terrane-giving plate moved relative to the recipient; zero if undefined |
+| event + 80 | 8 | `f64` | convergence speed | Relative speed at the centroid, in km/My; 0 to 2 × `max_plate_speed_km_per_my` |
+| event + 88 | 4 | `u32` | S | Number of surviving footprint samples; 0 to N |
+| event + 92 | 36 × S | records below | samples | Current sample-space footprint |
+| sample + 0 | 4 | `u32` | sample | Sample number, from 0 to N − 1 |
+| sample + 4 | 8 | `f64` | influence | Dimensionless collision-profile weight; greater than 0 and at most 1 |
+| sample + 12 | 24 | `f64` × 3 | fold direction | Tangent vector at the sample, length at most 1 |
+
+The payload length is exactly `4 + Σ(92 + 36 × S)` over the E event records. Every number is finite. Each event's sample records are in strictly ascending sample-number order.
+
+The collision record is per accreted terrane, not per pair of plates. Its footprint initially covers continental samples within the event's radius of influence. Its `influence` is `(1 − (d/r)²)²`, with `d` the distance used by the collision uplift profile and `r` its recorded influence radius. The fold direction is the collision fold direction at that sample. The event also records the terrane's area, collision time, convergence orientation and speed, and peak unbounded surge.
+
+At each later resampling, the footprint is interpolated from the same-crust corners used to resample the sample's crust; directions are rotated with their plate and projected tangent to the new sample position. Thus the sample numbers refer to the current fixed sample grid and the footprint follows surviving material, not the historical plate numbers or the collision's original geographic location. Replaced or subducted crust loses its footprint; new oceanic crust has none. Different collision events remain separate even when their footprints overlap. An event record remains if its entire footprint has since been replaced, in which case S is 0.
+
+`COLL` supplements rather than changes `orogeny_age`, `orogeny_type`, and `fold_direction`: those attributes retain their existing latest-orogeny semantics. The history supports relief generation from earlier Himalayan collision events (§4.2, §5); it does not contain detailed relief or an erosion record.
+
 ### `ATTR`
 
 Each `ATTR` section holds one attribute: one named kind of data, with a value for every sample.
@@ -284,6 +316,7 @@ A later version of the library may add attributes, and may add element type code
 Library version 1.1.0 writes these attributes, in this order.
 Library version 1.0.0 wrote the same attributes, with the same values for the same `config`, except `rock_type`, which it did not write.
 Library version 1.2.0 adds the `PLAT` section; it does not change these attributes.
+Library version 1.3.0 adds the optional `COLL` section; it does not change these attributes.
 
 | Name | Element type | Components | Unit | Range | Meaning |
 |------|--------------|------------|------|-------|---------|
@@ -481,8 +514,8 @@ Consequences a reader may rely on:
 
 ## Size
 
-For N samples and P plates the file written by `Generate` is 12 + (16 + J) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute.
-The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world.
+For N samples and P plates the file written by `Generate` is 12 + (16 + J) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute, plus 16 + 4 + Σ(92 + 36 × S) bytes if `COLL` is present.
+The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; its size is given by the formula above.
 
 ## Example
 
