@@ -46,12 +46,13 @@ const (
 
 // The datafile's fixed identifier and its section kinds.
 const (
-	fileMagic   = "YAEEDATA"
-	kindMeta    = "META"
-	kindSamples = "SMPL"
-	kindTris    = "TRIS"
-	kindAttr    = "ATTR"
-	kindEnd     = "END "
+	fileMagic       = "YAEEDATA"
+	kindMeta        = "META"
+	kindSamples     = "SMPL"
+	kindTris        = "TRIS"
+	kindPlateMotion = "PLAT"
+	kindAttr        = "ATTR"
+	kindEnd         = "END "
 )
 
 // fileMeta is the JSON document in the META section.
@@ -126,6 +127,20 @@ func Write(w io.Writer, world *World) error {
 	}
 	if err := end(); err != nil {
 		return err
+	}
+
+	if len(world.PlateMotions) > 0 {
+		begin(kindPlateMotion, 4+32*len(world.PlateMotions))
+		buf = le.AppendUint32(buf, uint32(len(world.PlateMotions)))
+		for _, motion := range world.PlateMotions {
+			for _, v := range motion.Axis {
+				buf = le.AppendUint64(buf, math.Float64bits(v))
+			}
+			buf = le.AppendUint64(buf, math.Float64bits(motion.AngularSpeed))
+		}
+		if err := end(); err != nil {
+			return err
+		}
 	}
 
 	for i := range world.Attributes {
@@ -221,6 +236,37 @@ func (w *World) check() error {
 			}
 		}
 	}
+	if len(w.PlateMotions) > 0 {
+		if len(w.PlateMotions) > n {
+			return invalid("%d plate motions for %d samples", len(w.PlateMotions), n)
+		}
+		plate := w.Attribute(AttrPlate)
+		if plate == nil || plate.Type != Int32 || plate.Components != 1 {
+			return invalid("plate motions require an int32 plate attribute with 1 component")
+		}
+		seen := make([]bool, len(w.PlateMotions))
+		for i, motion := range w.PlateMotions {
+			x, y, z := motion.Axis[0], motion.Axis[1], motion.Axis[2]
+			length2 := x*x + y*y + z*z
+			if math.IsNaN(length2) || math.IsInf(length2, 0) || math.Abs(length2-1) > 1e-12 {
+				return invalid("plate motion %d axis is not a unit vector", i)
+			}
+			if motion.AngularSpeed < 0 || math.IsNaN(motion.AngularSpeed) || math.IsInf(motion.AngularSpeed, 0) {
+				return invalid("plate motion %d angular speed is not finite and non-negative", i)
+			}
+		}
+		for i, plateID := range plate.Int32s {
+			if plateID < 0 || int(plateID) >= len(seen) {
+				return invalid("sample %d has plate %d; there are %d plate motions", i, plateID, len(seen))
+			}
+			seen[plateID] = true
+		}
+		for k, exists := range seen {
+			if !exists {
+				return invalid("plate %d has no samples", k)
+			}
+		}
+	}
 	return nil
 }
 
@@ -262,7 +308,7 @@ func Read(r io.Reader) (*World, error) {
 	}
 
 	world := &World{}
-	var haveMeta, haveSamples, haveTris bool
+	var haveMeta, haveSamples, haveTris, havePlateMotions bool
 	names := map[string]bool{}
 	for index := 0; ; index++ {
 		what := fmt.Sprintf("section %d", index)
@@ -343,6 +389,33 @@ func Read(r io.Reader) (*World, error) {
 						return nil, corrupt("%s: triangle %d has corner %d; there are %d samples", what, t, v, len(world.Positions))
 					}
 					world.Triangles[t][c] = int32(v)
+				}
+			}
+
+		case kindPlateMotion:
+			if havePlateMotions {
+				return nil, corrupt("%s: more than one PLAT section", what)
+			}
+			if !haveSamples {
+				return nil, corrupt("%s: PLAT comes before SMPL", what)
+			}
+			havePlateMotions = true
+			if len(payload) < 4 {
+				return nil, corrupt("%s: payload is %d bytes, too short for a count", what, len(payload))
+			}
+			n := uint64(le.Uint32(payload))
+			if n == 0 || n > uint64(len(world.Positions)) || uint64(len(payload)) != 4+32*n {
+				return nil, corrupt("%s: payload is %d bytes for %d plate motions", what, len(payload), n)
+			}
+			world.PlateMotions = make([]PlateMotion, n)
+			for k, data := 0, payload[4:]; k < len(world.PlateMotions); k, data = k+1, data[32:] {
+				world.PlateMotions[k] = PlateMotion{
+					Axis: [3]float64{
+						math.Float64frombits(le.Uint64(data)),
+						math.Float64frombits(le.Uint64(data[8:])),
+						math.Float64frombits(le.Uint64(data[16:])),
+					},
+					AngularSpeed: math.Float64frombits(le.Uint64(data[24:])),
 				}
 			}
 

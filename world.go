@@ -49,6 +49,24 @@ type World struct {
 	// Attributes holds the per-sample data, in a fixed order. Names are
 	// unique. Use Attribute to find one by name.
 	Attributes []Attribute
+
+	// PlateMotions holds the final motion of each tectonic plate, indexed
+	// by the plate numbers in AttrPlate. It is nil when the file has no
+	// plate-motion section, as in files written before library version
+	// 1.2.0. Generate always provides it.
+	PlateMotions []PlateMotion
+}
+
+// PlateMotion is the final rigid rotation of one tectonic plate.
+type PlateMotion struct {
+	// Axis is the unit vector (x, y, z) about which the plate rotates.
+	// Positive angular speed turns counter-clockwise as seen from the
+	// tip of the axis.
+	Axis [3]float64
+
+	// AngularSpeed is the angular speed in radians per million years
+	// (rad/My). It is at least 0.
+	AngularSpeed float64
 }
 
 // Names of the attributes that Generate produces, in the order they

@@ -254,7 +254,7 @@ What was built, where the paper and the plan left a choice:
 - Placeholders: a gap between plates gets new oceanic crust at z_r with age 0, and joins the nearest plate (replaced in milestone 5). Where plates overlap, continental crust is kept over oceanic, then the lowest-numbered plate (milestone 6 replaces this).
 - After a resampling a plate may be in several pieces or have no samples. A plate whose fastest sample would exceed v0 after gaining samples has its angular speed lowered to the limit.
 - `Duration` 0 gives the initial world. A `Duration` that is not a multiple of `TimeStep` ends with a shorter step. A run may have at most 1,000,000 steps.
-- Plate axes and speeds are not written to the datafile. It holds per-sample data only.
+- Library version 1.2.0 adds the final plate axes and angular speeds to the datafile in `PLAT`, indexed by the final `plate` attribute. The accumulated path is not stored.
 
 Measured at full scale (942,059 samples, 250 My, 125 steps) on the development machine:
 

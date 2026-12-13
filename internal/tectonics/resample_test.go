@@ -442,7 +442,10 @@ func TestSteps(t *testing.T) {
 			t.Errorf("Steps(%v, %v) = %d, want %d", c.duration, c.step, got, c.want)
 		}
 		if got > 0 {
-			if last := c.duration - float64(got-1)*c.step; !(last > 0) || last > c.step*(1+1e-12) {
+			// Subtracting the elapsed time from a much larger duration
+			// can round the final step up by one ULP of the duration.
+			rounding := math.Nextafter(c.duration, math.Inf(1)) - c.duration
+			if last := c.duration - float64(got-1)*c.step; !(last > 0) || last > c.step+rounding {
 				t.Errorf("Steps(%v, %v) = %d leaves a last step of %v", c.duration, c.step, got, last)
 			}
 		}

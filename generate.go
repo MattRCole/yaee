@@ -126,6 +126,13 @@ func export(cfg Config, mw *model.World) *World {
 		{Name: AttrUplift, Unit: "km/My", Type: Float64, Components: 1, Float64s: mw.Uplift},
 		{Name: AttrRockType, Unit: "", Type: Uint8, Components: 1, Uint8s: mw.RockType},
 	}
+	w.PlateMotions = make([]PlateMotion, mw.NumPlates)
+	for k := range w.PlateMotions {
+		w.PlateMotions[k] = PlateMotion{
+			Axis:         [3]float64{mw.PlateAxis[k].X, mw.PlateAxis[k].Y, mw.PlateAxis[k].Z},
+			AngularSpeed: mw.PlateSpeed[k],
+		}
+	}
 	return w
 }
 

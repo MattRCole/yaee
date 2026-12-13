@@ -83,7 +83,7 @@ func TestRoundTripGenerated(t *testing.T) {
 	}
 	// The size the specification gives, with J the length of the META
 	// JSON.
-	want := 12 + (16 + 4 + 24*2000) + (16 + 4 + 12*3996) + 16
+	want := 12 + (16 + 4 + 24*2000) + (16 + 4 + 12*3996) + (16 + 4 + 32*len(w.PlateMotions)) + 16
 	for _, a := range w.Attributes {
 		want += 16 + 4 + len(a.Name) + len(a.Unit) + a.Type.Size()*a.Components*2000
 	}
@@ -253,13 +253,36 @@ func TestReadHandBuiltFile(t *testing.T) {
 	}
 }
 
+func TestReadPlateMotions(t *testing.T) {
+	header, meta, samples, tris, attr, end := parts()
+	motions := []yaee.PlateMotion{
+		{Axis: [3]float64{1, 0, 0}, AngularSpeed: 0.125},
+		{Axis: [3]float64{0, 0, -1}, AngularSpeed: 2},
+	}
+	p := binary.LittleEndian.AppendUint32(nil, uint32(len(motions)))
+	for _, motion := range motions {
+		for _, v := range motion.Axis {
+			p = binary.LittleEndian.AppendUint64(p, math.Float64bits(v))
+		}
+		p = binary.LittleEndian.AppendUint64(p, math.Float64bits(motion.AngularSpeed))
+	}
+	plat := section("PLAT", p)
+	got, err := yaee.Read(bytes.NewReader(join(header, meta, samples, tris, plat, attr, end)))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if !reflect.DeepEqual(got.PlateMotions, motions) {
+		t.Fatalf("plate motions = %+v, want %+v", got.PlateMotions, motions)
+	}
+}
+
 // A reader skips what a later version of the library added: an attribute
 // with an element type it does not know, and a section of a kind it does
 // not know. It still reads everything else.
 func TestReadSkipsUnknown(t *testing.T) {
 	header, meta, samples, tris, attr, end := parts()
 	future := section("ATTR", attrPayload("future", "furlong", 200, 3, []byte("any number of bytes, since the type is unknown")))
-	other := section("PLAT", []byte("plate table"))
+	other := section("FUTR", []byte("unknown section"))
 	second := section("ATTR", attrPayload("age", "My", 4, 1, make([]byte, 32)))
 
 	got, err := yaee.Read(bytes.NewReader(join(header, meta, other, samples, tris, future, attr, other, second, end)))
@@ -288,6 +311,11 @@ func TestReadSkipsUnknown(t *testing.T) {
 func TestReadCorrupt(t *testing.T) {
 	header, meta, samples, tris, attr, end := parts()
 	le := binary.LittleEndian
+	onePlate := le.AppendUint32(nil, 1)
+	for _, v := range []float64{1, 0, 0, 0} {
+		onePlate = le.AppendUint64(onePlate, math.Float64bits(v))
+	}
+	plat := section("PLAT", onePlate)
 	tests := []struct {
 		name string
 		file []byte
@@ -309,6 +337,11 @@ func TestReadCorrupt(t *testing.T) {
 		{"SMPL wrong length", join(header, meta, section("SMPL", le.AppendUint32(nil, 4)), tris, end)},
 		{"TRIS wrong length", join(header, meta, samples, section("TRIS", le.AppendUint32(nil, 2)), end)},
 		{"TRIS corner out of range", join(header, meta, samples, section("TRIS", []byte{1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0}), end)},
+		{"PLAT before SMPL", join(header, meta, section("PLAT", nil), samples, tris, end)},
+		{"PLAT too short", join(header, meta, samples, tris, section("PLAT", []byte{1, 0}), end)},
+		{"PLAT zero count", join(header, meta, samples, tris, section("PLAT", le.AppendUint32(nil, 0)), end)},
+		{"PLAT wrong length", join(header, meta, samples, tris, section("PLAT", le.AppendUint32(nil, 1)), end)},
+		{"duplicate PLAT", join(header, meta, samples, tris, plat, plat, end)},
 		{"ATTR empty", join(header, meta, samples, tris, section("ATTR", nil), end)},
 		{"ATTR empty name", join(header, meta, samples, tris, section("ATTR", attrPayload("", "", 1, 1, make([]byte, 4))), end)},
 		{"ATTR name runs past the end", join(header, meta, samples, tris, section("ATTR", []byte{200, 'a'}), end)},
@@ -361,6 +394,34 @@ func TestWriteInvalidWorld(t *testing.T) {
 	}
 }
 
+func TestWriteInvalidPlateMotions(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*yaee.World)
+	}{
+		{"non-unit axis", func(w *yaee.World) { w.PlateMotions[0].Axis = [3]float64{2, 0, 0} }},
+		{"negative speed", func(w *yaee.World) { w.PlateMotions[0].AngularSpeed = -1 }},
+		{"non-finite speed", func(w *yaee.World) { w.PlateMotions[0].AngularSpeed = math.Inf(1) }},
+		{"plate id out of range", func(w *yaee.World) { w.Attributes[1].Int32s[0] = 1 }},
+		{"plate id gap", func(w *yaee.World) {
+			w.PlateMotions = append(w.PlateMotions, yaee.PlateMotion{Axis: [3]float64{0, 1, 0}})
+		}},
+	}
+	for _, tt := range tests {
+		w := handWorld()
+		w.Attributes[1].Int32s = []int32{0, 0, 0, 0}
+		w.PlateMotions = []yaee.PlateMotion{{Axis: [3]float64{1, 0, 0}}}
+		tt.change(w)
+		var buf bytes.Buffer
+		if err := yaee.Write(&buf, w); !errors.Is(err, yaee.ErrInvalidWorld) {
+			t.Errorf("%s: got %v, want ErrInvalidWorld", tt.name, err)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("%s: Write wrote %d bytes of an invalid world", tt.name, buf.Len())
+		}
+	}
+}
+
 type failAfter struct{ calls int }
 
 func (f *failAfter) Write(p []byte) (int, error) {
@@ -405,7 +466,7 @@ func exampleWorld(t testing.TB) *yaee.World {
 	cfg.Plates = 2
 	cfg.Duration = 0 // the initial world, which later versions change least
 	w := mustGenerate(t, cfg)
-	w.Version = "1.1.0"
+	w.Version = "1.2.0"
 	return w
 }
 
@@ -532,6 +593,18 @@ func annotate(t testing.TB, data []byte) string {
 			for i := range count {
 				lazy(12, func(b []byte) string {
 					return fmt.Sprintf("triangle %d = samples %d, %d, %d", i, le.Uint32(b), le.Uint32(b[4:]), le.Uint32(b[8:]))
+				})
+			}
+		case "PLAT":
+			count := int(le.Uint32(lazy(4, func(b []byte) string { return fmt.Sprintf("P = %d plates", le.Uint32(b)) })))
+			for i := range count {
+				for _, axis := range "xyz" {
+					lazy(8, func(b []byte) string {
+						return fmt.Sprintf("plate %d axis %c = %s", i, axis, float(math.Float64frombits(le.Uint64(b))))
+					})
+				}
+				lazy(8, func(b []byte) string {
+					return fmt.Sprintf("plate %d angular speed = %s rad/My", i, float(math.Float64frombits(le.Uint64(b))))
 				})
 			}
 		case "ATTR":
