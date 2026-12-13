@@ -68,7 +68,7 @@ It is what `zlib.crc32` returns in Python, `crc32.ChecksumIEEE` in Go, and `java
 
 ### Section kinds and their order
 
-A version 1.3.0 file written by `Generate` has these sections, in this order:
+A version 1.4.0 file written by `Generate` has these sections, in this order:
 
 | Order | Kind | Hexadecimal | Count | Payload |
 |-------|------|-------------|-------|---------|
@@ -77,14 +77,17 @@ A version 1.3.0 file written by `Generate` has these sections, in this order:
 | 3 | `TRIS` | `54 52 49 53` | 1 | Triangles |
 | 4 | `PLAT` | `50 4c 41 54` | 0 or 1 | Final motion of each tectonic plate |
 | 5 | `COLL` | `43 4f 4c 4c` | 0 or 1 | Historical continental collision records |
-| 6 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
-| 7 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
+| 6 | `PATH` | `50 41 54 48` | 0 or 1 | Final plate-boundary and shoreline splines |
+| 7 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
+| 8 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
 
 A later version of the library may add sections of other kinds, anywhere between the header and `END `, without changing the format version.
 A reader must skip a section whose kind it does not know; see "Reading a file".
 Files written before library version 1.2.0 do not have `PLAT`.
 `Write` omits `PLAT` when `World.PlateMotions` is empty; `Generate` always supplies it.
 `Write` omits `COLL` when `World.CollisionHistory` is empty; `Generate` supplies it only when at least one terrane was accreted in a collision.
+`Write` omits `PATH` when `World.Paths` is nil; `Generate` always supplies it, including when there are no boundary or shoreline paths.
+When `World.Paths` is non-nil, `World.Junctions` must also be non-nil; either slice may be empty.
 
 ### Reading a file
 
@@ -96,7 +99,8 @@ This is what the library's reader does. A reader that follows it accepts every f
 4. Act on the kind:
    - `META`, `SMPL`, `TRIS`: decode the payload. A second section of the same kind makes the file corrupt.
    - `PLAT`: corrupt if no `SMPL` section has been read, if a second `PLAT` section has been read, if P is 0 or greater than N, or if the payload length is not exactly 4 + 32 × P.
-    - `COLL`: corrupt if no `SMPL` section has been read, if a second `COLL` section has been read, or if its payload is invalid as specified below.
+   - `COLL`: corrupt if no `SMPL` section has been read, if a second `COLL` section has been read, or if its payload is invalid as specified below.
+   - `PATH`: corrupt if no `SMPL` section has been read, if a second `PATH` section has been read, or if its payload is invalid as specified below.
    - `TRIS` and `ATTR`: corrupt if no `SMPL` section has been read, because N is not known.
    - `ATTR`: corrupt if A is 0, C is 0, the name or the unit is not valid UTF-8, or an earlier `ATTR` section had the same name. These are checked before the element type, so they apply to an attribute that is then skipped. If the element type code is known, the payload length must be exactly as `ATTR` states.
    - `END `: corrupt if L is not 0, or if `META`, `SMPL`, or `TRIS` has not been read. Otherwise the file is complete: stop, and read nothing after the section's checksum. Bytes that follow are not part of the file.
@@ -105,7 +109,7 @@ This is what the library's reader does. A reader that follows it accepts every f
 
 The reader enforces no order of sections beyond step 4. It accepts `META` after `SMPL`, and an `ATTR` section before `TRIS`.
 
-The reader checks the lengths that each payload's layout states, and that every triangle corner is less than N. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that plate motion entries correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
+The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PATH geometry and topology rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that plate motion entries correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
 
 In `META`, the reader accepts any JSON object that has the members `library_version` and `config`, with any whitespace and member order. It ignores members it does not know, and of two members with the same name it keeps the last. It does not check the members of `config` against their ranges.
 
@@ -272,6 +276,45 @@ At each later resampling, the footprint is interpolated from the same-crust corn
 
 `COLL` supplements rather than changes `orogeny_age`, `orogeny_type`, and `fold_direction`: those attributes retain their existing latest-orogeny semantics. The history supports relief generation from earlier Himalayan collision events (§4.2, §5); it does not contain detailed relief or an erosion record.
 
+### `PATH`
+
+`PATH` is optional and contains only final plate-boundary and shoreline geometry. It contains no collision suture. All positions are unit vectors on the same sphere axes as `SMPL`; there are no longitude/latitude coordinates or map projections.
+
+The payload is a `u32` junction count J, J junction positions, a `u32` path count K, and K variable-length path records:
+
+| Offset | Width | Type | Field | Meaning |
+|--------|-------|------|-------|---------|
+| 0 | 4 | `u32` | J | Number of junctions |
+| 4 + 24 × j | 24 | `f64` × 3 | junction position | Unit vector (x, y, z), for j from 0 to J − 1 |
+| 4 + 24 × J | 4 | `u32` | K | Number of paths |
+| next + 0 | 1 | `u8` | kind | 1 plate boundary; 2 shoreline |
+| next + 1 | 1 | `u8` | flags | Bit 0 is closed; bits 1–7 are zero |
+| next + 2 | 2 | `u16` | reserved | Zero |
+| next + 4 | 4 | `i32` | plate A | Lower plate number for kind 1; −1 for kind 2 |
+| next + 8 | 4 | `i32` | plate B | Higher plate number for kind 1; −1 for kind 2 |
+| next + 12 | 4 | `u32` | start junction | Junction number, or `0xffffffff` for a closed path |
+| next + 16 | 4 | `u32` | end junction | Junction number, or `0xffffffff` for a closed path |
+| next + 20 | 4 | `u32` | C | Number of spline controls |
+| next + 24 + 48 × c | 48 | `f64` × 6 | control | Position (x, y, z), then tangent (x, y, z), for c from 0 to C − 1 |
+
+`next` advances by 24 + 48 × C after each path record. The payload length is exactly `8 + 24 × J + Σ(24 + 48 × C)` over the K path records. The payload ends immediately after path K − 1. Every multibyte value uses the file's little-endian encoding. Positions and tangents use binary64.
+
+An open path has at least 2 controls, valid start and end junction numbers, and its first and last control positions equal those junction positions. A closed path has at least 3 controls, no endpoint junctions (`0xffffffff` for both), and connects its final control back to its first. Every junction is referenced by at least one open-path endpoint. A junction position and every control position have squared length 1 within 1e-12. Every tangent is finite and perpendicular to its control position within 1e-10. A path of kind 1 has `0 ≤ plate A < plate B`; kind 2 has both plate values −1. If any kind-1 path exists, `ATTR` must contain `plate` with element type 2 (`int32`) and 1 component, and both plate numbers in every path must occur in that attribute.
+
+Paths are ordered by kind (1 before 2), then ascending plate A and plate B. Shoreline paths use −1 for both plate numbers. Within each group, open paths are ordered by their start node and then their first neighbor; closed paths follow and start at the lowest mesh-derived node, walking toward its lower node key. Junctions are ordered by kind and then by node key. A mesh edge key is its ordered pair of sample numbers; a triple-junction key is its triangle number; a zero-elevation vertex key is its sample number. Node-key kinds sort in the order mesh edge, triangle, vertex, then their integer fields in ascending order.
+
+#### Geometry and spline semantics
+
+These are deterministic contours of the final sample data over `TRIS`, not new terrain samples. They do not exceed the resolution of the source mesh and must not be interpreted as sub-grid geological detail.
+
+- A plate boundary separates neighbouring samples with different `plate` values. In a triangle with two plate values, the segment joins the midpoints of the two differing-label edges. A mesh-edge midpoint is the normalized sum of its endpoint unit vectors. In a triangle with three plate values, each pairwise boundary joins its edge midpoint to the normalized sum of the triangle's three sample positions. All three pairwise paths refer to the same explicit triple-junction number.
+- A shoreline is the final zero contour of the `elevation` attribute, not a `crust_type` boundary. On an edge with endpoint elevations e₀ and e₁ on opposite sides of zero, `t = e₀ / (e₀ − e₁)` and the crossing is `normalize((1 − t)p₀ + t p₁)`. An exactly zero sample is assigned to the non-negative side and crossings at it share that sample's vertex key.
+- Paths are split at every graph node whose degree differs from 2. Such endpoints, including plate triple junctions, use shared junction records; degree-2 nodes remain spline controls. A closed component has no junction record.
+- A control tangent is the derivative in unit-sphere Cartesian coordinates for a parameter interval of 1, in radians per interval. At an open endpoint it is the spherical logarithm toward the adjacent control (negated at the last endpoint). At an interior or closed control it is half the difference between the spherical logarithms toward its next and previous controls. The spherical logarithm from unit vector p toward q is `acos(p·q) × normalize(q − (p·q)p)`, or zero when the points coincide.
+- Between consecutive controls, evaluate `H(t) = (2t³ − 3t² + 1)p₀ + (t³ − 2t² + t)m₀ + (−2t³ + 3t²)p₁ + (t³ − t²)m₁` for t in [0, 1], then normalize H(t) to unit length. Here p₀ and p₁ are the endpoint positions, and m₀ and m₁ their tangents. A closed path also interpolates from its final control to its first. This gives a smooth spherical interpolation; it does not add finer source geometry.
+
+The construction is a final-mesh contour extraction and departs from §6's boundary tracking, which tracks moving boundary triangles to detect collisions during simulation. It does not record event-time plate boundaries. Historical collision sutures are also omitted: the recorded collision influence is a diffuse uplift footprint, not a connected front. Reliable sutures require storing event-time contact segments with their connected mesh topology (and the participating terrane/contact labels) before resampling changes the sample-space boundary.
+
 ### `ATTR`
 
 Each `ATTR` section holds one attribute: one named kind of data, with a value for every sample.
@@ -317,6 +360,7 @@ Library version 1.1.0 writes these attributes, in this order.
 Library version 1.0.0 wrote the same attributes, with the same values for the same `config`, except `rock_type`, which it did not write.
 Library version 1.2.0 adds the `PLAT` section; it does not change these attributes.
 Library version 1.3.0 adds the optional `COLL` section; it does not change these attributes.
+Library version 1.4.0 adds the optional `PATH` section; it does not change these attributes.
 
 | Name | Element type | Components | Unit | Range | Meaning |
 |------|--------------|------------|------|-------|---------|
@@ -514,8 +558,8 @@ Consequences a reader may rely on:
 
 ## Size
 
-For N samples and P plates the file written by `Generate` is 12 + (16 + J) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute, plus 16 + 4 + Σ(92 + 36 × S) bytes if `COLL` is present.
-The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; its size is given by the formula above.
+For N samples and P plates the file written by `Generate` is 12 + (16 + J_META) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J_META is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute, plus 16 + 4 + Σ(92 + 36 × S) bytes if `COLL` is present, plus 16 + 8 + 24 × J_PATH + Σ(24 + 48 × C_path) bytes if `PATH` is present, where J_PATH is its junction count and each path has C_path controls.
+The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; version 1.4.0 adds `PATH`. Their sizes are given by the formula above.
 
 ## Example
 

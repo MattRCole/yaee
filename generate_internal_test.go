@@ -32,7 +32,10 @@ func TestRockTypeAddsOnly(t *testing.T) {
 		if err := model.Run(context.Background(), mw, cfg.Seed, st); err != nil {
 			t.Fatal(err)
 		}
-		worlds[k] = export(cfg, mw)
+		worlds[k], err = export(context.Background(), cfg, mw)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	without, with := worlds[0], worlds[1]
 	for _, a := range without.Attributes {

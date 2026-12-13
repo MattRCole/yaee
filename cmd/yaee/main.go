@@ -18,9 +18,11 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/pprof"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -226,20 +228,34 @@ func generateCommand() *command {
 		rockArc     = fs.Float64("rock-arc-uplift", def.RockArcUplift, "Uplift rate above which continental crust is igneous rock (an active volcanic arc), in `km/My`. At least 0.")
 		rockReach   = fs.Float64("rock-reach", def.RockReach, "Distance beyond which a rock type's nearness no longer favours it, in `km`. Greater than 0. A sample farther than this from every other rock type changes type only where the noise makes a patch, and never if it is at least twice -rock-noise-amplitude.")
 		outPath     = fs.String("out", "", "Write the datafile to this `file`, replacing it if it exists.")
+		checkpoints checkpointFlag
 		writeConfig = fs.String("write-config", "", "Write the effective Config as JSON to this `file`, or to standard output if the value is \"-\".")
 		verbose     = fs.Bool("v", false, "Print the sample count, file size, and timings to standard error.")
 		cpuProfile  = fs.String("cpuprofile", "", "Write a CPU profile of the generation to this `file`, for \"go tool pprof\".")
 		memProfile  = fs.String("memprofile", "", "Write a profile of the memory allocated during the generation to this `file`, for \"go tool pprof -sample_index=alloc_space\".")
 	)
+	fs.Var(&checkpoints, "checkpoint", "Write an additional finalized world at this `time` in My; repeatable. Use 10M for 10 million years, or a bare number such as 10.")
 	return &command{
 		name:    "generate",
 		summary: "yaee generate builds a world from a Config and writes it as a datafile.",
 		notes: fmt.Sprintf(`At least one of -out and -write-config is required. With -write-config
 and no -out, the Config is checked and written and no world is generated.
 
+-checkpoint is repeatable and requires -out. Each value is a time in My:
+write 10M for ten million years, or 10 for the equivalent bare number.
+Each checkpoint is written during the same simulation pass as the final
+world, as {out stem}-{time}M{extension}; for example, world.yaee gives
+world-10M.yaee. Checkpoints are finalized readable worlds, not resumable
+simulation state. Times must be unique, greater than 0, no later than
+-duration, and on a -time-step boundary, except that -duration itself
+may be a shorter final step. Off-boundary times are rejected; choose a
+compatible -time-step. A non-final boundary must be representable as a
+full step exactly. A value within a few floating-point units of a
+boundary uses that boundary. No checkpoints are written by default.
+
 The effective Config is the default Config, then the members of the
 -config file, then each flag that is given, other than -config,
--cpuprofile, -memprofile, -out, -v, and -write-config: every other flag
+-checkpoint, -cpuprofile, -memprofile, -out, -v, and -write-config: every other flag
 sets one member of the Config. The defaults shown above are the default
 Config: an Earth-like world of 942059 samples. An invalid Config is
 reported with the name of each invalid field, and nothing is written.
@@ -256,6 +272,9 @@ Example:
 `, defaultConfigJSON()),
 		flags: fs,
 		run: func(ctx context.Context, stdout, stderr io.Writer) error {
+			if len(checkpoints) > 0 && *outPath == "" {
+				return usageError{"-checkpoint requires -out"}
+			}
 			if *outPath == "" && *writeConfig == "" {
 				return usageError{"at least one of -out and -write-config is required"}
 			}
@@ -398,7 +417,19 @@ Example:
 				defer pprof.StopCPUProfile()
 			}
 			start := time.Now()
-			world, err := yaee.Generate(ctx, cfg)
+			world, err := yaee.GenerateWithCheckpoints(ctx, cfg, checkpoints, func(snapshot *yaee.World) error {
+				path := checkpointOutputPath(*outPath, snapshot.Config.Duration)
+				checkpointStart := time.Now()
+				size, err := writeFile(path, func(w io.Writer) error { return yaee.Write(w, snapshot) })
+				if err != nil {
+					return err
+				}
+				if *verbose {
+					fmt.Fprintf(stderr, "%s: %d samples, %d triangles, %d bytes; checkpoint written in %.2fs\n",
+						path, snapshot.NumSamples(), snapshot.NumTriangles(), size, time.Since(checkpointStart).Seconds())
+				}
+				return nil
+			})
 			if err != nil {
 				return err
 			}
@@ -422,6 +453,39 @@ Example:
 			return nil
 		},
 	}
+}
+
+// checkpointFlag accepts repeatable checkpoint values in My. A trailing
+// M or m is optional and is only a human-facing unit marker.
+type checkpointFlag []float64
+
+func (c *checkpointFlag) Set(value string) error {
+	value = strings.TrimSpace(value)
+	value = strings.TrimSuffix(strings.TrimSuffix(value, "M"), "m")
+	timeMy, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return fmt.Errorf("invalid checkpoint time %q: use a number of My, such as 10M", value)
+	}
+	*c = append(*c, timeMy)
+	return nil
+}
+
+func (c *checkpointFlag) String() string {
+	values := make([]string, len(*c))
+	for i, value := range *c {
+		values[i] = strconv.FormatFloat(value, 'f', -1, 64) + "M"
+	}
+	return strings.Join(values, ",")
+}
+
+func checkpointOutputPath(out string, timeMy float64) string {
+	extension := filepath.Ext(filepath.Base(out))
+	if extension == filepath.Base(out) {
+		extension = ""
+	}
+	stem := strings.TrimSuffix(out, extension)
+	timeText := strconv.FormatFloat(timeMy, 'f', -1, 64)
+	return stem + "-" + timeText + "M" + extension
 }
 
 func renderCommand() *command {

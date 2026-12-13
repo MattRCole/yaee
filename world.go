@@ -60,6 +60,65 @@ type World struct {
 	// record and its surviving material-following footprint. It is empty
 	// when no continental terrane was accreted.
 	CollisionHistory []CollisionEvent
+
+	// Junctions holds shared endpoints for Paths, as unit vectors. It is
+	// nil when the world has no PATH section, and non-nil (possibly empty)
+	// when Paths is present.
+	Junctions []PathJunction
+
+	// Paths holds final plate boundaries and the final zero-elevation
+	// shoreline. It is nil when the world has no PATH section; Generate
+	// always provides path data, even when the list is empty.
+	Paths []Path
+}
+
+// PathJunction is a shared endpoint where paths meet. Position is a unit
+// vector on the sphere. A junction is topological: it does not assert
+// that the represented feature has sub-sample geological detail.
+type PathJunction struct {
+	Position [3]float64
+}
+
+// Path is a spherical cubic-Hermite spline over a mesh-derived path.
+type Path struct {
+	// Kind is PathPlateBoundary or PathShoreline.
+	Kind PathKind
+
+	// PlateA and PlateB identify a plate boundary, in ascending order.
+	// Both are -1 for a shoreline.
+	PlateA, PlateB int32
+
+	// Closed is true when the last control point connects back to the
+	// first. Open paths refer to their endpoint junctions; closed paths
+	// use -1 for both.
+	Closed bool
+
+	// StartJunction and EndJunction are endpoint indexes into World.Junctions,
+	// or -1 for a closed path.
+	StartJunction, EndJunction int32
+
+	// Controls are ordered along the path. Each position is a unit vector.
+	// Tangent is the derivative at that position for a unit parameter
+	// interval, projected tangent to the unit sphere; its magnitude is in
+	// radians per interval.
+	Controls []SplineControl
+}
+
+// PathKind identifies the source geometry represented by a Path.
+type PathKind uint8
+
+const (
+	// PathPlateBoundary is a boundary between two final plate labels.
+	PathPlateBoundary PathKind = 1
+	// PathShoreline is the final zero-elevation contour.
+	PathShoreline PathKind = 2
+)
+
+// SplineControl is one position and tangent of a spherical cubic-Hermite
+// spline. Tangent is a unit-sphere-space derivative, not a velocity.
+type SplineControl struct {
+	Position [3]float64
+	Tangent  [3]float64
 }
 
 // CollisionEvent records one continental terrane accreted in a collision.

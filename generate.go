@@ -6,6 +6,8 @@ package yaee
 import (
 	"context"
 	"fmt"
+	"math"
+	"slices"
 
 	"github.com/maloquacious/yaee/internal/model"
 	"github.com/maloquacious/yaee/internal/rocks"
@@ -28,20 +30,107 @@ import (
 // and uses about 800 MB of memory. It may run goroutines, all of which
 // have ended when it returns.
 func Generate(ctx context.Context, cfg Config) (*World, error) {
+	return generate(ctx, cfg, nil, nil)
+}
+
+// GenerateWithCheckpoints builds the world that cfg describes, calling
+// onCheckpoint once for each requested time in chronological order.
+//
+// Checkpoints are output requests, not resumable simulation states. Each
+// callback receives a complete final World with Config.Duration set to
+// the checkpoint time. Its values are the same as Generate with that
+// duration, including final elevation noise, rock type, plate motion,
+// collision history, and paths. The callback runs synchronously during
+// generation; the world is independent of the continuing simulation.
+//
+// Times must be unique, greater than 0, and no greater than cfg.Duration.
+// Each must be an exact multiple of cfg.TimeStep, except cfg.Duration
+// itself, which may be a shorter final step. A non-final boundary must
+// also be representable so its final step is exactly cfg.TimeStep. Values
+// within a few floating-point units of a boundary are treated as that
+// boundary; the callback's Config.Duration is the boundary value. Times
+// are sorted before callbacks run.
+//
+// A nil callback is valid only when times is empty. A callback error
+// stops generation and is returned. The returned World is the final
+// world for cfg; requesting checkpoints does not change it.
+func GenerateWithCheckpoints(ctx context.Context, cfg Config, times []float64, onCheckpoint func(*World) error) (*World, error) {
+	return generate(ctx, cfg, times, onCheckpoint)
+}
+
+func generate(ctx context.Context, cfg Config, times []float64, onCheckpoint func(*World) error) (*World, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	checkpoints, err := validateCheckpoints(cfg, times, onCheckpoint)
+	if err != nil {
+		return nil, err
+	}
 	mw, err := newModelWorld(cfg)
 	if err != nil {
 		return nil, err
 	}
-	if err := model.Run(ctx, mw, cfg.Seed, stages()); err != nil {
+	if err := model.Run(ctx, mw, cfg.Seed, stagesWithCheckpoints(cfg, checkpoints, onCheckpoint)); err != nil {
 		return nil, err
 	}
-	return export(cfg, mw), nil
+	return export(ctx, cfg, mw)
+}
+
+type checkpoint struct {
+	time  float64
+	steps int
+}
+
+func validateCheckpoints(cfg Config, times []float64, onCheckpoint func(*World) error) ([]checkpoint, error) {
+	if len(times) == 0 {
+		return nil, nil
+	}
+	if onCheckpoint == nil {
+		return nil, fmt.Errorf("yaee: checkpoint callback is nil")
+	}
+	out := make([]checkpoint, 0, len(times))
+	for _, requested := range times {
+		if !(requested > 0) || math.IsNaN(requested) || math.IsInf(requested, 0) {
+			return nil, fmt.Errorf("yaee: checkpoint time must be finite and greater than 0, got %v", requested)
+		}
+		if requested > cfg.Duration {
+			return nil, fmt.Errorf("yaee: checkpoint time %g My exceeds Duration %g My", requested, cfg.Duration)
+		}
+		if requested == cfg.Duration {
+			out = append(out, checkpoint{time: requested, steps: tectonics.Steps(requested, cfg.TimeStep)})
+			continue
+		}
+		q := requested / cfg.TimeStep
+		n := math.Round(q)
+		if !(n >= 1) || n > float64(cfg.Duration/cfg.TimeStep)+1 {
+			return nil, fmt.Errorf("yaee: checkpoint time %g My is not on a TimeStep boundary; choose a compatible TimeStep", requested)
+		}
+		boundary := n * cfg.TimeStep
+		tolerance := 4 * math.Max(math.Abs(math.Nextafter(boundary, math.Inf(1))-boundary), math.Abs(math.Nextafter(requested, math.Inf(1))-requested))
+		finalStep := boundary - float64(n-1)*cfg.TimeStep
+		if math.Abs(requested-boundary) > tolerance || boundary > cfg.Duration || finalStep != cfg.TimeStep {
+			return nil, fmt.Errorf("yaee: checkpoint time %g My is not on a TimeStep boundary; choose a compatible TimeStep", requested)
+		}
+		out = append(out, checkpoint{time: boundary, steps: int(n)})
+	}
+	slices.SortFunc(out, func(a, b checkpoint) int {
+		if a.time < b.time {
+			return -1
+		}
+		if a.time > b.time {
+			return 1
+		}
+		return 0
+	})
+	for i := 1; i < len(out); i++ {
+		if out[i-1].time == out[i].time {
+			return nil, fmt.Errorf("yaee: duplicate checkpoint time %g My", out[i].time)
+		}
+	}
+	return out, nil
 }
 
 // newModelWorld returns the working data for a valid cfg, before any
@@ -96,11 +185,76 @@ func newModelWorld(cfg Config) (*model.World, error) {
 
 // stages returns the stages of generation, in the order they run.
 func stages() []model.Stage {
-	return []model.Stage{tectonics.Plates{}, tectonics.Crust{}, tectonics.Motion{}, tectonics.Simulation{}, tectonics.ElevationNoise{}, rocks.RockType{}}
+	return stagesWithCheckpoints(Config{}, nil, nil)
+}
+
+func stagesWithCheckpoints(cfg Config, checkpoints []checkpoint, onCheckpoint func(*World) error) []model.Stage {
+	var simulation tectonics.Simulation
+	if len(checkpoints) > 0 {
+		simulation.Checkpoints = make([]int, len(checkpoints))
+		for i, cp := range checkpoints {
+			simulation.Checkpoints[i] = cp.steps
+		}
+		simulation.OnCheckpoint = func(ctx context.Context, mw *model.World, step int, elapsed float64, needsResample bool) error {
+			for _, cp := range checkpoints {
+				if cp.steps != step {
+					continue
+				}
+				snapshot := cloneModelWorld(mw)
+				snapshot.Duration = cp.time
+				if err := tectonics.FinalizeCheckpoint(ctx, snapshot, elapsed, needsResample); err != nil {
+					return err
+				}
+				snapshotConfig := cfg
+				snapshotConfig.Duration = cp.time
+				if err := model.Run(ctx, snapshot, cfg.Seed, []model.Stage{tectonics.ElevationNoise{}, rocks.RockType{}}); err != nil {
+					return err
+				}
+				world, err := export(ctx, snapshotConfig, snapshot)
+				if err != nil {
+					return err
+				}
+				if err := onCheckpoint(world); err != nil {
+					return fmt.Errorf("yaee: checkpoint at %g My: %w", cp.time, err)
+				}
+			}
+			return nil
+		}
+	}
+	return []model.Stage{tectonics.Plates{}, tectonics.Crust{}, tectonics.Motion{}, simulation, tectonics.ElevationNoise{}, rocks.RockType{}}
+}
+
+// cloneModelWorld makes checkpoint-only stages and finalization independent
+// of the simulation that continues after the callback.
+func cloneModelWorld(w *model.World) *model.World {
+	c := *w
+	c.Plate = slices.Clone(w.Plate)
+	c.PlateAxis = slices.Clone(w.PlateAxis)
+	c.PlateSpeed = slices.Clone(w.PlateSpeed)
+	c.PlateRotation = slices.Clone(w.PlateRotation)
+	c.PlateOceanAge = slices.Clone(w.PlateOceanAge)
+	c.CrustType = slices.Clone(w.CrustType)
+	c.Thickness = slices.Clone(w.Thickness)
+	c.Elevation = slices.Clone(w.Elevation)
+	c.OceanicAge = slices.Clone(w.OceanicAge)
+	c.RidgeDirection = slices.Clone(w.RidgeDirection)
+	c.OrogenyAge = slices.Clone(w.OrogenyAge)
+	c.OrogenyType = slices.Clone(w.OrogenyType)
+	c.FoldDirection = slices.Clone(w.FoldDirection)
+	c.Subducted = slices.Clone(w.Subducted)
+	c.Uplift = slices.Clone(w.Uplift)
+	c.Trench = slices.Clone(w.Trench)
+	c.RockType = slices.Clone(w.RockType)
+	c.CollisionEvents = slices.Clone(w.CollisionEvents)
+	c.CollisionTrace = make([][]model.CollisionTrace, len(w.CollisionTrace))
+	for i := range w.CollisionTrace {
+		c.CollisionTrace[i] = slices.Clone(w.CollisionTrace[i])
+	}
+	return &c
 }
 
 // export copies the working data into a World.
-func export(cfg Config, mw *model.World) *World {
+func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 	w := &World{
 		Config:    cfg,
 		Version:   version.String(),
@@ -161,7 +315,12 @@ func export(cfg Config, mw *model.World) *World {
 			}
 		}
 	}
-	return w
+	var err error
+	w.Junctions, w.Paths, err = derivePaths(ctx, w.Positions, w.Triangles, mw.Plate, mw.Elevation)
+	if err != nil {
+		return nil, err
+	}
+	return w, nil
 }
 
 // flatten returns the vectors' components: x, y, z of each in turn.

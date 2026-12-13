@@ -73,14 +73,21 @@ const resampleDistance = 500.0
 //
 // Random numbers are drawn only for rifting: by DrawRifts in every step,
 // and by Rift.
-type Simulation struct{}
+type Simulation struct {
+	// Checkpoints are one-based simulation step numbers.
+	Checkpoints []int
+	// OnCheckpoint is called after the requested step's ordinary
+	// simulation work. A branch needing final-step resampling is
+	// finalized by the callback without changing this simulation.
+	OnCheckpoint func(context.Context, *model.World, int, float64, bool) error
+}
 
 // Name returns "simulation".
 func (Simulation) Name() string { return "simulation" }
 
 // Run applies the stage.
-func (Simulation) Run(ctx context.Context, w *model.World, rng *rand.Rand) error {
-	_, err := simulate(ctx, w, rng, resampleDistance)
+func (s Simulation) Run(ctx context.Context, w *model.World, rng *rand.Rand) error {
+	_, err := simulateWithCheckpoints(ctx, w, rng, resampleDistance, s.Checkpoints, s.OnCheckpoint)
 	return err
 }
 
@@ -106,11 +113,16 @@ func Steps(duration, timeStep float64) int {
 // has moved distance km, and in every step that has a collision or a
 // rift. It returns the number of resamplings.
 func simulate(ctx context.Context, w *model.World, rng *rand.Rand, distance float64) (resamplings int, err error) {
+	return simulateWithCheckpoints(ctx, w, rng, distance, nil, nil)
+}
+
+func simulateWithCheckpoints(ctx context.Context, w *model.World, rng *rand.Rand, distance float64, checkpoints []int, onCheckpoint func(context.Context, *model.World, int, float64, bool) error) (resamplings int, err error) {
 	steps := Steps(w.Duration, w.TimeStep)
 	sub := NewSubduction(w)
 	var moved float64   // km, since the last resampling
 	var elapsed float64 // My, since the last resampling
 	var time float64    // My, since simulation start
+	nextCheckpoint := 0
 	for s := range steps {
 		if err := ctx.Err(); err != nil {
 			return resamplings, err
@@ -142,8 +154,30 @@ func simulate(ctx context.Context, w *model.World, rng *rand.Rand, distance floa
 			resamplings++
 			moved, elapsed = 0, 0
 		}
+		if onCheckpoint != nil {
+			for nextCheckpoint < len(checkpoints) && checkpoints[nextCheckpoint] == s+1 {
+				if err := onCheckpoint(ctx, w, s+1, elapsed, moved > 0); err != nil {
+					return resamplings, err
+				}
+				nextCheckpoint++
+			}
+		}
 	}
 	return resamplings, nil
+}
+
+// FinalizeCheckpoint gives a private simulation branch the final
+// resampling that a standalone run ending at this time would perform.
+// The main simulation's Subduction state is deliberately not changed.
+func FinalizeCheckpoint(ctx context.Context, w *model.World, elapsed float64, needsResample bool) error {
+	if !needsResample {
+		return nil
+	}
+	if err := Resample(ctx, w, elapsed); err != nil {
+		return err
+	}
+	RemoveEmptyPlates(w)
+	return ctx.Err()
 }
 
 // Step carries the world through one time step of dt My: the eight

@@ -140,6 +140,88 @@ func TestGenerateThenRender(t *testing.T) {
 	}
 }
 
+func TestGenerateCheckpointFiles(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "world.yaee")
+	checkpointPath := filepath.Join(dir, "world-10M.yaee")
+	mustRun(t, "generate", "-seed", "31", "-spacing", "1000", "-duration", "20",
+		"-checkpoint", "10M", "-out", out)
+
+	checkpoint, err := yaee.Read(bytes.NewReader(readFile(t, checkpointPath)))
+	if err != nil {
+		t.Fatalf("checkpoint datafile does not read back: %v", err)
+	}
+	if checkpoint.Config.Duration != 10 {
+		t.Fatalf("checkpoint Config.Duration is %g, want 10", checkpoint.Config.Duration)
+	}
+	final, err := yaee.Read(bytes.NewReader(readFile(t, out)))
+	if err != nil {
+		t.Fatalf("final datafile does not read back: %v", err)
+	}
+	if final.Config.Duration != 20 {
+		t.Fatalf("final Config.Duration is %g, want 20", final.Config.Duration)
+	}
+
+	cfg := yaee.DefaultConfig()
+	cfg.Seed, cfg.SampleSpacing, cfg.Duration = 31, 1000, 10
+	standalone, err := yaee.Generate(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want bytes.Buffer
+	if err := yaee.Write(&want, standalone); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(readFile(t, checkpointPath), want.Bytes()) {
+		t.Fatal("checkpoint file differs from standalone generation at 10 My")
+	}
+
+	cfg.Duration = 20
+	ordinary, err := yaee.Generate(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.Reset()
+	if err := yaee.Write(&want, ordinary); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(readFile(t, out), want.Bytes()) {
+		t.Fatal("checkpoint request changed final datafile bytes")
+	}
+}
+
+func TestGenerateCheckpointNamesAndRejections(t *testing.T) {
+	if got, want := checkpointOutputPath("/tmp/a.b/world.yaee", 10), "/tmp/a.b/world-10M.yaee"; got != want {
+		t.Fatalf("checkpoint path %q, want %q", got, want)
+	}
+	if got, want := checkpointOutputPath("world", 2.5), "world-2.5M"; got != want {
+		t.Fatalf("checkpoint path %q, want %q", got, want)
+	}
+	if got, want := checkpointOutputPath(".world", 2), ".world-2M"; got != want {
+		t.Fatalf("checkpoint path %q, want %q", got, want)
+	}
+
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"duplicate", []string{"-duration", "20", "-checkpoint", "10M", "-checkpoint", "10", "-out", filepath.Join(dir, "duplicate.yaee")}, "duplicate checkpoint"},
+		{"off grid", []string{"-duration", "20", "-checkpoint", "9M", "-out", filepath.Join(dir, "off-grid.yaee")}, "not on a TimeStep boundary"},
+		{"after duration", []string{"-duration", "10", "-checkpoint", "12M", "-out", filepath.Join(dir, "late.yaee")}, "exceeds Duration"},
+		{"without out", []string{"-checkpoint", "10M", "-write-config", filepath.Join(dir, "config.json")}, "-checkpoint requires -out"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{"generate", "-spacing", "1000"}, tt.args...)
+			status, stdout, stderr := yaeeRun(t, args...)
+			if status == 0 || stdout != "" || !strings.Contains(stderr, tt.want) {
+				t.Fatalf("status %d, stdout %q, stderr %q; want error containing %q", status, stdout, stderr, tt.want)
+			}
+		})
+	}
+}
+
 func TestVerboseGoesToStderr(t *testing.T) {
 	dir := t.TempDir()
 	world := filepath.Join(dir, "w.yaee")

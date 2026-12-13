@@ -52,6 +52,7 @@ const (
 	kindTris        = "TRIS"
 	kindPlateMotion = "PLAT"
 	kindCollision   = "COLL"
+	kindPaths       = "PATH"
 	kindAttr        = "ATTR"
 	kindEnd         = "END "
 )
@@ -169,6 +170,15 @@ func Write(w io.Writer, world *World) error {
 				}
 			}
 		}
+		if err := end(); err != nil {
+			return err
+		}
+	}
+
+	if world.Paths != nil {
+		payload := encodePaths(world.Junctions, world.Paths)
+		begin(kindPaths, len(payload))
+		buf = append(buf, payload...)
 		if err := end(); err != nil {
 			return err
 		}
@@ -299,6 +309,12 @@ func (w *World) check() error {
 		}
 	}
 	if err := checkCollisionHistory(w.CollisionHistory, w.Positions, w.Config.Duration, w.Config.MaxPlateSpeed, w.Config.CollisionDistance); err != nil {
+		return invalid("%s", err)
+	}
+	if err := checkPaths(w.Junctions, w.Paths); err != nil {
+		return invalid("%s", err)
+	}
+	if err := checkPathPlateReferences(w.Attributes, w.Paths); err != nil {
 		return invalid("%s", err)
 	}
 	return nil
@@ -442,6 +458,254 @@ func decodeCollisionHistory(payload []byte, samples int) ([]CollisionEvent, erro
 	return history, nil
 }
 
+// encodePaths encodes the optional PATH section.
+func encodePaths(junctions []PathJunction, paths []Path) []byte {
+	le := binary.LittleEndian
+	payload := make([]byte, 0, 8+24*len(junctions)+24*len(paths))
+	payload = le.AppendUint32(payload, uint32(len(junctions)))
+	for _, junction := range junctions {
+		for _, v := range junction.Position {
+			payload = le.AppendUint64(payload, math.Float64bits(v))
+		}
+	}
+	payload = le.AppendUint32(payload, uint32(len(paths)))
+	for _, path := range paths {
+		payload = append(payload, byte(path.Kind))
+		if path.Closed {
+			payload = append(payload, 1)
+		} else {
+			payload = append(payload, 0)
+		}
+		payload = le.AppendUint16(payload, 0)
+		payload = le.AppendUint32(payload, uint32(path.PlateA))
+		payload = le.AppendUint32(payload, uint32(path.PlateB))
+		payload = le.AppendUint32(payload, uint32(path.StartJunction))
+		payload = le.AppendUint32(payload, uint32(path.EndJunction))
+		payload = le.AppendUint32(payload, uint32(len(path.Controls)))
+		for _, control := range path.Controls {
+			for _, v := range control.Position {
+				payload = le.AppendUint64(payload, math.Float64bits(v))
+			}
+			for _, v := range control.Tangent {
+				payload = le.AppendUint64(payload, math.Float64bits(v))
+			}
+		}
+	}
+	return payload
+}
+
+// decodePaths decodes the PATH section payload. Limits and geometric
+// consistency are checked before counts are used to allocate slices.
+func decodePaths(payload []byte) ([]PathJunction, []Path, error) {
+	le := binary.LittleEndian
+	if len(payload) < 8 {
+		return nil, nil, errors.New("payload is too short for junction and path counts")
+	}
+	junctionCount := uint64(le.Uint32(payload))
+	payload = payload[4:]
+	if junctionCount > uint64(len(payload))/24 {
+		return nil, nil, errors.New("payload is too short for its junction count")
+	}
+	junctions := make([]PathJunction, int(junctionCount))
+	for i := range junctions {
+		junctions[i].Position = [3]float64{
+			math.Float64frombits(le.Uint64(payload)),
+			math.Float64frombits(le.Uint64(payload[8:])),
+			math.Float64frombits(le.Uint64(payload[16:])),
+		}
+		payload = payload[24:]
+	}
+	if len(payload) < 4 {
+		return nil, nil, errors.New("payload is too short for a path count")
+	}
+	pathCount := uint64(le.Uint32(payload))
+	payload = payload[4:]
+	if pathCount > uint64(len(payload))/24 {
+		return nil, nil, errors.New("payload is too short for its path count")
+	}
+	paths := make([]Path, int(pathCount))
+	for i := range paths {
+		if len(payload) < 24 {
+			return nil, nil, errors.New("payload is too short for a path header")
+		}
+		kind, flags := PathKind(payload[0]), payload[1]
+		if flags&^byte(1) != 0 || le.Uint16(payload[2:]) != 0 {
+			return nil, nil, fmt.Errorf("path %d has unknown flags or non-zero reserved bits", i)
+		}
+		plateA, plateB := int32(le.Uint32(payload[4:])), int32(le.Uint32(payload[8:]))
+		start, end := le.Uint32(payload[12:]), le.Uint32(payload[16:])
+		count := uint64(le.Uint32(payload[20:]))
+		payload = payload[24:]
+		if count > uint64(len(payload))/48 {
+			return nil, nil, fmt.Errorf("path %d payload is too short for its control count", i)
+		}
+		path := Path{
+			Kind:          kind,
+			PlateA:        plateA,
+			PlateB:        plateB,
+			Closed:        flags&1 != 0,
+			StartJunction: int32(start),
+			EndJunction:   int32(end),
+			Controls:      make([]SplineControl, int(count)),
+		}
+		paths[i] = path
+		for j := range paths[i].Controls {
+			paths[i].Controls[j] = SplineControl{
+				Position: [3]float64{
+					math.Float64frombits(le.Uint64(payload)),
+					math.Float64frombits(le.Uint64(payload[8:])),
+					math.Float64frombits(le.Uint64(payload[16:])),
+				},
+				Tangent: [3]float64{
+					math.Float64frombits(le.Uint64(payload[24:])),
+					math.Float64frombits(le.Uint64(payload[32:])),
+					math.Float64frombits(le.Uint64(payload[40:])),
+				},
+			}
+			payload = payload[48:]
+		}
+	}
+	if len(payload) != 0 {
+		return nil, nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
+	}
+	return junctions, paths, nil
+}
+
+// checkPaths validates the public path and junction contract.
+func checkPaths(junctions []PathJunction, paths []Path) error {
+	if paths == nil {
+		if junctions != nil {
+			return errors.New("Junctions is present but Paths is nil")
+		}
+		return nil
+	}
+	if junctions == nil {
+		return errors.New("Paths is present but Junctions is nil")
+	}
+	if uint64(len(junctions)) > math.MaxUint32 || uint64(len(paths)) > math.MaxUint32 {
+		return errors.New("junction or path count exceeds 2^32−1")
+	}
+	finite := func(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
+	unit := func(p [3]float64) bool {
+		length2 := 0.0
+		for _, x := range p {
+			if !finite(x) {
+				return false
+			}
+			length2 += x * x
+		}
+		return math.Abs(length2-1) <= 1e-12
+	}
+	for i, junction := range junctions {
+		if !unit(junction.Position) {
+			return fmt.Errorf("junction %d position is not a finite unit vector", i)
+		}
+	}
+	used := make([]bool, len(junctions))
+	for i, path := range paths {
+		if uint64(len(path.Controls)) > math.MaxUint32 {
+			return fmt.Errorf("path %d control count exceeds 2^32−1", i)
+		}
+		switch path.Kind {
+		case PathPlateBoundary:
+			if path.PlateA < 0 || path.PlateB <= path.PlateA {
+				return fmt.Errorf("path %d plate numbers are not in ascending order", i)
+			}
+		case PathShoreline:
+			if path.PlateA != -1 || path.PlateB != -1 {
+				return fmt.Errorf("path %d shoreline has plate numbers", i)
+			}
+		default:
+			return fmt.Errorf("path %d has unknown kind %d", i, path.Kind)
+		}
+		if path.Closed {
+			if path.StartJunction != -1 || path.EndJunction != -1 {
+				return fmt.Errorf("path %d is closed but has endpoint junctions", i)
+			}
+			if len(path.Controls) < 3 {
+				return fmt.Errorf("path %d is closed with fewer than 3 controls", i)
+			}
+		} else {
+			if len(path.Controls) < 2 {
+				return fmt.Errorf("path %d is open with fewer than 2 controls", i)
+			}
+			for end, id := range []int32{path.StartJunction, path.EndJunction} {
+				if id < 0 || int(id) >= len(junctions) {
+					return fmt.Errorf("path %d endpoint %d has an invalid junction", i, end)
+				}
+				used[id] = true
+				control := path.Controls[0]
+				if end == 1 {
+					control = path.Controls[len(path.Controls)-1]
+				}
+				p := junctions[id].Position
+				for k := range 3 {
+					if math.Abs(control.Position[k]-p[k]) > 1e-12 {
+						return fmt.Errorf("path %d endpoint %d does not match its junction", i, end)
+					}
+				}
+			}
+		}
+		for j, control := range path.Controls {
+			if !unit(control.Position) {
+				return fmt.Errorf("path %d control %d position is not a finite unit vector", i, j)
+			}
+			length2, tangentDot := 0.0, 0.0
+			for k, x := range control.Tangent {
+				if !finite(x) {
+					return fmt.Errorf("path %d control %d tangent is not finite", i, j)
+				}
+				length2 += x * x
+				tangentDot += control.Position[k] * x
+			}
+			if !finite(length2) || math.Abs(tangentDot) > 1e-10 {
+				return fmt.Errorf("path %d control %d tangent is not finite and tangent to the sphere", i, j)
+			}
+		}
+	}
+	for i, exists := range used {
+		if !exists {
+			return fmt.Errorf("junction %d is not referenced by a path", i)
+		}
+	}
+	return nil
+}
+
+// checkPathPlateReferences ensures boundary paths refer to labels in the
+// world's final plate attribute.
+func checkPathPlateReferences(attributes []Attribute, paths []Path) error {
+	hasBoundary := false
+	for _, path := range paths {
+		hasBoundary = hasBoundary || path.Kind == PathPlateBoundary
+	}
+	if !hasBoundary {
+		return nil
+	}
+	var plate *Attribute
+	for i := range attributes {
+		if attributes[i].Name == AttrPlate {
+			plate = &attributes[i]
+			break
+		}
+	}
+	if plate == nil || plate.Type != Int32 || plate.Components != 1 {
+		return errors.New("plate-boundary paths require the int32 plate attribute with 1 component")
+	}
+	labels := make(map[int32]bool)
+	for i, id := range plate.Int32s {
+		if id < 0 {
+			return fmt.Errorf("sample %d has a negative plate number", i)
+		}
+		labels[id] = true
+	}
+	for i, path := range paths {
+		if path.Kind == PathPlateBoundary && (!labels[path.PlateA] || !labels[path.PlateB]) {
+			return fmt.Errorf("path %d refers to a plate number not present in the plate attribute", i)
+		}
+	}
+	return nil
+}
+
 // Read decodes a datafile written by Write, in the format specified in
 // docs/datafile.md.
 //
@@ -480,7 +744,7 @@ func Read(r io.Reader) (*World, error) {
 	}
 
 	world := &World{}
-	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory bool
+	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, havePaths bool
 	names := map[string]bool{}
 	for index := 0; ; index++ {
 		what := fmt.Sprintf("section %d", index)
@@ -605,6 +869,19 @@ func Read(r io.Reader) (*World, error) {
 			}
 			world.CollisionHistory = history
 
+		case kindPaths:
+			if havePaths {
+				return nil, corrupt("%s: more than one PATH section", what)
+			}
+			if !haveSamples {
+				return nil, corrupt("%s: PATH comes before SMPL", what)
+			}
+			havePaths = true
+			world.Junctions, world.Paths, err = decodePaths(payload)
+			if err != nil {
+				return nil, corrupt("%s: %v", what, err)
+			}
+
 		case kindAttr:
 			if !haveSamples {
 				return nil, corrupt("%s: ATTR comes before SMPL", what)
@@ -630,6 +907,12 @@ func Read(r io.Reader) (*World, error) {
 			}
 			if err := checkCollisionHistory(world.CollisionHistory, world.Positions, world.Config.Duration, world.Config.MaxPlateSpeed, world.Config.CollisionDistance); err != nil {
 				return nil, corrupt("COLL: %v", err)
+			}
+			if err := checkPaths(world.Junctions, world.Paths); err != nil {
+				return nil, corrupt("PATH: %v", err)
+			}
+			if err := checkPathPlateReferences(world.Attributes, world.Paths); err != nil {
+				return nil, corrupt("PATH: %v", err)
 			}
 			return world, nil
 

@@ -4,6 +4,7 @@
 package yaee_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -560,6 +561,113 @@ func TestGenerateRepeatable(t *testing.T) {
 	a, b := mustGenerate(t, cfg), mustGenerate(t, cfg)
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("two calls with equal Configs returned different worlds")
+	}
+}
+
+func TestGenerateWithCheckpoints(t *testing.T) {
+	cfg := smallConfig(300)
+	cfg.Seed, cfg.Duration = 19, 20
+	checkpointCfg := cfg
+	checkpointCfg.Duration = 10
+
+	var checkpoint *yaee.World
+	got, err := yaee.GenerateWithCheckpoints(t.Context(), cfg, []float64{10}, func(w *yaee.World) error {
+		checkpoint = w
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint == nil {
+		t.Fatal("checkpoint callback was not called")
+	}
+	if checkpoint.Config.Duration != 10 {
+		t.Fatalf("checkpoint Config.Duration is %v, want 10", checkpoint.Config.Duration)
+	}
+	standalone := mustGenerate(t, checkpointCfg)
+	var snapshotBytes, standaloneBytes bytes.Buffer
+	if err := yaee.Write(&snapshotBytes, checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaee.Write(&standaloneBytes, standalone); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(snapshotBytes.Bytes(), standaloneBytes.Bytes()) {
+		t.Fatal("checkpoint differs from standalone generation at its Config.Duration")
+	}
+
+	ordinary := mustGenerate(t, cfg)
+	var gotBytes, ordinaryBytes bytes.Buffer
+	if err := yaee.Write(&gotBytes, got); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaee.Write(&ordinaryBytes, ordinary); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBytes.Bytes(), ordinaryBytes.Bytes()) {
+		t.Fatal("requesting a checkpoint changed final output")
+	}
+
+	// No request continues to use the ordinary generation path.
+	noCheckpoints, err := yaee.GenerateWithCheckpoints(t.Context(), cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var noCheckpointBytes bytes.Buffer
+	if err := yaee.Write(&noCheckpointBytes, noCheckpoints); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(noCheckpointBytes.Bytes(), ordinaryBytes.Bytes()) {
+		t.Fatal("an empty checkpoint request changed final output")
+	}
+}
+
+func TestGenerateWithCheckpointsValidation(t *testing.T) {
+	cfg := smallConfig(4)
+	cfg.Duration = 10
+	tests := []struct {
+		name  string
+		times []float64
+		want  string
+	}{
+		{"zero", []float64{0}, "greater than 0"},
+		{"too late", []float64{12}, "exceeds Duration"},
+		{"off grid", []float64{3}, "not on a TimeStep boundary"},
+		{"duplicate", []float64{2, 2}, "duplicate checkpoint"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := yaee.GenerateWithCheckpoints(t.Context(), cfg, tt.times, func(*yaee.World) error { return nil })
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+	var callbackTimes []float64
+	if _, err := yaee.GenerateWithCheckpoints(t.Context(), cfg, []float64{4, 2}, func(w *yaee.World) error {
+		callbackTimes = append(callbackTimes, w.Config.Duration)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(callbackTimes, []float64{2, 4}) {
+		t.Fatalf("checkpoint callbacks at %v, want [2 4]", callbackTimes)
+	}
+
+	cfg.Duration = 2
+	var snapshots int
+	world, err := yaee.GenerateWithCheckpoints(t.Context(), cfg, []float64{2}, func(w *yaee.World) error {
+		snapshots++
+		if w.Config.Duration != 2 {
+			t.Errorf("checkpoint duration %g, want 2", w.Config.Duration)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshots != 1 || world.Config.Duration != cfg.Duration {
+		t.Fatalf("callback count %d, final duration %g", snapshots, world.Config.Duration)
 	}
 }
 

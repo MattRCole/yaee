@@ -69,6 +69,9 @@ func handWorld() *yaee.World {
 
 func TestRoundTripGenerated(t *testing.T) {
 	w := mustGenerate(t, smallConfig(2000))
+	if w.Paths == nil || w.Junctions == nil {
+		t.Fatal("Generate did not provide path data")
+	}
 	data := encode(t, w)
 	got, err := yaee.Read(bytes.NewReader(data))
 	if err != nil {
@@ -90,6 +93,13 @@ func TestRoundTripGenerated(t *testing.T) {
 			collisionSamples += len(event.Samples)
 		}
 		want += 16 + 4 + 92*len(w.CollisionHistory) + 36*collisionSamples
+	}
+	if w.Paths != nil {
+		pathPayload := 8 + 24*len(w.Junctions)
+		for _, path := range w.Paths {
+			pathPayload += 24 + 48*len(path.Controls)
+		}
+		want += 16 + pathPayload
 	}
 	for _, a := range w.Attributes {
 		want += 16 + 4 + len(a.Name) + len(a.Unit) + a.Type.Size()*a.Components*2000
