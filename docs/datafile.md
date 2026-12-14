@@ -31,6 +31,24 @@ Nothing depends on it.
 
 Lengths are in kilometres (km) and times in millions of years (My).
 
+### Provenance and uncertainty
+
+Except for `META`, each value in the file is either YAEE simulation state or a
+deterministic summary/derivation of YAEE state, as specified for its field or
+section. `META.library_version` identifies the producing library, and
+`META.config` records its run parameters; neither asserts that a configured
+process occurred at a particular place. The file contains no downstream
+scenario assumptions, independent geological observations, confidence scores,
+or statistical uncertainty estimates. Its outputs are YAEE model results, not
+independently validated geology.
+
+The format records no quantified uncertainty model. Resolution limits,
+approximations, and unmodeled quantities are stated in the relevant section.
+Where a value can be unavailable, its section defines the availability flag,
+sentinel, or omission rule. A zero sentinel must not be interpreted as a valid
+zero when that rule says the value is unavailable; an absent optional section
+or legacy attribute means data is unavailable, not zero.
+
 ## Structure
 
 A file is a 12-byte header followed by sections, the last of which has the kind `END `.
@@ -299,6 +317,13 @@ This is the plate motion at the end of generation; it does not record the path t
 The payload length is exactly `4 + Σ(92 + 36 × S)` over the E event records. Every number is finite. Each event's sample records are in strictly ascending sample-number order.
 
 The collision record is per accreted terrane, not per pair of plates. Its footprint initially covers continental samples within the event's radius of influence. Its `influence` is `(1 − (d/r)²)²`, with `d` the distance used by the collision uplift profile and `r` its recorded influence radius. The fold direction is the collision fold direction at that sample. The event also records the terrane's area, collision time, convergence orientation and speed, and peak unbounded surge.
+
+If the centroid is the zero vector, the terrane's area-weighted centroid is
+undefined because the terrane circles the sphere. In that case the stored
+convergence direction and convergence speed are both zero unavailable
+sentinels: no speed at an undefined centroid is available. If the centroid is
+a unit vector, zero convergence speed is a valid zero relative velocity; the
+convergence direction is then zero because a zero velocity has no direction.
 
 At each later resampling, the footprint is interpolated from the same-crust corners used to resample the sample's crust; directions are rotated with their plate and projected tangent to the new sample position. Thus the sample numbers refer to the current fixed sample grid and the footprint follows surviving material, not the historical plate numbers or the collision's original geographic location. Replaced or subducted crust loses its footprint; new oceanic crust has none. Different collision events remain separate even when their footprints overlap. An event record remains if its entire footprint has since been replaced, in which case S is 0.
 

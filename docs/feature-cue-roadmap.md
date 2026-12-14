@@ -249,6 +249,11 @@ dominant categorical source and does not retain minority ancestry.
 
 ### Y6. Resolution, provenance, and availability metadata
 
+**Status:** satisfied by the version 1.12.0 output contract. The datafile
+specification now states the shared provenance and uncertainty policy and
+clarifies the `COLL` zero-centroid availability sentinel. Existing fields and
+flags cover the remaining requirements; no new metadata section is needed.
+
 **Requirements**
 
 - Every geometry/history record states its coordinate frame, units, spatial
