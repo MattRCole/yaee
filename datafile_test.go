@@ -125,6 +125,9 @@ func TestRoundTripGenerated(t *testing.T) {
 	if w.SubductionFrontHistory == nil {
 		t.Fatal("Generate did not provide subduction-front snapshots")
 	}
+	if w.TectonicEventHistory == nil {
+		t.Fatal("Generate did not provide tectonic-event snapshots")
+	}
 	plate := w.Attribute(yaee.AttrPlate)
 	if len(w.PlateLineage.FinalPlates) != len(w.PlateMotions) {
 		t.Fatalf("final identity map has %d entries for %d motions", len(w.PlateLineage.FinalPlates), len(w.PlateMotions))
@@ -140,11 +143,40 @@ func TestRoundTripGenerated(t *testing.T) {
 		t.Fatalf("Read: %v", err)
 	}
 	if !reflect.DeepEqual(got, w) {
+		if !reflect.DeepEqual(got.TectonicEventHistory, w.TectonicEventHistory) {
+			t.Fatalf("the TEVT section read back differs:\n got %+v\nwant %+v", got.TectonicEventHistory, w.TectonicEventHistory)
+		}
 		t.Fatal("the world read back differs from the world written")
 	}
 	// DeepEqual treats 0 and -0 as equal; the bytes do not.
 	if !bytes.Equal(encode(t, got), data) {
 		t.Fatal("writing the world read back gives different bytes")
+	}
+	foundAccretion := false
+	for i, event := range w.TectonicEventHistory {
+		if event.Type != yaee.TectonicEventAccretionSnapshot {
+			continue
+		}
+		foundAccretion = true
+		bad := *w
+		bad.TectonicEventHistory = cloneTectonicEvents(w.TectonicEventHistory)
+		bad.TectonicEventHistory[i].Components = nil
+		if err := yaee.Write(io.Discard, &bad); !errors.Is(err, yaee.ErrInvalidWorld) {
+			t.Fatalf("Write with empty collision point set: got %v, want ErrInvalidWorld", err)
+		}
+		bad = *w
+		bad.TectonicEventHistory = cloneTectonicEvents(w.TectonicEventHistory)
+		bad.TectonicEventHistory[i].Anchors = []yaee.TectonicEventAnchor{{
+			ChildIdentity: event.DonorIdentity,
+			Position:      [3]float64{0, 0, 1},
+		}}
+		if err := yaee.Write(io.Discard, &bad); !errors.Is(err, yaee.ErrInvalidWorld) {
+			t.Fatalf("Write with collision anchor: got %v, want ErrInvalidWorld", err)
+		}
+		break
+	}
+	if !foundAccretion {
+		t.Fatal("round-trip setup has no collision point set to validate")
 	}
 	// The size the specification gives, with J the length of the META
 	// JSON.
@@ -188,6 +220,16 @@ func TestRoundTripGenerated(t *testing.T) {
 		payload := 4
 		for _, record := range w.SubductionFrontHistory {
 			payload += 44 + 89*len(record.Vertices)
+		}
+		want += 16 + payload
+	}
+	if w.TectonicEventHistory != nil {
+		payload := 4
+		for _, event := range w.TectonicEventHistory {
+			payload += 56 + 8*len(event.Children) + 32*len(event.Anchors)
+			for _, component := range event.Components {
+				payload += 24 + 89*len(component.Vertices)
+			}
 		}
 		want += 16 + payload
 	}
@@ -267,6 +309,233 @@ func TestRoundTripSubductionFrontHistory(t *testing.T) {
 	if !bytes.Equal(encode(t, got), data) {
 		t.Fatal("writing the world read back gives different bytes")
 	}
+}
+
+func riftingEventConfig() yaee.Config {
+	cfg := smallConfig(24)
+	cfg.Plates = 1
+	cfg.Duration = 2
+	cfg.RiftingRate = 100
+	return cfg
+}
+
+func TestRoundTripTectonicEventHistory(t *testing.T) {
+	cfg := riftingEventConfig()
+	w := mustGenerate(t, cfg)
+	if len(w.TectonicEventHistory) != 1 {
+		t.Fatalf("forced rifting produced %d event snapshots, want one", len(w.TectonicEventHistory))
+	}
+	event := w.TectonicEventHistory[0]
+	if event.Type != yaee.TectonicEventRiftSplitSnapshot || event.Time != cfg.TimeStep ||
+		event.ID >= uint32(len(w.PlateLineage.Events)) ||
+		w.PlateLineage.Events[event.ID].Type != yaee.PlateLineageSplit ||
+		len(event.Children) < 2 || len(event.Anchors) != len(event.Children) ||
+		len(event.Components) == 0 {
+		t.Fatalf("forced rift snapshot has invalid timing, linkage, or geometry: %+v", event)
+	}
+	for i, anchor := range event.Anchors {
+		if anchor.ChildIdentity != event.Children[i] {
+			t.Fatalf("anchor %d identifies child %d, want %d", i, anchor.ChildIdentity, event.Children[i])
+		}
+		length2 := anchor.Position[0]*anchor.Position[0] +
+			anchor.Position[1]*anchor.Position[1] +
+			anchor.Position[2]*anchor.Position[2]
+		if math.Abs(length2-1) > 1e-12 {
+			t.Fatalf("anchor %d position has squared length %g, want 1", i, length2)
+		}
+	}
+	data := encode(t, w)
+	got, err := yaee.Read(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if !reflect.DeepEqual(got.TectonicEventHistory, w.TectonicEventHistory) {
+		t.Fatalf("round trip changed TEVT:\n got %+v\nwant %+v", got.TectonicEventHistory, w.TectonicEventHistory)
+	}
+	if !bytes.Equal(encode(t, got), data) ||
+		!bytes.Equal(data, encode(t, mustGenerate(t, cfg))) {
+		t.Fatal("same configuration did not produce identical TEVT datafile bytes")
+	}
+}
+
+func TestTectonicEventHistoryZeroComponentRiftRoundTrip(t *testing.T) {
+	w := mustGenerate(t, riftingEventConfig())
+	if len(w.TectonicEventHistory) != 1 ||
+		w.TectonicEventHistory[0].Type != yaee.TectonicEventRiftSplitSnapshot {
+		t.Fatalf("forced rifting produced unexpected event history: %+v", w.TectonicEventHistory)
+	}
+	zero := *w
+	zero.TectonicEventHistory = cloneTectonicEvents(w.TectonicEventHistory)
+	event := &zero.TectonicEventHistory[0]
+	event.Components = nil
+	id, parent, children, anchors, time := event.ID, event.ParentIdentity,
+		slices.Clone(event.Children), slices.Clone(event.Anchors), event.Time
+
+	data := encode(t, &zero)
+	got, err := yaee.Read(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("Read split snapshot with no resolvable boundary: %v", err)
+	}
+	if len(got.TectonicEventHistory) != 1 {
+		t.Fatalf("Read returned %d event snapshots, want one", len(got.TectonicEventHistory))
+	}
+	gotEvent := got.TectonicEventHistory[0]
+	if gotEvent.ID != id || gotEvent.Time != time || gotEvent.ParentIdentity != parent ||
+		!slices.Equal(gotEvent.Children, children) || !reflect.DeepEqual(gotEvent.Anchors, anchors) ||
+		len(gotEvent.Components) != 0 {
+		t.Fatalf("zero-component round trip lost split identity or metadata: %+v", gotEvent)
+	}
+	if !bytes.Equal(encode(t, got), data) {
+		t.Fatal("re-encoding zero-component split changed the datafile")
+	}
+}
+
+func TestTectonicEventHistoryMalformedPayloads(t *testing.T) {
+	w := mustGenerate(t, riftingEventConfig())
+	data := encode(t, w)
+	payload := sectionPayload(data, "TEVT")
+	if len(payload) < 4+52+16 {
+		t.Fatalf("TEVT payload has %d bytes, want a split record", len(payload))
+	}
+	childCount := int(binary.LittleEndian.Uint32(payload[4+44:]))
+	anchorCountOffset := 4 + 48 + 8*childCount
+	anchorCount := int(binary.LittleEndian.Uint32(payload[anchorCountOffset:]))
+	anchorOffset := anchorCountOffset + 4
+	componentOffset := anchorCountOffset + 4 + 32*anchorCount + 4
+	if len(payload) < componentOffset+24+89 {
+		t.Fatalf("TEVT payload has %d bytes, want a component vertex", len(payload))
+	}
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{
+			name: "truncated vertex",
+			data: replaceSection(data, "TEVT", payload[:len(payload)-1]),
+		},
+		{
+			name: "unknown event type",
+			data: func() []byte {
+				bad := bytes.Clone(payload)
+				bad[8] = 255
+				return replaceSection(data, "TEVT", bad)
+			}(),
+		},
+		{
+			name: "reserved event byte",
+			data: func() []byte {
+				bad := bytes.Clone(payload)
+				bad[9] = 1
+				return replaceSection(data, "TEVT", bad)
+			}(),
+		},
+		{
+			name: "non-unit position",
+			data: func() []byte {
+				bad := bytes.Clone(payload)
+				binary.LittleEndian.PutUint64(bad[componentOffset+24:], math.Float64bits(2))
+				return replaceSection(data, "TEVT", bad)
+			}(),
+		},
+		{
+			name: "anchor child identity mismatch",
+			data: func() []byte {
+				bad := bytes.Clone(payload)
+				binary.LittleEndian.PutUint64(bad[anchorOffset:], math.MaxUint64)
+				return replaceSection(data, "TEVT", bad)
+			}(),
+		},
+		{
+			name: "non-unit anchor position",
+			data: func() []byte {
+				bad := bytes.Clone(payload)
+				binary.LittleEndian.PutUint64(bad[anchorOffset+8:], math.Float64bits(2))
+				return replaceSection(data, "TEVT", bad)
+			}(),
+		},
+		{
+			name: "missing PLIN",
+			data: removeSection(data, "PLIN"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := yaee.Read(bytes.NewReader(tt.data)); !errors.Is(err, yaee.ErrCorrupt) {
+				t.Fatalf("Read: got %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
+func TestTectonicEventHistoryWriterValidation(t *testing.T) {
+	w := mustGenerate(t, riftingEventConfig())
+	tests := []struct {
+		name   string
+		change func(*yaee.World)
+	}{
+		{
+			name: "missing lineage",
+			change: func(w *yaee.World) {
+				w.PlateLineage = nil
+			},
+		},
+		{
+			name: "missing split snapshot",
+			change: func(w *yaee.World) {
+				w.TectonicEventHistory = []yaee.TectonicEventSnapshot{}
+			},
+		},
+		{
+			name: "missing child anchor",
+			change: func(w *yaee.World) {
+				w.TectonicEventHistory = cloneTectonicEvents(w.TectonicEventHistory)
+				w.TectonicEventHistory[0].Anchors = nil
+			},
+		},
+		{
+			name: "anchor child identity mismatch",
+			change: func(w *yaee.World) {
+				w.TectonicEventHistory = cloneTectonicEvents(w.TectonicEventHistory)
+				w.TectonicEventHistory[0].Anchors[0].ChildIdentity++
+			},
+		},
+		{
+			name: "non-unit anchor position",
+			change: func(w *yaee.World) {
+				w.TectonicEventHistory = cloneTectonicEvents(w.TectonicEventHistory)
+				w.TectonicEventHistory[0].Anchors[0].Position = [3]float64{2, 0, 0}
+			},
+		},
+		{
+			name: "unknown vertex flags",
+			change: func(w *yaee.World) {
+				w.TectonicEventHistory = cloneTectonicEvents(w.TectonicEventHistory)
+				w.TectonicEventHistory[0].Components[0].Vertices[0].Flags = 0x80
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bad := *w
+			tt.change(&bad)
+			if err := yaee.Write(io.Discard, &bad); !errors.Is(err, yaee.ErrInvalidWorld) {
+				t.Fatalf("Write: got %v, want ErrInvalidWorld", err)
+			}
+		})
+	}
+}
+
+func cloneTectonicEvents(events []yaee.TectonicEventSnapshot) []yaee.TectonicEventSnapshot {
+	cloned := slices.Clone(events)
+	for i := range cloned {
+		cloned[i].Children = slices.Clone(events[i].Children)
+		cloned[i].Anchors = slices.Clone(events[i].Anchors)
+		cloned[i].Components = slices.Clone(events[i].Components)
+		for j := range cloned[i].Components {
+			cloned[i].Components[j].Vertices = slices.Clone(events[i].Components[j].Vertices)
+		}
+	}
+	return cloned
 }
 
 func TestSubductionFrontHistoryMalformedPayloads(t *testing.T) {
@@ -497,8 +766,8 @@ func TestSubductionFrontRejectsNearlyRadialFrameResidual(t *testing.T) {
 func TestReadLegacyWithoutMotionHistory(t *testing.T) {
 	w := mustGenerate(t, smallConfig(24))
 	data := encode(t, w)
-	legacy := removeSection(removeSection(data, "PMOT"), "SFRN")
-	meta := bytes.Replace(sectionPayload(legacy, "META"), []byte(`"library_version":"1.9.0"`), []byte(`"library_version":"1.7.0"`), 1)
+	legacy := removeSection(removeSection(removeSection(data, "PMOT"), "SFRN"), "TEVT")
+	meta := bytes.Replace(sectionPayload(legacy, "META"), []byte(`"library_version":"1.10.0"`), []byte(`"library_version":"1.7.0"`), 1)
 	legacy = replaceSection(legacy, "META", meta)
 	got, err := yaee.Read(bytes.NewReader(legacy))
 	if err != nil {
@@ -512,6 +781,9 @@ func TestReadLegacyWithoutMotionHistory(t *testing.T) {
 	}
 	if got.SubductionFrontHistory != nil {
 		t.Fatalf("legacy file has subduction-front history %#v; want nil", got.SubductionFrontHistory)
+	}
+	if got.TectonicEventHistory != nil {
+		t.Fatalf("legacy file has tectonic-event history %#v; want nil", got.TectonicEventHistory)
 	}
 
 	// A legacy lineage-less file remains valid too; stable IDs are never

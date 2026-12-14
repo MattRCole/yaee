@@ -233,6 +233,7 @@ func cloneModelWorld(w *model.World) *model.World {
 	c.PlateLineage = clonePlateLineage(w.PlateLineage)
 	c.PlateMotionHistory = slices.Clone(w.PlateMotionHistory)
 	c.SubductionFrontHistory = cloneSubductionFrontHistory(w.SubductionFrontHistory)
+	c.TectonicEventHistory = cloneTectonicEventHistory(w.TectonicEventHistory)
 	c.NextPlateIdentity = w.NextPlateIdentity
 	c.PlateAxis = slices.Clone(w.PlateAxis)
 	c.PlateSpeed = slices.Clone(w.PlateSpeed)
@@ -270,6 +271,19 @@ func cloneSubductionFrontHistory(history []model.SubductionFrontSnapshot) []mode
 	cloned := slices.Clone(history)
 	for i := range cloned {
 		cloned[i].Vertices = slices.Clone(history[i].Vertices)
+	}
+	return cloned
+}
+
+func cloneTectonicEventHistory(history []model.TectonicEventSnapshot) []model.TectonicEventSnapshot {
+	cloned := slices.Clone(history)
+	for i := range cloned {
+		cloned[i].Children = slices.Clone(history[i].Children)
+		cloned[i].Anchors = slices.Clone(history[i].Anchors)
+		cloned[i].Components = slices.Clone(history[i].Components)
+		for j := range cloned[i].Components {
+			cloned[i].Components[j].Vertices = slices.Clone(history[i].Components[j].Vertices)
+		}
 	}
 	return cloned
 }
@@ -386,6 +400,55 @@ func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 			DowngoingIdentity:  snapshot.DowngoingIdentity,
 			Closed:             snapshot.Closed,
 			Vertices:           vertices,
+		}
+	}
+	w.TectonicEventHistory = make([]TectonicEventSnapshot, len(mw.TectonicEventHistory))
+	for i, snapshot := range mw.TectonicEventHistory {
+		var components []TectonicEventComponent
+		if len(snapshot.Components) > 0 {
+			components = make([]TectonicEventComponent, len(snapshot.Components))
+		}
+		for j, component := range snapshot.Components {
+			vertices := make([]TectonicEventVertex, len(component.Vertices))
+			for k, vertex := range component.Vertices {
+				vertices[k] = TectonicEventVertex{
+					Position:        [3]float64{vertex.Position.X, vertex.Position.Y, vertex.Position.Z},
+					Normal:          [3]float64{vertex.Normal.X, vertex.Normal.Y, vertex.Normal.Z},
+					Tangent:         [3]float64{vertex.Tangent.X, vertex.Tangent.Y, vertex.Tangent.Z},
+					NormalSpeed:     vertex.NormalSpeed,
+					TangentialSpeed: vertex.TangentialSpeed,
+					Flags:           vertex.Flags,
+				}
+			}
+			components[j] = TectonicEventComponent{
+				Type:          TectonicEventGeometryType(component.Type),
+				SideAIdentity: component.SideAIdentity,
+				SideBIdentity: component.SideBIdentity,
+				Closed:        component.Closed,
+				Vertices:      vertices,
+			}
+		}
+		var anchors []TectonicEventAnchor
+		if len(snapshot.Anchors) > 0 {
+			anchors = make([]TectonicEventAnchor, len(snapshot.Anchors))
+		}
+		for j, anchor := range snapshot.Anchors {
+			anchors[j] = TectonicEventAnchor{
+				ChildIdentity: anchor.ChildIdentity,
+				Position:      [3]float64{anchor.Position.X, anchor.Position.Y, anchor.Position.Z},
+			}
+		}
+		w.TectonicEventHistory[i] = TectonicEventSnapshot{
+			ID:                snapshot.ID,
+			Type:              TectonicEventType(snapshot.Type),
+			Time:              snapshot.Time,
+			CollisionEvent:    snapshot.CollisionEvent,
+			DonorIdentity:     snapshot.DonorIdentity,
+			RecipientIdentity: snapshot.RecipientIdentity,
+			ParentIdentity:    snapshot.ParentIdentity,
+			Children:          slices.Clone(snapshot.Children),
+			Anchors:           anchors,
+			Components:        components,
 		}
 	}
 	var err error

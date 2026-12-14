@@ -77,6 +77,13 @@ type World struct {
 	// detected.
 	SubductionFrontHistory []SubductionFrontSnapshot
 
+	// TectonicEventHistory holds event-time YAEE-model contact point sets
+	// for successful terrane accretions, and one split-generator anchor per
+	// child plus any resolvable boundary components for rifts. Event IDs
+	// refer to PLIN lifecycle-event indexes. It is nil when TEVT is absent;
+	// Generate supplies it, including an empty history.
+	TectonicEventHistory []TectonicEventSnapshot
+
 	// Junctions holds shared endpoints for Paths, as unit vectors. It is
 	// nil when the world has no PATH section, and non-nil (possibly empty)
 	// when Paths is present.
@@ -260,6 +267,133 @@ type SubductionFrontVertex struct {
 const (
 	SubductionFrontNormalAvailable  uint8 = 1 << 0
 	SubductionFrontTangentAvailable uint8 = 1 << 1
+)
+
+// TectonicEventType identifies a YAEE event-time geometry snapshot.
+type TectonicEventType uint8
+
+const (
+	// TectonicEventAccretionSnapshot is a successful terrane transfer in a
+	// YAEE-model collision. Its geometry is a point set, not a connected
+	// contact line or proven geological suture.
+	TectonicEventAccretionSnapshot TectonicEventType = 1
+	// TectonicEventRiftSplitSnapshot is a YAEE plate split. Its anchors are
+	// split-generator seeds; its optional components are native-mesh child
+	// boundaries, not faults or grabens.
+	TectonicEventRiftSplitSnapshot TectonicEventType = 2
+)
+
+// TectonicEventGeometryType identifies how a geometry component's vertices
+// are interpreted.
+type TectonicEventGeometryType uint8
+
+const (
+	// TectonicEventPointSet is a deterministic set of points. Vertex order
+	// is canonical only; no line continuity is implied.
+	TectonicEventPointSet TectonicEventGeometryType = 1
+	// TectonicEventPolyline is an ordered mesh-derived component. Only
+	// consecutive vertices, and the final-to-first pair when Closed, join.
+	TectonicEventPolyline TectonicEventGeometryType = 2
+)
+
+// NoCollisionEvent is the CollisionEvent value for a rift event, which
+// has no COLL record.
+const NoCollisionEvent uint32 = ^uint32(0)
+
+// TectonicEventSnapshot records the instant and geometry of one successful
+// YAEE terrane transfer or rift split. ID is the zero-based index of the
+// linked PLIN event and is stable within the generated run.
+type TectonicEventSnapshot struct {
+	// ID is the index of the corresponding lifecycle record in PLIN.
+	ID uint32
+	// Type identifies a successful accretion or a rift split.
+	Type TectonicEventType
+	// Time is the event instant in My since simulation start.
+	Time float64
+	// CollisionEvent is the corresponding COLL index, or NoCollisionEvent
+	// for a rift split.
+	CollisionEvent uint32
+
+	// DonorIdentity and RecipientIdentity are set for an accretion event.
+	DonorIdentity     uint64
+	RecipientIdentity uint64
+
+	// ParentIdentity and Children are set for a split. The first child
+	// retains the parent's identity; children use PLIN fragment order.
+	ParentIdentity uint64
+	Children       []uint64
+
+	// Anchors has one split-generator seed position per child, in child
+	// order. Anchors are placement cues, not boundary vertices or axes.
+	// Accretion events have no anchors.
+	Anchors []TectonicEventAnchor
+
+	// Components are in stable participant-pair and path/component order.
+	// A rift split may have none when its children share no native-mesh
+	// boundary. Accretions always have one point-set component.
+	Components []TectonicEventComponent
+}
+
+// TectonicEventAnchor is the actual sample used by YAEE to seed one rift
+// fragment. Its position is a unit vector on the SMPL sphere axes. It is a
+// split-generator placement cue, not a boundary vertex, rift axis, fault,
+// or geological observation.
+type TectonicEventAnchor struct {
+	// ChildIdentity is the stable PLIN identity of the fragment seeded here.
+	ChildIdentity uint64
+	// Position is the seed sample's unit vector at the split instant.
+	Position [3]float64
+}
+
+// TectonicEventComponent is one point set or polyline component.
+type TectonicEventComponent struct {
+	// Type is a point set or an ordered polyline.
+	Type TectonicEventGeometryType
+
+	// SideAIdentity and SideBIdentity are the stable child identities on
+	// either side of a rift trace. SideA is lower than SideB; the fields
+	// are zero for collision point sets.
+	SideAIdentity uint64
+	SideBIdentity uint64
+
+	// Closed connects the final vertex to the first, without repeating
+	// the first vertex. It is false for point sets.
+	Closed bool
+
+	// Vertices are standalone unit vectors in the SMPL sphere axes. For
+	// point sets their order implies no connectivity. For polylines the
+	// sequence defines component traversal at native sample scale.
+	Vertices []TectonicEventVertex
+}
+
+// TectonicEventVertex contains a unit-vector position and optional local
+// frame and relative motion at an event location.
+type TectonicEventVertex struct {
+	// Position is a unit vector on the SMPL sphere axes.
+	Position [3]float64
+	// Normal points from SideAIdentity toward SideBIdentity, or is zero
+	// when TectonicEventNormalAvailable is not set.
+	Normal [3]float64
+	// Tangent points in increasing component vertex order, or is zero
+	// when TectonicEventTangentAvailable is not set.
+	Tangent [3]float64
+
+	// NormalSpeed is (side B velocity − side A velocity) · Normal in km/My.
+	// For rift traces, positive means opening. It is zero when unavailable.
+	NormalSpeed float64
+	// TangentialSpeed is (side B velocity − side A velocity) · Tangent in
+	// km/My. Positive means side B moves in increasing vertex order. It is
+	// zero when unavailable.
+	TangentialSpeed float64
+	// Flags distinguish unavailable frames from valid zero speeds.
+	Flags uint8
+}
+
+const (
+	// TectonicEventNormalAvailable marks Normal and NormalSpeed as valid.
+	TectonicEventNormalAvailable uint8 = 1 << 0
+	// TectonicEventTangentAvailable marks Tangent and TangentialSpeed valid.
+	TectonicEventTangentAvailable uint8 = 1 << 1
 )
 
 // PathJunction is a shared endpoint where paths meet. Position is a unit

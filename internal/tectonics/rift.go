@@ -333,6 +333,7 @@ func RiftAt(ctx context.Context, w *model.World, areas []float64, k int32, rng *
 	number := make([]int32, n)
 	number[0] = k
 	parentIdentity := w.PlateIdentity[k]
+	lineageEventID := uint32(len(w.PlateLineage))
 	children := make([]uint64, n)
 	children[0] = parentIdentity
 	for f := 1; f < n; f++ {
@@ -380,6 +381,16 @@ func RiftAt(ctx context.Context, w *model.World, areas []float64, k int32, rng *
 	}
 	w.NumPlates += n - 1
 	w.PlateOceanAge = PlateOceanAges(w)
+	anchors := make([]model.TectonicEventAnchor, n)
+	for f, seedSample := range seed {
+		sample := samples[seedSample]
+		anchors[f] = model.TectonicEventAnchor{
+			ChildIdentity: children[f],
+			Position:      points[sample],
+		}
+	}
+	w.TectonicEventHistory = append(w.TectonicEventHistory,
+		snapshotRiftSplit(w, lineageEventID, time, parentIdentity, children, anchors))
 	return n, nil
 }
 

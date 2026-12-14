@@ -68,7 +68,7 @@ It is what `zlib.crc32` returns in Python, `crc32.ChecksumIEEE` in Go, and `java
 
 ### Section kinds and their order
 
-A version 1.9.0 file written by `Generate` has these sections, in this order:
+A version 1.10.0 file written by `Generate` has these sections, in this order:
 
 | Order | Kind | Hexadecimal | Count | Payload |
 |-------|------|-------------|-------|---------|
@@ -80,10 +80,11 @@ A version 1.9.0 file written by `Generate` has these sections, in this order:
 | 6 | `PLIN` | `50 4c 49 4e` | 0 or 1 | Stable plate identities and lifecycle events |
 | 7 | `PMOT` | `50 4d 4f 54` | 0 or 1 | Time-resolved stable-identity plate rotations |
 | 8 | `SFRN` | `53 46 52 4e` | 0 or 1 | Per-step YAEE-model subduction-front snapshots |
-| 9 | `PATH` | `50 41 54 48` | 0 or 1 | Final plate-boundary and shoreline splines |
-| 10 | `BKIN` | `42 4b 49 4e` | 0 or 1 | Final relative kinematics at boundary PATH controls |
-| 11 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
-| 12 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
+| 9 | `TEVT` | `54 45 56 54` | 0 or 1 | Event-time collision/accretion and rift-split snapshots |
+| 10 | `PATH` | `50 41 54 48` | 0 or 1 | Final plate-boundary and shoreline splines |
+| 11 | `BKIN` | `42 4b 49 4e` | 0 or 1 | Final relative kinematics at boundary PATH controls |
+| 12 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
+| 13 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
 
 A later version of the library may add sections of other kinds, anywhere between the header and `END `, without changing the format version.
 A reader must skip a section whose kind it does not know; see "Reading a file".
@@ -100,6 +101,8 @@ Files written before library version 1.8.0 do not have `PMOT`.
 `Write` omits `PMOT` when `World.PlateMotionHistory` is nil; `Generate` always supplies it, including an empty history when `duration_my` is 0.
 Files written before library version 1.9.0 do not have `SFRN`.
 `Write` omits `SFRN` when `World.SubductionFrontHistory` is nil; `Generate` always supplies it, including an empty history when no front was detected or `duration_my` is 0.
+Files written before library version 1.10.0 do not have `TEVT`.
+`Write` omits `TEVT` when `World.TectonicEventHistory` is nil; `Generate` always supplies it, including an empty history when no supported event occurred or `duration_my` is 0.
 
 ### Reading a file
 
@@ -114,7 +117,8 @@ This is what the library's reader does. A reader that follows it accepts every f
    - `COLL`: corrupt if no `SMPL` section has been read, if a second `COLL` section has been read, or if its payload is invalid as specified below.
    - `PLIN`: corrupt if no `SMPL` section has been read, if a second `PLIN` section has been read, or if its payload is invalid as specified below.
    - `PMOT`: corrupt if no `SMPL` section has been read, if a second `PMOT` section has been read, or if its payload is invalid as specified below. Its stable-identity and timeline checks are made at `END `, so `PLIN` may appear later.
-   - `SFRN`: corrupt if no `SMPL` section has been read, if a second `SFRN` section has been read, or if its payload is invalid as specified below. Its participant and motion-interval checks are made at `END `, so `PLIN` and `PMOT` may appear later.
+    - `SFRN`: corrupt if no `SMPL` section has been read, if a second `SFRN` section has been read, or if its payload is invalid as specified below. Its participant and motion-interval checks are made at `END `, so `PLIN` and `PMOT` may appear later.
+    - `TEVT`: corrupt if no `SMPL` section has been read, if a second `TEVT` section has been read, or if its payload is invalid as specified below. Its event-reference checks are made at `END `, so `PLIN` and `COLL` may appear later.
    - `PATH`: corrupt if no `SMPL` section has been read, if a second `PATH` section has been read, or if its payload is invalid as specified below.
    - `BKIN`: corrupt if no `SMPL` section has been read, if a second `BKIN` section has been read, or if its payload is invalid as specified below.
    - `TRIS` and `ATTR`: corrupt if no `SMPL` section has been read, because N is not known.
@@ -125,7 +129,7 @@ This is what the library's reader does. A reader that follows it accepts every f
 
 The reader enforces no order of sections beyond step 4. It accepts `META` after `SMPL`, and an `ATTR` section before `TRIS`.
 
-The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PLAT, PLIN, PMOT, SFRN, PATH and BKIN rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that PLAT records correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
+The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PLAT, PLIN, PMOT, SFRN, TEVT, PATH and BKIN rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that PLAT records correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
 
 In `META`, the reader accepts any JSON object that has the members `library_version` and `config`, with any whitespace and member order. It ignores members it does not know, and of two members with the same name it keeps the last. It does not check the members of `config` against their ranges.
 
@@ -330,7 +334,7 @@ An accretion is a terrane transfer, not a merge of whole plate identities. Donor
 
 Disappearance has no cause field. The simulation establishes only that no sample remains for that identity after the resampling and plate processing. It does not reliably distinguish complete subduction, terrane transfer, or a combination as the cause. The event does not imply geological extinction or whole-plate merger.
 
-The event record contains no event-time plate-label snapshot, motion history, or boundary geometry. Use stable IDs to join the lifecycle records and use the final map only for final labels. `PLIN` does not identify plate-carried crustal domains or geological terranes beyond the YAEE collision's recorded terrane transfer.
+The event record contains no event-time plate-label snapshot, motion history, or boundary geometry. `TEVT`, when present, references selected split/accretion events by their `PLIN` event indexes and contains their event-time geometry. Use stable IDs to join lifecycle records and the final map only for final labels. `PLIN` does not identify plate-carried crustal domains or geological terranes beyond the YAEE collision's recorded terrane transfer.
 
 The payload length must exactly match all counts. A reader rejects an unknown event type, nonzero reserved bytes, truncated records, trailing payload bytes, non-finite/out-of-range times, non-sequential or repeated created identities, invalid split parent/children, accretion participants that are not active, invalid or repeated `COLL` links, disappearance of an inactive identity, a final map inconsistent with the `plate` attribute or `PLAT`, or lifecycle events that do not account for every final active identity. When `PLIN` is present, every `COLL` record must have exactly one accretion event link. A file without `PLIN` has no stable identity or lineage data; readers must not infer it from plate labels.
 
@@ -432,6 +436,78 @@ The axis and angular speed are the values that produced this interval's displace
 A line graph with branches is represented by separate deterministic segments, not by an invented traversal through the branch. Isolated samples remain explicit one-vertex records. The data does not contain sample indexes, source/material trajectories, boundary persistence, accumulated displacement, a slab surface, or geological process validation. Do not join records across steps as an episode unless a downstream model independently defines that interpretation.
 
 At `END `, a reader rejects an unknown type or flag, nonzero reserved bytes, truncated records or vertices, trailing payload bytes, zero vertices, a closed record with fewer than three vertices or a repeated first vertex, non-finite/out-of-range times, an interval whose duration differs from `min(time_step_my, duration_my − start_time)` by more than `1e-12 × max(abs(actual), abs(expected)) + 8 × smallest-positive-binary64`, non-sequential interval-local IDs, records out of time or stable-participant order, identical participant identities, missing participant motion intervals with exactly matching times, non-unit/non-finite positions or available frame vectors (unit-length tolerance 1e-12), frame vectors not tangent/perpendicular within 1e-10, nonzero values for unavailable components, and speeds whose magnitude exceeds `2 × max_plate_speed_km_per_my` (allowing relative tolerance 1e-12). A file without `SFRN` is valid and has no subduction-front snapshot data; readers must not reconstruct it from final `PATH`, elevation, or `PMOT`.
+
+### `TEVT`
+
+`TEVT` stores event-time geometry for successful YAEE terrane transfers and rift splits. Every event is an instant at its recorded time, not an interval. `ID` is the zero-based index of the corresponding lifecycle record in `PLIN`; it is stable within that `PLIN` history and does not use a mutable plate number. The section contains one snapshot for every `PLIN` accretion and split event. Older files may omit the section.
+
+The payload is a `u32` event count R followed by R variable-length event records:
+
+| Offset | Width | Type | Field | Meaning |
+|--------|-------|------|-------|---------|
+| 0 | 4 | `u32` | R | Number of event snapshots; 0 to `2^32 − 1` |
+| 4 + preceding records | 48 | fields below | event header | Fixed header before child identities, anchors, and components |
+| event + 0 | 4 | `u32` | ID | Index of the corresponding event in `PLIN` |
+| event + 4 | 1 | `u8` | type | 1 accretion contact snapshot; 2 rift split snapshot |
+| event + 5 | 3 | `bytes[3]` | reserved | All zero |
+| event + 8 | 8 | `f64` | time | Instant in My since simulation start |
+| event + 16 | 4 | `u32` | COLL index | Corresponding `COLL` record, or `0xffffffff` for a rift |
+| event + 20 | 8 | `u64` | donor identity | Stable `PLIN` identity giving up a terrane; zero for a rift |
+| event + 28 | 8 | `u64` | recipient identity | Stable `PLIN` identity receiving a terrane; zero for a rift |
+| event + 36 | 8 | `u64` | parent identity | Stable split-parent identity; zero for an accretion |
+| event + 44 | 4 | `u32` | C | Number of child identities; zero for an accretion |
+| event + 48 | `8 × C` | `u64` × C | child identities | Stable rift child IDs in `PLIN` fragment-centroid order |
+| event + 48 + `8 × C` | 4 | `u32` | A | Number of child anchors |
+| event + 52 + `8 × C` | `32 × A` | records | anchors | One child identity and position per anchor |
+| event + 52 + `8 × C` + `32 × A` | 4 | `u32` | G | Number of geometry components; 0 to `2^32 − 1` |
+| event + 56 + `8 × C` + `32 × A` | variable | — | components | G components, each with a 24-byte header and vertices |
+
+Each anchor is 32 bytes:
+
+| Offset | Width | Type | Field | Meaning |
+|--------|-------|------|-------|---------|
+| 0 | 8 | `u64` | child identity | Stable child identity this anchor locates |
+| 8 | 24 | `f64` × 3 | position | Unit vector `(x, y, z)` on the `SMPL` sphere axes |
+
+An event occupies `56 + 8 × C + 32 × A + Σ(24 + 89 × V)` bytes, where C and A are its child and anchor counts, the sum is over its components, and V is that component's vertex count.
+
+Each component has this header followed by V fixed-size vertices:
+
+| Offset | Width | Type | Field | Meaning |
+|--------|-------|------|-------|---------|
+| 0 | 1 | `u8` | type | 1 deterministic point set; 2 ordered polyline |
+| 1 | 1 | `u8` | flags | Bit 0: closed polyline; bits 1–7 are zero |
+| 2 | 2 | `u16` | reserved | Zero |
+| 4 | 8 | `u64` | side A identity | Lower stable child identity for a rift polyline; zero for a point set |
+| 12 | 8 | `u64` | side B identity | Higher stable child identity for a rift polyline; zero for a point set |
+| 20 | 4 | `u32` | V | Number of vertices |
+
+Each vertex is exactly 89 bytes:
+
+| Offset | Width | Type | Field | Meaning |
+|--------|-------|------|-------|---------|
+| 0 | 24 | `f64` × 3 | position | Unit vector `(x, y, z)` on the `SMPL` sphere axes |
+| 24 | 24 | `f64` × 3 | normal | Unit tangent from side A toward side B, or zero when unavailable |
+| 48 | 24 | `f64` × 3 | tangent | Unit path tangent in increasing component order, or zero when unavailable |
+| 72 | 8 | `f64` | normal speed | `(velocity_B − velocity_A) · normal`, in km/My; zero when unavailable |
+| 80 | 8 | `f64` | tangential speed | `(velocity_B − velocity_A) · tangent`, in km/My; zero when unavailable |
+| 88 | 1 | `u8` | flags | Bit 0: normal and normal speed available; bit 1: tangent and tangential speed available; bits 2–7 are zero |
+
+All multibyte values use the file's little-endian encoding. Positions and vectors use the fixed global sphere axes of `SMPL`; vectors are tangent to the sphere at their position. An unavailable vector and its speed must both be exactly zero. A valid zero speed has its availability bit set.
+
+For type 1, `ID` selects a type-3 accretion in `PLIN`, and `COLL index` selects that record in `COLL`. Time, donor identity, and recipient identity exactly match those linked records. `A` is zero. There is exactly one component, of type 1, and its vertices are YAEE collision-front sample positions captured after the detecting step's plate advance and before the forced resampling at that same event time. Their order is the source sample-number order, but the sample numbers are not stored and the order does **not** imply a line or any point-to-point connection. These are a YAEE-model contact point set, not a proven geological suture or a terrane outline. The source `Collision.At` geometry is pair-wide; if one detected plate-pair collision transfers multiple terranes, that point set is repeated for each linked accretion record. Normal, tangent, and local speeds are unavailable: the collision detector does not establish a continuous ordered contact trace and local boundary frame for each transferred terrane. The aggregate convergence direction and speed remain in the linked `COLL` record.
+
+For type 2, `ID` selects a type-2 split in `PLIN`. `COLL index`, donor, and recipient are `0xffffffff`, zero, and zero respectively. Parent and children exactly match `PLIN`; the first child retains the parent's stable identity. `A` equals C. In child order, each anchor records the actual per-fragment seed sample selected by YAEE's `RiftAt` split algorithm, including its fallback seed when needed. Its position is that sample's unit vector on the `SMPL` axes at the split instant. An anchor is a split-generator seed/placement cue, **not** a boundary vertex, exact rift axis, fault, or geological observation.
+
+Components, if any, are the interfaces between child labels immediately after YAEE's split assignment at the event time, before any child moves. The triangulation is used internally: edge crossings are normalized sample-edge midpoints, and a triangle with three child labels has a normalized triangle-centre junction. Coordinates are standalone unit vectors and sample indexes are not stored. If no child labels are direct mesh neighbors—for example, because other plates lie between them—`G` is zero. The split time, lineage, and per-child seed anchors remain available, but no connected child boundary is resolvable at native mesh scale. Anchors are not used to invent a boundary or fill in missing components. This is native-sample-scale, mesh-derived YAEE split geometry, not sub-grid detail or geologically authoritative topology. It is not a fault system or graben. No other plate boundary is included.
+
+Rift components are ordered by ascending `(side A identity, side B identity)`, with side A lower than side B. Within each pair, the graph is split into maximal paths at every node whose degree differs from 2; branch vertices may occur in multiple components. Open paths are ordered by their first node and then first neighbor. A closed component starts at its lowest node and walks toward its lower-key neighbor; its first point is not repeated. Internal node keys sort edge midpoints by ascending endpoint sample numbers before triangle centres by triangle number. These sample/triangle indexes are canonicalization keys only and are not serialized. Only consecutive vertices are connected; a closed component also connects its final and first vertices.
+
+For rift components, the normal points from the side-A child toward the side-B child. The tangent follows increasing stored vertex order. Relative velocities use the new child axes and angular speeds assigned by the split at time `time`, evaluated at each trace position: `velocity_k = radius_km × angular_speed_k × (axis_k × position)`. Positive normal speed means opening; negative means closing. Positive tangential speed means side B moves relative to side A in increasing component order. A degenerate local frame is marked unavailable, not as zero motion. The values are exact rigid-body velocities from the split-assigned motions at the instant; they do not represent accumulated extension.
+
+Every event's `ID` equals its `PLIN` index. Records are ordered by strictly ascending ID. Every `PLIN` split/accretion event has exactly one `TEVT` record when the section is present, and every `COLL` record is linked exactly once through the corresponding accretion snapshot. Accretion records have A = 0 and exactly one non-empty point-set component. Rift records have exactly one anchor per child, in child order; each anchor identity equals the matching child identity in the record and each position is a unit vector. Rift G may be zero. Times exactly match `PLIN` and, for accretion, `COLL`. The section does not claim that an event's geometry persists or continues into another record.
+
+At `END `, a reader rejects an unknown event/component type or flag, nonzero reserved bytes, truncated records/anchors/vertices, trailing payload bytes, non-finite/out-of-range times or positions/speeds, an anchor identity that differs from its corresponding child identity, a non-unit anchor or vertex position or available frame vector, a frame vector not tangent to its position, a normal without a tangent, nonzero values for an unavailable frame component, speeds exceeding `2 × max_plate_speed_km_per_my` (allowing relative tolerance `1e-12`), invalid or repeated `PLIN`/`COLL` references, mismatch between linked event type/time/participants, missing snapshots for a `PLIN` split/accretion event, a rift anchor count that differs from its child count, an accretion point set without A = 0 and exactly one non-empty point-set component, a point set with invalid side/closure metadata or nonzero frame data, a rift side identity not listed among the event's children, or a closed polyline with fewer than three vertices or a repeated first vertex. An open polyline has at least two vertices. A rift split may have zero components when no child boundary is resolvable at native sample scale. A file without `TEVT` has no collision point sets or rift split anchors/traces; readers must not reconstruct them from final `PATH`.
 
 ### `PATH`
 
@@ -765,7 +841,9 @@ Consequences a reader may rely on:
 ## Size
 
 For N samples and P plates the file written by `Generate` is 12 + (16 + J_META) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J_META is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute, plus 16 + 4 + Σ(92 + 36 × S) bytes if `COLL` is present, plus 16 + 8 + 8 × P + Σ(L_event) bytes if `PLIN` is present, plus 16 + 4 + 60 × M bytes if `PMOT` is present, plus 16 + 4 + Σ(44 + 89 × V) bytes if `SFRN` is present, plus 16 + 8 + 24 × J_PATH + Σ(24 + 48 × C_path) bytes if `PATH` is present, plus 16 + 4 + Σ(8 + 89 × C_boundary) bytes if `BKIN` is present. `L_event` is the event length from the `PLIN` event table: 20 bytes for creation or disappearance, 32 bytes for accretion, and 24 + 8 × C bytes for a split with C children. M is the number of PMOT intervals; V is the vertex count of each SFRN record. J_PATH is its junction count, each PATH has C_path controls, and each boundary PATH has C_boundary controls.
+For library version 1.10.0, add `16 + 4 + Σ(56 + 8 × C + 32 × A + Σ(24 + 89 × V))` bytes for `TEVT`, where C and A are the child and anchor counts in each event and the inner sum is over that event's components; V is each component's vertex count.
 The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; version 1.4.0 adds `PATH`; version 1.6.0 adds `BKIN`; version 1.7.0 adds `PLIN`; version 1.8.0 adds `PMOT`; version 1.9.0 adds `SFRN`. Their sizes are given by the formula above.
+Version 1.10.0 adds `TEVT`; its size is given by the formula above. The version 1.8.0 example below is a legacy file and validly omits both `SFRN` and `TEVT`.
 
 ## Example
 

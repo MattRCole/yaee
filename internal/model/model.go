@@ -122,6 +122,11 @@ type World struct {
 	// the YAEE-detected subduction fronts.
 	SubductionFrontHistory []SubductionFrontSnapshot
 
+	// TectonicEventHistory records event-time collision/accretion and
+	// rift-split anchors and geometry. Event IDs are indexes into
+	// PlateLineage.
+	TectonicEventHistory []TectonicEventSnapshot
+
 	// Plate is the number of the plate each sample belongs to, from 0
 	// to NumPlates-1.
 	Plate []int32
@@ -293,6 +298,75 @@ type SubductionFrontVertex struct {
 	TangentialSpeed float64
 	Flags           uint8
 }
+
+// TectonicEventType identifies the supported event snapshot kinds.
+type TectonicEventType uint8
+
+const (
+	TectonicEventAccretion TectonicEventType = 1
+	TectonicEventRiftSplit TectonicEventType = 2
+)
+
+// TectonicEventGeometryType identifies the geometry representation of a
+// component.
+type TectonicEventGeometryType uint8
+
+const (
+	TectonicEventPointSet TectonicEventGeometryType = 1
+	TectonicEventPolyline TectonicEventGeometryType = 2
+)
+
+// TectonicEventSnapshot stores one event-time geometry record. ID is the
+// corresponding index in PlateLineage, making the reference stable across
+// mutable plate-label changes.
+type TectonicEventSnapshot struct {
+	ID             uint32
+	Type           TectonicEventType
+	Time           float64
+	CollisionEvent uint32 // corresponding CollisionEvents index; max uint32 for a rift
+
+	DonorIdentity     uint64 // accretion role
+	RecipientIdentity uint64 // accretion role
+
+	ParentIdentity uint64   // rift split role
+	Children       []uint64 // fragment-centroid order; first retains the parent identity
+
+	Anchors    []TectonicEventAnchor
+	Components []TectonicEventComponent
+}
+
+// TectonicEventAnchor locates the actual sample used to seed one rift
+// fragment. It is a split-generator placement cue, not boundary geometry.
+type TectonicEventAnchor struct {
+	ChildIdentity uint64
+	Position      sphere.Vec
+}
+
+// TectonicEventComponent is a deterministic point set or ordered polyline
+// component. Side identities and local frames are used by rift polylines.
+type TectonicEventComponent struct {
+	Type          TectonicEventGeometryType
+	SideAIdentity uint64
+	SideBIdentity uint64
+	Closed        bool
+	Vertices      []TectonicEventVertex
+}
+
+// TectonicEventVertex stores a standalone spherical position and optional
+// local frame/kinematics. Unavailable frame values and speeds are zero.
+type TectonicEventVertex struct {
+	Position        sphere.Vec
+	Normal          sphere.Vec
+	Tangent         sphere.Vec
+	NormalSpeed     float64
+	TangentialSpeed float64
+	Flags           uint8
+}
+
+const (
+	TectonicEventNormalAvailable  uint8 = 1 << 0
+	TectonicEventTangentAvailable uint8 = 1 << 1
+)
 
 const (
 	SubductionFrontNormalAvailable  uint8 = 1 << 0

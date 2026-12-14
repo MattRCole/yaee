@@ -11,6 +11,7 @@ import (
 	"hash/crc32"
 	"io"
 	"math"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/maloquacious/yaee/internal/cerrs"
@@ -55,6 +56,7 @@ const (
 	kindLineage     = "PLIN"
 	kindMotionHist  = "PMOT"
 	kindSubduction  = "SFRN"
+	kindTectonicEvt = "TEVT"
 	kindPaths       = "PATH"
 	kindBoundaryKin = "BKIN"
 	kindAttr        = "ATTR"
@@ -200,6 +202,15 @@ func Write(w io.Writer, world *World) error {
 	if world.SubductionFrontHistory != nil {
 		payload := encodeSubductionFrontHistory(world.SubductionFrontHistory)
 		begin(kindSubduction, len(payload))
+		buf = append(buf, payload...)
+		if err := end(); err != nil {
+			return err
+		}
+	}
+
+	if world.TectonicEventHistory != nil {
+		payload := encodeTectonicEventHistory(world.TectonicEventHistory)
+		begin(kindTectonicEvt, len(payload))
 		buf = append(buf, payload...)
 		if err := end(); err != nil {
 			return err
@@ -358,6 +369,9 @@ func (w *World) check() error {
 		return invalid("%s", err)
 	}
 	if err := checkSubductionFrontHistory(w.SubductionFrontHistory, w.PlateLineage, w.PlateMotionHistory, w.Config); err != nil {
+		return invalid("%s", err)
+	}
+	if err := checkTectonicEventHistory(w.TectonicEventHistory, w.PlateLineage, w.CollisionHistory, w.Config); err != nil {
 		return invalid("%s", err)
 	}
 	if err := checkPaths(w.Junctions, w.Paths); err != nil {
@@ -897,6 +911,351 @@ func checkSubductionFrontHistory(history []SubductionFrontSnapshot, lineage *Pla
 			if math.Abs(vertex.NormalSpeed) > limit || math.Abs(vertex.TangentialSpeed) > limit {
 				return fmt.Errorf("record %d vertex %d speed exceeds 2 × Config.MaxPlateSpeed", i, j)
 			}
+		}
+	}
+	return nil
+}
+
+const (
+	tectonicEventVertexSize     = 89
+	tectonicEventHeaderSize     = 48
+	tectonicComponentHeaderSize = 24
+)
+
+func encodeTectonicEventHistory(history []TectonicEventSnapshot) []byte {
+	le := binary.LittleEndian
+	payload := le.AppendUint32(nil, uint32(len(history)))
+	for _, event := range history {
+		payload = le.AppendUint32(payload, event.ID)
+		payload = append(payload, byte(event.Type), 0, 0, 0)
+		payload = le.AppendUint64(payload, math.Float64bits(event.Time))
+		payload = le.AppendUint32(payload, event.CollisionEvent)
+		payload = le.AppendUint64(payload, event.DonorIdentity)
+		payload = le.AppendUint64(payload, event.RecipientIdentity)
+		payload = le.AppendUint64(payload, event.ParentIdentity)
+		payload = le.AppendUint32(payload, uint32(len(event.Children)))
+		for _, child := range event.Children {
+			payload = le.AppendUint64(payload, child)
+		}
+		payload = le.AppendUint32(payload, uint32(len(event.Anchors)))
+		for _, anchor := range event.Anchors {
+			payload = le.AppendUint64(payload, anchor.ChildIdentity)
+			for _, v := range anchor.Position {
+				payload = le.AppendUint64(payload, math.Float64bits(v))
+			}
+		}
+		payload = le.AppendUint32(payload, uint32(len(event.Components)))
+		for _, component := range event.Components {
+			payload = append(payload, byte(component.Type))
+			if component.Closed {
+				payload = append(payload, 1)
+			} else {
+				payload = append(payload, 0)
+			}
+			payload = le.AppendUint16(payload, 0)
+			payload = le.AppendUint64(payload, component.SideAIdentity)
+			payload = le.AppendUint64(payload, component.SideBIdentity)
+			payload = le.AppendUint32(payload, uint32(len(component.Vertices)))
+			for _, vertex := range component.Vertices {
+				for _, v := range vertex.Position {
+					payload = le.AppendUint64(payload, math.Float64bits(v))
+				}
+				for _, v := range vertex.Normal {
+					payload = le.AppendUint64(payload, math.Float64bits(v))
+				}
+				for _, v := range vertex.Tangent {
+					payload = le.AppendUint64(payload, math.Float64bits(v))
+				}
+				payload = le.AppendUint64(payload, math.Float64bits(vertex.NormalSpeed))
+				payload = le.AppendUint64(payload, math.Float64bits(vertex.TangentialSpeed))
+				payload = append(payload, vertex.Flags)
+			}
+		}
+	}
+	return payload
+}
+
+func decodeTectonicEventHistory(payload []byte) ([]TectonicEventSnapshot, error) {
+	le := binary.LittleEndian
+	if len(payload) < 4 {
+		return nil, errors.New("payload is too short for an event count")
+	}
+	count := uint64(le.Uint32(payload))
+	payload = payload[4:]
+	if count > uint64(len(payload))/tectonicEventHeaderSize {
+		return nil, errors.New("payload is too short for its event count")
+	}
+	history := make([]TectonicEventSnapshot, int(count))
+	for i := range history {
+		if len(payload) < tectonicEventHeaderSize {
+			return nil, fmt.Errorf("event %d header is truncated", i)
+		}
+		data := payload[:tectonicEventHeaderSize]
+		if data[5] != 0 || data[6] != 0 || data[7] != 0 {
+			return nil, fmt.Errorf("event %d has non-zero reserved bytes", i)
+		}
+		childCount := uint64(le.Uint32(data[44:]))
+		payload = payload[tectonicEventHeaderSize:]
+		if childCount > uint64(len(payload))/8 {
+			return nil, fmt.Errorf("event %d payload is too short for its child count", i)
+		}
+		event := TectonicEventSnapshot{
+			ID:                le.Uint32(data),
+			Type:              TectonicEventType(data[4]),
+			Time:              math.Float64frombits(le.Uint64(data[8:])),
+			CollisionEvent:    le.Uint32(data[16:]),
+			DonorIdentity:     le.Uint64(data[20:]),
+			RecipientIdentity: le.Uint64(data[28:]),
+			ParentIdentity:    le.Uint64(data[36:]),
+		}
+		if childCount > 0 {
+			event.Children = make([]uint64, int(childCount))
+		}
+		for j := range event.Children {
+			event.Children[j] = le.Uint64(payload)
+			payload = payload[8:]
+		}
+		if len(payload) < 4 {
+			return nil, fmt.Errorf("event %d is missing an anchor count", i)
+		}
+		anchorCount := uint64(le.Uint32(payload))
+		payload = payload[4:]
+		if anchorCount > uint64(len(payload))/32 {
+			return nil, fmt.Errorf("event %d payload is too short for its anchor count", i)
+		}
+		if anchorCount > 0 {
+			event.Anchors = make([]TectonicEventAnchor, int(anchorCount))
+		}
+		for j := range event.Anchors {
+			anchor := &event.Anchors[j]
+			anchor.ChildIdentity = le.Uint64(payload)
+			for k := range 3 {
+				anchor.Position[k] = math.Float64frombits(le.Uint64(payload[8+8*k:]))
+			}
+			payload = payload[32:]
+		}
+		if len(payload) < 4 {
+			return nil, fmt.Errorf("event %d is missing a component count", i)
+		}
+		componentCount := uint64(le.Uint32(payload))
+		payload = payload[4:]
+		if componentCount > uint64(len(payload))/tectonicComponentHeaderSize {
+			return nil, fmt.Errorf("event %d payload is too short for its component count", i)
+		}
+		if componentCount > 0 {
+			event.Components = make([]TectonicEventComponent, int(componentCount))
+		}
+		for j := range event.Components {
+			if len(payload) < tectonicComponentHeaderSize {
+				return nil, fmt.Errorf("event %d component %d header is truncated", i, j)
+			}
+			data := payload[:tectonicComponentHeaderSize]
+			if data[1]&^byte(1) != 0 || le.Uint16(data[2:]) != 0 {
+				return nil, fmt.Errorf("event %d component %d has unknown flags or non-zero reserved bytes", i, j)
+			}
+			vertexCount := uint64(le.Uint32(data[20:]))
+			payload = payload[tectonicComponentHeaderSize:]
+			if vertexCount > uint64(len(payload))/tectonicEventVertexSize {
+				return nil, fmt.Errorf("event %d component %d payload is too short for its vertex count", i, j)
+			}
+			component := TectonicEventComponent{
+				Type:          TectonicEventGeometryType(data[0]),
+				Closed:        data[1]&1 != 0,
+				SideAIdentity: le.Uint64(data[4:]),
+				SideBIdentity: le.Uint64(data[12:]),
+				Vertices:      make([]TectonicEventVertex, int(vertexCount)),
+			}
+			for k := range component.Vertices {
+				vertex := &component.Vertices[k]
+				data := payload[:tectonicEventVertexSize]
+				for c := range 3 {
+					vertex.Position[c] = math.Float64frombits(le.Uint64(data[8*c:]))
+					vertex.Normal[c] = math.Float64frombits(le.Uint64(data[24+8*c:]))
+					vertex.Tangent[c] = math.Float64frombits(le.Uint64(data[48+8*c:]))
+				}
+				vertex.NormalSpeed = math.Float64frombits(le.Uint64(data[72:]))
+				vertex.TangentialSpeed = math.Float64frombits(le.Uint64(data[80:]))
+				vertex.Flags = data[88]
+				payload = payload[tectonicEventVertexSize:]
+			}
+			event.Components[j] = component
+		}
+		history[i] = event
+	}
+	if len(payload) != 0 {
+		return nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
+	}
+	return history, nil
+}
+
+func checkTectonicEventHistory(history []TectonicEventSnapshot, lineage *PlateLineage, collisions []CollisionEvent, cfg Config) error {
+	if history == nil {
+		return nil
+	}
+	if lineage == nil {
+		return errors.New("TEVT requires PLIN stable plate identities")
+	}
+	if uint64(len(history)) > math.MaxUint32 {
+		return errors.New("event count exceeds u32")
+	}
+	linkedLineage := make([]bool, len(lineage.Events))
+	linkedCollisions := make([]bool, len(collisions))
+	finite := func(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
+	zero := [3]float64{}
+	var previousID uint32
+	for i, event := range history {
+		if i > 0 && event.ID <= previousID {
+			return fmt.Errorf("event %d ID is not in increasing PLIN order", i)
+		}
+		previousID = event.ID
+		if uint64(event.ID) >= uint64(len(lineage.Events)) {
+			return fmt.Errorf("event %d ID is outside PLIN", i)
+		}
+		if linkedLineage[event.ID] {
+			return fmt.Errorf("event %d repeats a PLIN event ID", i)
+		}
+		linkedLineage[event.ID] = true
+		lineageEvent := lineage.Events[event.ID]
+		if !finite(event.Time) || event.Time < 0 || event.Time > cfg.Duration || event.Time != lineageEvent.Time {
+			return fmt.Errorf("event %d time differs from linked PLIN event or is out of range", i)
+		}
+		if len(event.Components) > math.MaxUint32 || len(event.Children) > math.MaxUint32 ||
+			len(event.Anchors) > math.MaxUint32 {
+			return fmt.Errorf("event %d has too many children, anchors, or geometry components", i)
+		}
+
+		switch event.Type {
+		case TectonicEventAccretionSnapshot:
+			if lineageEvent.Type != PlateLineageAccreted ||
+				event.CollisionEvent != lineageEvent.CollisionEvent ||
+				uint64(event.CollisionEvent) >= uint64(len(collisions)) ||
+				linkedCollisions[event.CollisionEvent] {
+				return fmt.Errorf("event %d does not link one unique PLIN accretion and COLL record", i)
+			}
+			linkedCollisions[event.CollisionEvent] = true
+			if event.DonorIdentity != lineageEvent.DonorIdentity ||
+				event.RecipientIdentity != lineageEvent.RecipientIdentity ||
+				event.DonorIdentity == event.RecipientIdentity ||
+				event.ParentIdentity != 0 || len(event.Children) != 0 ||
+				len(event.Anchors) != 0 {
+				return fmt.Errorf("event %d has invalid accretion participants", i)
+			}
+			if collisions[event.CollisionEvent].Time != event.Time {
+				return fmt.Errorf("event %d time differs from linked COLL record", i)
+			}
+			if len(event.Components) != 1 || event.Components[0].Type != TectonicEventPointSet {
+				return fmt.Errorf("event %d must have one collision point-set component", i)
+			}
+		case TectonicEventRiftSplitSnapshot:
+			if lineageEvent.Type != PlateLineageSplit ||
+				event.CollisionEvent != NoCollisionEvent ||
+				event.ParentIdentity != lineageEvent.PlateIdentity ||
+				!slices.Equal(event.Children, lineageEvent.Children) ||
+				len(event.Anchors) != len(event.Children) ||
+				event.DonorIdentity != 0 || event.RecipientIdentity != 0 {
+				return fmt.Errorf("event %d does not match its PLIN split event", i)
+			}
+			for j, anchor := range event.Anchors {
+				if anchor.ChildIdentity != event.Children[j] {
+					return fmt.Errorf("event %d anchor %d does not identify its corresponding child", i, j)
+				}
+				length, ok := vectorLength(anchor.Position)
+				if !ok || math.Abs(length-1) > 1e-12 {
+					return fmt.Errorf("event %d anchor %d position is not a unit vector", i, j)
+				}
+			}
+		default:
+			return fmt.Errorf("event %d has unknown type %d", i, event.Type)
+		}
+
+		for j, component := range event.Components {
+			if uint64(len(component.Vertices)) > math.MaxUint32 || len(component.Vertices) == 0 {
+				return fmt.Errorf("event %d component %d has no vertices or too many vertices", i, j)
+			}
+			switch component.Type {
+			case TectonicEventPointSet:
+				if event.Type != TectonicEventAccretionSnapshot || component.Closed ||
+					component.SideAIdentity != 0 || component.SideBIdentity != 0 {
+					return fmt.Errorf("event %d component %d has invalid point-set metadata", i, j)
+				}
+			case TectonicEventPolyline:
+				if event.Type != TectonicEventRiftSplitSnapshot ||
+					component.SideAIdentity >= component.SideBIdentity ||
+					!slices.Contains(event.Children, component.SideAIdentity) ||
+					!slices.Contains(event.Children, component.SideBIdentity) {
+					return fmt.Errorf("event %d component %d has invalid rift participant sides", i, j)
+				}
+				if component.Closed && len(component.Vertices) < 3 ||
+					!component.Closed && len(component.Vertices) < 2 {
+					return fmt.Errorf("event %d component %d has too few polyline vertices", i, j)
+				}
+			default:
+				return fmt.Errorf("event %d component %d has unknown geometry type %d", i, j, component.Type)
+			}
+
+			for k, vertex := range component.Vertices {
+				if vertex.Flags & ^(TectonicEventNormalAvailable|TectonicEventTangentAvailable) != 0 {
+					return fmt.Errorf("event %d component %d vertex %d has unknown flags", i, j, k)
+				}
+				positionLength, ok := vectorLength(vertex.Position)
+				if !ok || math.Abs(positionLength-1) > 1e-12 {
+					return fmt.Errorf("event %d component %d vertex %d position is not a unit vector", i, j, k)
+				}
+				if !finite(vertex.NormalSpeed) || !finite(vertex.TangentialSpeed) {
+					return fmt.Errorf("event %d component %d vertex %d has a non-finite speed", i, j, k)
+				}
+				if component.Type == TectonicEventPointSet {
+					if vertex.Flags != 0 || vertex.Normal != zero || vertex.Tangent != zero ||
+						vertex.NormalSpeed != 0 || vertex.TangentialSpeed != 0 {
+						return fmt.Errorf("event %d component %d vertex %d point has invented frame or kinematics", i, j, k)
+					}
+					continue
+				}
+				normalOK := vertex.Flags&TectonicEventNormalAvailable != 0
+				tangentOK := vertex.Flags&TectonicEventTangentAvailable != 0
+				if normalOK && !tangentOK {
+					return fmt.Errorf("event %d component %d vertex %d has a normal without a tangent", i, j, k)
+				}
+				if !normalOK && (vertex.Normal != zero || vertex.NormalSpeed != 0) {
+					return fmt.Errorf("event %d component %d vertex %d has unavailable normal data that is not zero", i, j, k)
+				}
+				if !tangentOK && (vertex.Tangent != zero || vertex.TangentialSpeed != 0) {
+					return fmt.Errorf("event %d component %d vertex %d has unavailable tangent data that is not zero", i, j, k)
+				}
+				if tangentOK {
+					length, ok := vectorLength(vertex.Tangent)
+					if !ok || math.Abs(length-1) > 1e-12 || math.Abs(dot(vertex.Position, vertex.Tangent)) > 1e-10 {
+						return fmt.Errorf("event %d component %d vertex %d tangent is not a unit tangent vector", i, j, k)
+					}
+				}
+				if normalOK {
+					length, ok := vectorLength(vertex.Normal)
+					if !ok || math.Abs(length-1) > 1e-12 ||
+						math.Abs(dot(vertex.Position, vertex.Normal)) > 1e-10 ||
+						math.Abs(dot(vertex.Tangent, vertex.Normal)) > 1e-10 {
+						return fmt.Errorf("event %d component %d vertex %d normal is not a unit cross-boundary tangent", i, j, k)
+					}
+				}
+				limit := 2 * cfg.MaxPlateSpeed * (1 + 1e-12)
+				if math.Abs(vertex.NormalSpeed) > limit || math.Abs(vertex.TangentialSpeed) > limit {
+					return fmt.Errorf("event %d component %d vertex %d speed exceeds 2 × Config.MaxPlateSpeed", i, j, k)
+				}
+			}
+			if component.Closed && component.Vertices[0].Position == component.Vertices[len(component.Vertices)-1].Position {
+				return fmt.Errorf("event %d component %d repeats its first vertex to close the path", i, j)
+			}
+		}
+	}
+	for i, event := range lineage.Events {
+		if event.Type == PlateLineageAccreted || event.Type == PlateLineageSplit {
+			if !linkedLineage[i] {
+				return fmt.Errorf("PLIN event %d has no TEVT snapshot", i)
+			}
+		}
+	}
+	for i, linked := range linkedCollisions {
+		if !linked {
+			return fmt.Errorf("COLL event %d has no TEVT snapshot", i)
 		}
 	}
 	return nil
@@ -1611,7 +1970,7 @@ func Read(r io.Reader) (*World, error) {
 	}
 
 	world := &World{}
-	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, haveMotionHistory, haveSubductionHistory, havePaths, haveBoundaryKinematics bool
+	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, haveMotionHistory, haveSubductionHistory, haveTectonicEvents, havePaths, haveBoundaryKinematics bool
 	names := map[string]bool{}
 	for index := 0; ; index++ {
 		what := fmt.Sprintf("section %d", index)
@@ -1775,6 +2134,19 @@ func Read(r io.Reader) (*World, error) {
 				return nil, corrupt("%s: %v", what, err)
 			}
 
+		case kindTectonicEvt:
+			if haveTectonicEvents {
+				return nil, corrupt("%s: more than one TEVT section", what)
+			}
+			if !haveSamples {
+				return nil, corrupt("%s: TEVT comes before SMPL", what)
+			}
+			haveTectonicEvents = true
+			world.TectonicEventHistory, err = decodeTectonicEventHistory(payload)
+			if err != nil {
+				return nil, corrupt("%s: %v", what, err)
+			}
+
 		case kindPaths:
 			if havePaths {
 				return nil, corrupt("%s: more than one PATH section", what)
@@ -1835,6 +2207,9 @@ func Read(r io.Reader) (*World, error) {
 			}
 			if err := checkSubductionFrontHistory(world.SubductionFrontHistory, world.PlateLineage, world.PlateMotionHistory, world.Config); err != nil {
 				return nil, corrupt("SFRN: %v", err)
+			}
+			if err := checkTectonicEventHistory(world.TectonicEventHistory, world.PlateLineage, world.CollisionHistory, world.Config); err != nil {
+				return nil, corrupt("TEVT: %v", err)
 			}
 			if err := checkPaths(world.Junctions, world.Paths); err != nil {
 				return nil, corrupt("PATH: %v", err)

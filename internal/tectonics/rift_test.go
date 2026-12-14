@@ -6,6 +6,7 @@ package tectonics
 import (
 	"math"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -454,6 +455,187 @@ func TestRiftRecordsStableParentAndChildren(t *testing.T) {
 		if event.Children[i] != uint64(42+i) {
 			t.Fatalf("child identities %v are not allocated in order", event.Children)
 		}
+	}
+}
+
+func TestRiftSplitSnapshotGeometryAndOpeningMotion(t *testing.T) {
+	w := caps(t, 2000, []sphere.Vec{at(0, 0)}, []float64{20}, []uint8{land})
+	w.PlateIdentity = []uint64{42, 7}
+	w.NextPlateIdentity = 43
+	w.PlateLineage = []model.PlateLineageEvent{{Type: model.PlateCreated, PlateIdentity: 42}}
+	w.PlateAxis[0] = at(90, 0)
+	w.PlateSpeed[0] = 0.001
+
+	n, err := RiftAt(t.Context(), w, w.Mesh.PointAreas(), 0, rand.New(rand.NewPCG(12, 34)), 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 2 || len(w.TectonicEventHistory) != 1 {
+		t.Fatalf("split made %d fragments and %d snapshots", n, len(w.TectonicEventHistory))
+	}
+	event := w.TectonicEventHistory[0]
+	lineage := w.PlateLineage[1]
+	if event.ID != 1 || event.ID != uint32(len(w.PlateLineage)-1) ||
+		event.Type != model.TectonicEventRiftSplit || event.Time != 17 ||
+		event.CollisionEvent != ^uint32(0) ||
+		event.ParentIdentity != lineage.PlateIdentity ||
+		!slices.Equal(event.Children, lineage.Children) ||
+		len(event.Anchors) != len(event.Children) {
+		t.Fatalf("rift snapshot does not link the exact PLIN split: event=%+v lineage=%+v", event, lineage)
+	}
+	labelsByIdentity := make(map[uint64]int32, len(w.PlateIdentity))
+	for label, identity := range w.PlateIdentity {
+		labelsByIdentity[identity] = int32(label)
+	}
+	for i, anchor := range event.Anchors {
+		if anchor.ChildIdentity != event.Children[i] {
+			t.Fatalf("anchor %d has identity %d, want child %d", i, anchor.ChildIdentity, event.Children[i])
+		}
+		if math.Abs(anchor.Position.Len()-1) > 1e-12 {
+			t.Fatalf("anchor %d position is not unit length: %+v", i, anchor.Position)
+		}
+		foundSeed := false
+		for sample, position := range w.Mesh.Points {
+			if position == anchor.Position && w.Plate[sample] == labelsByIdentity[anchor.ChildIdentity] {
+				foundSeed = true
+				break
+			}
+		}
+		if !foundSeed {
+			t.Fatalf("anchor %d is not the selected seed sample of child %d", i, anchor.ChildIdentity)
+		}
+	}
+	if len(event.Components) == 0 {
+		t.Fatal("post-split child labels produced no boundary components")
+	}
+	opened := false
+	var lastPair riftPair
+	for i, component := range event.Components {
+		pair := riftPair{component.SideAIdentity, component.SideBIdentity}
+		if component.Type != model.TectonicEventPolyline || pair.a >= pair.b ||
+			!slices.Contains(event.Children, pair.a) || !slices.Contains(event.Children, pair.b) {
+			t.Fatalf("component %d has invalid type or stable sides: %+v", i, component)
+		}
+		if i > 0 && (pair.a < lastPair.a || pair.a == lastPair.a && pair.b < lastPair.b) {
+			t.Fatalf("component pair order decreased: previous=%+v current=%+v", lastPair, pair)
+		}
+		lastPair = pair
+		if len(component.Vertices) < 2 || component.Closed && len(component.Vertices) < 3 {
+			t.Fatalf("component %d has invalid path size/closure: %d closed=%v", i, len(component.Vertices), component.Closed)
+		}
+		for j, vertex := range component.Vertices {
+			if vertex.Position.Len() < 1-1e-12 || vertex.Position.Len() > 1+1e-12 {
+				t.Fatalf("component %d vertex %d is not unit length: %+v", i, j, vertex.Position)
+			}
+			if vertex.Flags&model.TectonicEventNormalAvailable != 0 &&
+				vertex.NormalSpeed > 0 {
+				opened = true
+			}
+			if j > 0 && sphere.Angle(component.Vertices[j-1].Position, vertex.Position) > 0.5 {
+				t.Fatalf("component %d consecutive vertices are not a native-scale segment", i)
+			}
+		}
+	}
+	if !opened {
+		t.Fatal("outward-moving fragments have no positive opening speed in the documented side-A-to-side-B frame")
+	}
+	if again := snapshotRiftSplit(w, event.ID, event.Time, event.ParentIdentity, event.Children, event.Anchors); !reflect.DeepEqual(event, again) {
+		t.Fatal("re-extracting the same split produced different component ordering or geometry")
+	}
+
+	for i := range w.PlateSpeed {
+		w.PlateSpeed[i] = 0
+	}
+	zero := snapshotRiftSplit(w, event.ID, event.Time, event.ParentIdentity, event.Children, event.Anchors)
+	found := false
+	for _, component := range zero.Components {
+		for _, vertex := range component.Vertices {
+			if vertex.Flags&(model.TectonicEventNormalAvailable|model.TectonicEventTangentAvailable) !=
+				model.TectonicEventNormalAvailable|model.TectonicEventTangentAvailable {
+				continue
+			}
+			found = true
+			if vertex.NormalSpeed != 0 || vertex.TangentialSpeed != 0 {
+				t.Fatalf("valid zero motion has speeds %g/%g", vertex.NormalSpeed, vertex.TangentialSpeed)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("rift boundary has no available frame for the zero-motion check")
+	}
+}
+
+func TestRiftSplitAnchorsRemainWhenNoNativeChildBoundaryExists(t *testing.T) {
+	w := caps(t, 6000, []sphere.Vec{at(0, 0)}, []float64{20}, []uint8{land})
+	w.PlateIdentity = []uint64{42, 7}
+	w.NextPlateIdentity = 43
+	w.PlateLineage = []model.PlateLineageEvent{{Type: model.PlateCreated, PlateIdentity: 42}}
+	n, err := RiftAt(t.Context(), w, w.Mesh.PointAreas(), 0, rand.New(rand.NewPCG(12, 34)), 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 2 {
+		t.Fatalf("rift made %d fragments", n)
+	}
+	recorded := w.TectonicEventHistory[0]
+	labelsByIdentity := make(map[uint64]int32, len(w.PlateIdentity))
+	for label, identity := range w.PlateIdentity {
+		labelsByIdentity[identity] = int32(label)
+	}
+
+	// Keep only the actual seed sample of each child and assign every other
+	// sample to the pre-existing foreign plate. The seed samples are selected
+	// far enough apart to have no shared mesh edge, so no child pair has a
+	// native-scale boundary even though every child and its anchor remain.
+	seeds := make([]int32, len(recorded.Anchors))
+	for i, anchor := range recorded.Anchors {
+		want := anchor.Position
+		seeds[i] = -1
+		for sample, position := range w.Mesh.Points {
+			if position == want && w.Plate[sample] == labelsByIdentity[anchor.ChildIdentity] {
+				seeds[i] = int32(sample)
+				break
+			}
+		}
+		if seeds[i] < 0 {
+			t.Fatalf("cannot find child %d's stored seed sample", anchor.ChildIdentity)
+		}
+	}
+	for i, sample := range seeds {
+		for _, other := range seeds[:i] {
+			if slices.Contains(w.Mesh.Neighbours(int(other)), sample) {
+				t.Fatalf("split seeds %d and %d are mesh neighbors; choose a different analytic setup", other, sample)
+			}
+		}
+	}
+	foreignLabel := labelsByIdentity[7]
+	for sample := range w.Plate {
+		w.Plate[sample] = foreignLabel
+	}
+	for i, sample := range seeds {
+		w.Plate[sample] = labelsByIdentity[recorded.Children[i]]
+	}
+
+	snapshot := snapshotRiftSplit(w, recorded.ID, recorded.Time,
+		recorded.ParentIdentity, recorded.Children, recorded.Anchors)
+	if len(snapshot.Components) != 0 {
+		t.Fatalf("synthetic split has %d components despite no child-neighbor edges", len(snapshot.Components))
+	}
+	if len(snapshot.Anchors) != len(snapshot.Children) ||
+		!reflect.DeepEqual(snapshot.Anchors, recorded.Anchors) {
+		t.Fatalf("boundary absence lost the child anchors: got %+v, want %+v", snapshot.Anchors, recorded.Anchors)
+	}
+}
+
+func TestRiftSnapshotAmbiguousLocalFrameUnavailable(t *testing.T) {
+	position := at(0, 0)
+	path := riftPath{nodes: []riftNode{{kind: riftEdgeNode, a: 1, b: 2}}}
+	tangent, flags := riftTangent(path, map[riftNode]sphere.Vec{path.nodes[0]: position}, 0, 0)
+	if flags != 0 || tangent != (sphere.Vec{}) {
+		t.Fatalf("one-point component has tangent %v and flags %b, want unavailable", tangent, flags)
+	}
+	if normal, ok := riftNormal(position, tangent, sphere.Vec{X: 1}); ok || normal != (sphere.Vec{}) {
+		t.Fatalf("ambiguous normal is %v, available=%v; want unavailable", normal, ok)
 	}
 }
 

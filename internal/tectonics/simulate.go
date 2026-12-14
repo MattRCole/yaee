@@ -124,6 +124,7 @@ func simulateWithCheckpoints(ctx context.Context, w *model.World, rng *rand.Rand
 	sub := NewSubduction(w)
 	w.PlateMotionHistory = make([]model.PlateMotionInterval, 0)
 	w.SubductionFrontHistory = make([]model.SubductionFrontSnapshot, 0)
+	w.TectonicEventHistory = make([]model.TectonicEventSnapshot, 0)
 	var moved float64   // km, since the last resampling
 	var elapsed float64 // My, since the last resampling
 	var time float64    // My, since simulation start

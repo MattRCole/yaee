@@ -343,11 +343,38 @@ func TestCollide(t *testing.T) {
 		}
 		wasOne := slices.Clone(w.Plate)
 
-		if moved := s.CollideAt(w, []Collision{contact(w, terrane, order[0], order[1])}, 50); moved != 1 {
+		detected := contact(w, terrane, order[0], order[1])
+		if moved := s.CollideAt(w, []Collision{detected}, 50); moved != 1 {
 			t.Fatalf("order %v: %d terranes moved, want 1", order, moved)
 		}
 		if len(w.CollisionEvents) != 1 {
 			t.Fatalf("order %v: recorded %d collision events, want 1", order, len(w.CollisionEvents))
+		}
+		if len(w.TectonicEventHistory) != 1 {
+			t.Fatalf("order %v: recorded %d event snapshots, want 1", order, len(w.TectonicEventHistory))
+		}
+		snapshot := w.TectonicEventHistory[0]
+		if snapshot.Type != model.TectonicEventAccretion || snapshot.Time != 50 ||
+			snapshot.ID != uint32(len(w.PlateLineage)-1) || snapshot.CollisionEvent != 0 ||
+			snapshot.DonorIdentity != 0 || snapshot.RecipientIdentity != 1 {
+			t.Fatalf("order %v: invalid collision event snapshot reference/roles: %+v", order, snapshot)
+		}
+		if len(snapshot.Components) != 1 || snapshot.Components[0].Type != model.TectonicEventPointSet ||
+			snapshot.Components[0].Closed || len(snapshot.Components[0].Vertices) == 0 {
+			t.Fatalf("order %v: collision geometry is not an explicit point set: %+v", order, snapshot.Components)
+		}
+		if len(snapshot.Components[0].Vertices) != len(detected.At) {
+			t.Fatalf("order %v: snapshot has %d points for %d detected front samples",
+				order, len(snapshot.Components[0].Vertices), len(detected.At))
+		}
+		for i, vertex := range snapshot.Components[0].Vertices {
+			if vertex.Position != detected.At[i] {
+				t.Fatalf("order %v: collision point %d moved from its step-end detection position", order, i)
+			}
+			if vertex.Flags != 0 || vertex.Normal != (sphere.Vec{}) || vertex.Tangent != (sphere.Vec{}) ||
+				vertex.NormalSpeed != 0 || vertex.TangentialSpeed != 0 {
+				t.Fatalf("order %v: collision point invented a local frame: %+v", order, vertex)
+			}
 		}
 		event := w.CollisionEvents[0]
 		if event.Time != 50 || event.Area != tr.Area || event.PeakSurge != peak {

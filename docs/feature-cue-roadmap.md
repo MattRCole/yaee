@@ -90,18 +90,24 @@ must preserve deterministic output and follow the datafile compatibility rules.
 ### Y3. Typed tectonic event records and event-time geometry
 
 **Status:** Y3a is implemented in library version 1.9.0 as independent
-subduction-front snapshots at each simulation-step end. These are not episode
-tracks. Collision/accretion contacts, rift traces, spreading axes, and general
-boundary-motion intervals remain separate work and are not implemented by Y3a.
+subduction-front snapshots at each simulation-step end. Y3b is implemented in
+library version 1.10.0: successful terrane-transfer contact point sets and
+rift split records with one actual seed-sample anchor per child are linked to
+stable `PLIN` event indexes. A post-split boundary trace is included when the
+native mesh resolves one. Y3a/Y3b records are independent event snapshots, not
+episode tracks. Spreading-axis extraction and general boundary-motion intervals
+remain deferred.
 
 **Shared event requirements**
 
 - A stable event ID, event type, start/end time (or explicit instant), and
   stable participant IDs with roles.
-- Geometry in spherical coordinates independent of `SMPL`/`TRIS`: event-time
-  lines or regions with stated resolution and tolerance.
-- Local motion at geometry locations: signed boundary-normal and
-  boundary-tangential velocity, with a stated sign convention.
+- Geometry in standalone spherical coordinates, independent of sample indexes
+  in the record. The simulation may use `SMPL`/`TRIS` internally; state the
+  native spatial support and do not claim sub-grid continuity or topology.
+- Local motion at geometry locations when a local frame is unambiguous:
+  signed boundary-normal and boundary-tangential velocity, with a stated sign
+  convention. An unavailable frame is not zero motion.
 - Link related events without asserting geological causation unless YAEE's
   model explicitly supplies it.
 
@@ -111,11 +117,16 @@ boundary-motion intervals remain separate work and are not implemented by Y3a.
   downgoing plate IDs; polarity; convergence rate and duration. Slab dip,
   thermal state, rollback, and full slab geometry remain unavailable unless
   separately modeled.
-- **Continental collision/accretion:** event-time contact segments; both
-  participant/terrane IDs; convergence vector/rate; accretion or consumption
-  outcome. Call this a contact trace, not a proven suture.
-- **Rift:** split time, parent and child IDs, extensional axis/trace, and
-  relative opening motion. Do not label the trace a fault system or graben.
+- **Continental collision/accretion:** event-time contact geometry; both
+  participant IDs; convergence vector/rate; accretion or consumption outcome.
+  Use connected ordered contact segments only when simulation state establishes
+  them. Otherwise use a typed point/component set with no line-continuity
+  claim. Call it a YAEE-model contact snapshot, not a proven suture.
+- **Rift:** split time, parent and child IDs, one split-generator seed anchor
+  per child, post-split child-boundary trace when resolvable at native mesh
+  scale, and relative opening motion where its frame is defined. An anchor
+  locates a child seed but is not a boundary vertex or exact rift axis. Do not
+  label the trace a fault system or graben.
 - **Spreading/new oceanic crust:** event-time ridge-axis segments and
   spreading direction/rate, linked to the plates and crust generated there.
 - **Boundary-motion interval:** a connected boundary trace, plate pair, time
@@ -131,9 +142,11 @@ boundary-motion intervals remain separate work and are not implemented by Y3a.
 **Acceptance**
 
 - Small analytic simulations produce event geometry in the known locations
-  with correct participants, event order, polarity, and motion signs.
-- Geometry is connected and reproducible; it is not reconstructed later from
-  the final mesh.
+  with correct participants, event order, polarity, and motion signs where
+  defined.
+- Connected traces are ordered and reproducible; point sets make no false
+  continuity claim. Event geometry is captured at event time, not reconstructed
+  later from the final mesh.
 
 ### Y4. Process-attributed deformation and vertical budgets
 

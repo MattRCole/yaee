@@ -443,6 +443,7 @@ func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64)
 				convergence = relative.Scale(1 / speed)
 			}
 			eventID := uint32(len(w.CollisionEvents))
+			lineageEventID := uint32(len(w.PlateLineage))
 			w.CollisionEvents = append(w.CollisionEvents, model.CollisionEvent{
 				Time:                 time,
 				Area:                 tr.Area,
@@ -458,6 +459,28 @@ func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64)
 				DonorIdentity:     donorIdentity,
 				RecipientIdentity: recipientIdentity,
 				CollisionEvent:    eventID,
+			})
+			// Collision.At is the set of YAEE collision-front samples at the
+			// end of the detecting step. It precedes the forced resampling;
+			// retain it as an explicitly unordered point set rather than
+			// claiming connected contact-line geometry from post-resampling
+			// state. This supplements §4.2's discrete accretion event without
+			// changing the model's transfer.
+			points := make([]model.TectonicEventVertex, len(ev.At))
+			for i, p := range ev.At {
+				points[i].Position = p
+			}
+			w.TectonicEventHistory = append(w.TectonicEventHistory, model.TectonicEventSnapshot{
+				ID:                lineageEventID,
+				Type:              model.TectonicEventAccretion,
+				Time:              time,
+				CollisionEvent:    eventID,
+				DonorIdentity:     donorIdentity,
+				RecipientIdentity: recipientIdentity,
+				Components: []model.TectonicEventComponent{{
+					Type:     model.TectonicEventPointSet,
+					Vertices: points,
+				}},
 			})
 			if !(r > 0) {
 				continue
