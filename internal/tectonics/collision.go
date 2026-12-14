@@ -379,6 +379,7 @@ func (s *Subduction) Collide(w *model.World, events []Collision) (moved int) {
 // downstream relief generation (§5). The footprint is tracked separately
 // because Table 1's orogeny fields are overwritten by later events.
 func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64) (moved int) {
+	initializeDomains(w)
 	ensurePlateIdentities(w)
 	mesh := w.Mesh
 	n := len(mesh.Points)
@@ -498,6 +499,22 @@ func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64)
 				CollisionEvent:    eventID,
 			})
 			lineageEventIDs = append(lineageEventIDs, lineageEventID)
+			domainIDs := make([]uint64, 0, len(tr.Samples))
+			for _, sample := range tr.Samples {
+				domainIDs = append(domainIDs, w.DomainIDs[sample])
+			}
+			slices.Sort(domainIDs)
+			domainIDs = slices.Compact(domainIDs)
+			for _, domainID := range domainIDs {
+				w.CrustDomainEvents = append(w.CrustDomainEvents, model.CrustDomainEvent{
+					Type:           model.CrustDomainAccreted,
+					Time:           time,
+					DomainID:       domainID,
+					Resampling:     ^uint32(0),
+					CollisionEvent: eventID,
+					PlateEvent:     lineageEventID,
+				})
+			}
 			// Collision.At is the set of YAEE collision-front samples at the
 			// end of the detecting step. It precedes the forced resampling;
 			// retain it as an explicitly unordered point set rather than

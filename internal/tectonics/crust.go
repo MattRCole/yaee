@@ -201,6 +201,7 @@ func (Crust) Run(ctx context.Context, w *model.World, rng *rand.Rand) error {
 		land += areas[i]
 		w.CrustType[i] = model.Continental
 	}
+	initializeDomains(w)
 	if err := ctx.Err(); err != nil {
 		return err
 	}

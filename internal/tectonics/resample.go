@@ -29,6 +29,9 @@ import (
 //     Query returns:
 //     - crust type and orogeny type are those of the corner with the
 //     greatest weight (the lowest-numbered sample among equals);
+//     - a Y5 material-domain ID follows that same categorical source
+//     sample. This is a dominant-source approximation: other domain
+//     IDs in the interpolation are not retained;
 //     - the weight of every corner whose crust type is not that one is
 //     then made 0, and the weights are scaled to sum to 1 again, so
 //     that oceanic and continental crust are never blended: the coast
@@ -57,9 +60,12 @@ import (
 //     in a gap. It gets new oceanic crust; see "Oceanic crust" below.
 //
 // Each sample then belongs to the plate its crust came from, and no
-// sample is marked as subducted. World.PlateOceanAge is set from the new
-// samples (PlateOceanAges); steps 1 to 4 use the ages it held before, or
-// those of the old samples if it held none.
+// sample is marked as subducted. Its domain ID follows the categorical
+// source sample, except that every connected component of new gap-fill
+// oceanic crust gets a fresh cohort ID. Cohorts with no represented sample
+// after this operation get a disappearance record. World.PlateOceanAge is
+// set from the new samples (PlateOceanAges); steps 1 to 4 use the ages it
+// held before, or those of the old samples if it held none.
 //
 //  5. A plate whose fastest sample would now move faster than
 //     MaxPlateSpeed has its angular speed lowered until that sample
@@ -145,8 +151,16 @@ import (
 // (§6). See PLAN.md, "Finding what is at a point".
 //
 // elapsed is the time in My since the last resampling, or since the
-// start. It must be at least 0.
+// start. It must be at least 0. Resample uses time 0 for domain metadata;
+// the simulation calls ResampleAt with the actual simulation time.
 func Resample(ctx context.Context, w *model.World, elapsed float64) error {
+	return ResampleAt(ctx, w, elapsed, 0)
+}
+
+// ResampleAt is Resample with the elapsed simulation time recorded in
+// crust-domain lifecycle metadata.
+func ResampleAt(ctx context.Context, w *model.World, elapsed, time float64) error {
+	initializeDomains(w)
 	mesh := w.Mesh
 	n := len(mesh.Points)
 
@@ -165,6 +179,7 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 
 	next := model.World{
 		Plate:                       make([]int32, n),
+		DomainIDs:                   make([]uint64, n),
 		CrustType:                   make([]uint8, n),
 		Thickness:                   make([]float64, n),
 		Elevation:                   make([]float64, n),
@@ -226,6 +241,7 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 			s := corners[nearest]
 			if weights[nearest] == 1 && !turned[plate] {
 				next.CrustType[i] = w.CrustType[s]
+				next.DomainIDs[i] = w.DomainIDs[s]
 				next.Thickness[i] = w.Thickness[s]
 				next.Elevation[i] = w.Elevation[s]
 				next.OceanicAge[i] = w.OceanicAge[s]
@@ -268,6 +284,7 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 				return w.PlateRotation[plate].Apply(v).Tangent(q)
 			}
 			next.CrustType[i] = w.CrustType[s]
+			next.DomainIDs[i] = w.DomainIDs[s]
 			next.OrogenyType[i] = w.OrogenyType[s]
 			next.Thickness[i] = blend(w.Thickness)
 			// Rounding can carry a blend a few units in the last place
@@ -316,12 +333,15 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 		return err
 	}
 
-	fillGaps(mesh, w.Params, &next, elapsed) // step 4
+	gaps := fillGaps(mesh, w.Params, &next, elapsed) // step 4
+	createRidgeDomains(w, next.DomainIDs, gaps, time)
+	recordDomainDisappearance(w, next.DomainIDs, time)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	w.Plate = next.Plate
+	w.DomainIDs = next.DomainIDs
 	w.CrustType = next.CrustType
 	w.Thickness = next.Thickness
 	w.Elevation = next.Elevation
@@ -348,6 +368,7 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 	}
 	w.PlateOceanAge = PlateOceanAges(w)
 	limitSpeeds(w) // step 5
+	w.DomainResamplings++
 	return nil
 }
 

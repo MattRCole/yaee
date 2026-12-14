@@ -68,7 +68,7 @@ It is what `zlib.crc32` returns in Python, `crc32.ChecksumIEEE` in Go, and `java
 
 ### Section kinds and their order
 
-A version 1.11.0 file written by `Generate` has these sections, in this order:
+A version 1.12.0 file written by `Generate` has these sections, in this order:
 
 | Order | Kind | Hexadecimal | Count | Payload |
 |-------|------|-------------|-------|---------|
@@ -82,10 +82,11 @@ A version 1.11.0 file written by `Generate` has these sections, in this order:
 | 8 | `SFRN` | `53 46 52 4e` | 0 or 1 | Per-step YAEE-model subduction-front snapshots |
 | 9 | `TEVT` | `54 45 56 54` | 0 or 1 | Event-time collision/accretion and rift-split snapshots |
 | 10 | `DPRX` | `44 50 52 58` | 0 or 1 | Collision-closure and rift-opening displacement proxies |
-| 11 | `PATH` | `50 41 54 48` | 0 or 1 | Final plate-boundary and shoreline splines |
-| 12 | `BKIN` | `42 4b 49 4e` | 0 or 1 | Final relative kinematics at boundary PATH controls |
-| 13 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
-| 14 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
+| 11 | `CRDM` | `43 52 44 4d` | 0 or 1 | Final sample-to-material-origin cohort map and cohort lifecycle records |
+| 12 | `PATH` | `50 41 54 48` | 0 or 1 | Final plate-boundary and shoreline splines |
+| 13 | `BKIN` | `42 4b 49 4e` | 0 or 1 | Final relative kinematics at boundary PATH controls |
+| 14 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
+| 15 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
 
 A later version of the library may add sections of other kinds, anywhere between the header and `END `, without changing the format version.
 A reader must skip a section whose kind it does not know; see "Reading a file".
@@ -106,6 +107,8 @@ Files written before library version 1.10.0 do not have `TEVT`.
 `Write` omits `TEVT` when `World.TectonicEventHistory` is nil; `Generate` always supplies it, including an empty history when no supported event occurred or `duration_my` is 0.
 Files written before library version 1.11.0 do not have `DPRX`.
 `Write` omits `DPRX` when `World.DeformationHistory` is nil; `Generate` always supplies it, including empty proxy lists.
+Files written before library version 1.12.0 do not have `CRDM`.
+`Write` omits `CRDM` when `World.CrustDomainHistory` is nil; `Generate` always supplies it.
 
 ### Reading a file
 
@@ -119,21 +122,22 @@ This is what the library's reader does. A reader that follows it accepts every f
    - `PLAT`: corrupt if no `SMPL` section has been read, if a second `PLAT` section has been read, if P is 0 or greater than N, or if the payload length is not exactly 4 + 32 × P.
    - `COLL`: corrupt if no `SMPL` section has been read, if a second `COLL` section has been read, or if its payload is invalid as specified below.
    - `PLIN`: corrupt if no `SMPL` section has been read, if a second `PLIN` section has been read, or if its payload is invalid as specified below.
-   - `PMOT`: corrupt if no `SMPL` section has been read, if a second `PMOT` section has been read, or if its payload is invalid as specified below. Its stable-identity and timeline checks are made at `END `, so `PLIN` may appear later.
+    - `PMOT`: corrupt if no `SMPL` section has been read, if a second `PMOT` section has been read, or if its payload is invalid as specified below. Its stable-identity and timeline checks are made at `END `, so `PLIN` may appear later.
     - `SFRN`: corrupt if no `SMPL` section has been read, if a second `SFRN` section has been read, or if its payload is invalid as specified below. Its participant and motion-interval checks are made at `END `, so `PLIN` and `PMOT` may appear later.
     - `TEVT`: corrupt if no `SMPL` section has been read, if a second `TEVT` section has been read, or if its payload is invalid as specified below. Its event-reference checks are made at `END `, so `PLIN` and `COLL` may appear later.
     - `DPRX`: corrupt if no `SMPL` section has been read, if a second `DPRX` section has been read, or if its payload is invalid as specified below. Its event-reference checks are made at `END `, so `PLIN`, `COLL`, and `TEVT` may appear later.
-   - `PATH`: corrupt if no `SMPL` section has been read, if a second `PATH` section has been read, or if its payload is invalid as specified below.
-   - `BKIN`: corrupt if no `SMPL` section has been read, if a second `BKIN` section has been read, or if its payload is invalid as specified below.
-   - `TRIS` and `ATTR`: corrupt if no `SMPL` section has been read, because N is not known.
-   - `ATTR`: corrupt if A is 0, C is 0, the name or the unit is not valid UTF-8, or an earlier `ATTR` section had the same name. These are checked before the element type, so they apply to an attribute that is then skipped. If the element type code is known, the payload length must be exactly as `ATTR` states.
-   - `END `: corrupt if L is not 0, or if `META`, `SMPL`, or `TRIS` has not been read. Otherwise the file is complete: stop, and read nothing after the section's checksum. Bytes that follow are not part of the file.
-   - Any other kind: skip the section.
+    - `CRDM`: corrupt if no `SMPL` section has been read, if a second `CRDM` section has been read, or if its payload is invalid as specified below. Its sample-type and event-reference checks are made at `END `, so `ATTR`, `PLIN`, and `COLL` may appear later.
+    - `PATH`: corrupt if no `SMPL` section has been read, if a second `PATH` section has been read, or if its payload is invalid as specified below.
+    - `BKIN`: corrupt if no `SMPL` section has been read, if a second `BKIN` section has been read, or if its payload is invalid as specified below.
+    - `TRIS` and `ATTR`: corrupt if no `SMPL` section has been read, because N is not known.
+    - `ATTR`: corrupt if A is 0, C is 0, the name or the unit is not valid UTF-8, or an earlier `ATTR` section had the same name. These are checked before the element type, so they apply to an attribute that is then skipped. If the element type code is known, the payload length must be exactly as `ATTR` states.
+    - `END `: corrupt if L is not 0, or if `META`, `SMPL`, or `TRIS` has not been read. Otherwise the file is complete: stop, and read nothing after the section's checksum. Bytes that follow are not part of the file.
+    - Any other kind: skip the section.
 5. If the input ends before the checksum of the `END ` section has been read, the file is truncated.
 
 The reader enforces no order of sections beyond step 4. It accepts `META` after `SMPL`, and an `ATTR` section before `TRIS`.
 
-The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PLAT, PLIN, PMOT, SFRN, TEVT, PATH and BKIN rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that PLAT records correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
+The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PLAT, PLIN, PMOT, SFRN, TEVT, DPRX, CRDM, PATH and BKIN rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that PLAT records correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
 
 In `META`, the reader accepts any JSON object that has the members `library_version` and `config`, with any whitespace and member order. It ignores members it does not know, and of two members with the same name it keeps the last. It does not check the members of `config` against their ranges.
 
@@ -563,6 +567,66 @@ For unavailable vertices, opening proxy is exactly 0. A zero value with availabi
 
 The total `DPRX` payload length is exactly `4 + Σ(96 + 4 × (Cᵢ + Lᵢ)) + 4 + Σ(24 + 20 × V)` over its C collision and R rift records. Counts and indexes are unsigned little-endian integers. All other numbers are little-endian binary64. `DPRX` requires `PLIN` and `TEVT`. Every `COLL` record and every `PLIN` accretion must be linked exactly once by one collision proxy; link pairs must identify the same `PLIN` accretion and `COLL` record and have matching stable participants and end time. Each `TEVT` split has exactly one rift proxy; its event ID and time match, and its vertex indexes list every `TEVT` type-2 polyline vertex exactly once in component/vertex order. Rift proxies are in ascending event-ID order. Values and times must be finite and in range. A file without `DPRX` has no collision closure or rift opening projection; readers must not reconstruct those proxies from final attributes, `PATH`, or global configuration values.
 
+### `CRDM`
+
+`CRDM` stores the final per-sample map to YAEE material-origin cohorts, metadata for every cohort created during the run, and supported disappearance/collision-transfer records. A cohort ID identifies material origin. It is not a connected-region, plate, collision-terrane, craton, or geological-province ID. Cohorts can occupy disconnected samples or samples on multiple plates. A rift does not split a cohort ID; collision does not merge participating IDs or create a synthetic ID.
+
+The payload is a 16-byte header, the final sample map, fixed-size domain records, and fixed-size lifecycle events:
+
+| Offset | Width | Type | Field | Meaning |
+|---|---:|---|---|---|
+| 0 | 4 | `u32` | N | Sample count; must equal the `SMPL` count |
+| 4 | 4 | `u32` | R | Number of resampling operations completed |
+| 8 | 4 | `u32` | D | Number of cohorts; at least 1 |
+| 12 | 4 | `u32` | E | Number of lifecycle events |
+| 16 | 8 × N | `u64` × N | final sample IDs | Cohort ID for each sample in ascending sample-number order |
+| 16 + 8 × N | 36 × D | records | domains | Cohort records in ascending ID order |
+| 16 + 8 × N + 36 × D | 32 × E | records | events | Cohort events in recorded simulation order |
+
+Each 36-byte domain record has this layout:
+
+| Offset | Width | Type | Field | Meaning |
+|---|---:|---|---|---|
+| 0 | 8 | `u64` | ID | Run-local cohort ID; records are exactly IDs 0 through D − 1 |
+| 8 | 1 | `u8` | crust type | 0 oceanic, 1 continental; matches the cohort's YAEE crust class at creation |
+| 9 | 1 | `u8` | origin | 1 initial component, 2 resampling gap-fill component |
+| 10 | 1 | `u8` | flags | Bit 0: disappeared; bits 1–7 are zero |
+| 11 | 1 | `u8` | reserved | Zero |
+| 12 | 8 | `f64` | creation time | My since simulation start |
+| 20 | 4 | `u32` | creation resampling | Zero-based resampling index for origin 2; `0xffffffff` for origin 1 |
+| 24 | 4 | `u32` | creation sample | Lowest sample number in the connected component that created this cohort |
+| 28 | 8 | `f64` | disappearance time | My since simulation start; zero when the disappeared flag is clear |
+
+Initial cohorts are connected components of samples with the same initial `crust_type`, using the native sample-neighbour graph. IDs are assigned in ascending order of each component's lowest sample number; their creation time is 0, origin is 1, and creation resampling is `0xffffffff`. These are initialization cohorts, not geological continents, ocean basins, or age/provenance claims.
+
+At each resampling, each connected component of samples created by that operation's gap fill receives a new oceanic cohort. This means newly assigned oceanic crust; the component need not have an axis identified by YAEE as a ridge. Those components are ordered by lowest sample number, after all previously allocated IDs. Origin is 2, the creation time is the resampling time, and creation resampling is that operation's zero-based index among all `R` resamplings. A resampled oceanic sample that survives from an earlier cohort does not create a new cohort. IDs are never reused.
+
+For a held sample, domain ID follows the same source sample as the categorical `crust_type`: among the three triangle corners, choose the one with greatest barycentric weight; equal weights choose the corner with the lowest sample number. When plate overlap occurs, first use the winning plate selected by the existing crust-override rule, then use that plate's categorical source sample. This is a dominant-source approximation: minority IDs in the interpolation are discarded, not recorded as weighted ancestry. Existing numeric fields retain their existing interpolation and are unchanged by `CRDM`.
+
+To read YAEE-supported properties at the final time, join each final sample ID to that sample's existing `ATTR` values: `crust_type` (unitless), `thickness` (km), and `oceanic_age` (My since ridge formation, zero for continental crust). `thickness` and `oceanic_age` are per-sample final values, not constants for a cohort or historical values at creation time. The cohort record's crust type is the categorical type at cohort creation.
+
+The current map is final-only. It does not contain per-resampling extent snapshots, sample-area totals, partial material-loss amounts, or geometric boundaries. A domain's `creation_sample` is only a deterministic component key, not a persistent anchor. Resampling and the native sample graph limit spatial detail; the map must not be interpreted as authoritative geological topology or a terrane outline.
+
+Each 32-byte event has this layout:
+
+| Offset | Width | Type | Field | Meaning |
+|---|---:|---|---|---|
+| 0 | 1 | `u8` | type | 1 disappearance, 2 collision transfer |
+| 1 | 3 | `bytes[3]` | reserved | Zero |
+| 4 | 8 | `f64` | time | My since simulation start |
+| 12 | 8 | `u64` | domain ID | Existing cohort involved |
+| 20 | 4 | `u32` | resampling index | Disappearance's zero-based resampling index; `0xffffffff` for a collision transfer |
+| 24 | 4 | `u32` | COLL index | Collision-transfer `COLL` record; `0xffffffff` for disappearance |
+| 28 | 4 | `u32` | PLIN event index | Collision-transfer accretion event; `0xffffffff` for disappearance |
+
+Type 1 records that a cohort had at least one sample before a resampling and none after it. The matching domain record has its disappeared flag set and the same time. This means no sample remains represented in YAEE output; it does not mean geological extinction, and the cause is not distinguished between subduction, overriding/replacement, or their combination. Partial losses are not recorded.
+
+Type 2 links a cohort represented in the samples of one transferred collision terrane to that terrane's `COLL` record and corresponding `PLIN` accretion event. It does not say that the entire cohort transferred: a cohort may remain elsewhere, and a terrane may contain multiple cohorts. Each `(domain ID, PLIN event index)` pair appears at most once.
+
+All times are finite and in `[0, META.config.duration_my]`. For origin 2, creation resampling is less than R and the crust type is oceanic. The ID order is: initial cohorts by creation sample, followed by gap-fill cohorts by creation-resampling index and then creation sample. A domain with the disappeared flag has no final samples and exactly one matching disappearance event; a domain without the flag has at least one final sample and no disappearance event. A disappearance event's index is less than R and both collision references are `0xffffffff`. A collision-transfer event uses resampling index `0xffffffff`, references existing `COLL` and `PLIN` records with equal event times, and points to a `PLIN` accretion that references the same `COLL` record. Events are ordered by nondecreasing time; equal-time records retain simulation execution order.
+
+YAEE does not infer crustal strength, layering, temperature, basement age, composition, cratons, ancient provenance, or external geological provinces. Those values remain unknown and are not encoded in this section. A file without `CRDM` has no Y5 cohort map or lifecycle information; readers must not infer cohorts from plate IDs, current crust connectivity, `COLL`, or `rock_type`.
+
 ### `PATH`
 
 `PATH` is optional and contains only final plate-boundary and shoreline geometry. It contains no collision suture. All positions are unit vectors on the same sphere axes as `SMPL`; there are no longitude/latitude coordinates or map projections.
@@ -938,7 +1002,7 @@ For N samples and P plates the file written by `Generate` is 12 + (16 + J_META) 
 For library version 1.10.0, add `16 + 4 + Σ(56 + 8 × C + 32 × A + Σ(24 + 89 × V))` bytes for `TEVT`, where C and A are the child and anchor counts in each event and the inner sum is over that event's components; V is each component's vertex count.
 For library version 1.11.0, the nine Y4 attributes are included in the per-attribute sum above: six scalar float64 attributes, two three-component float64 attributes, and one uint8 availability attribute, adding `97 × N` data bytes plus their nine `ATTR` section headers and names. Add `16 + 8 + Σ(96 + 4 × (Cᵢ + Lᵢ)) + Σ(24 + 20 × Vᵣ)` bytes for `DPRX` when it is present. Cᵢ and Lᵢ are each collision proxy's COLL and PLIN link counts; Vᵣ is a rift proxy's vertex count. The two 4-byte counts in `DPRX` are included in the `8`.
 The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; version 1.4.0 adds `PATH`; version 1.6.0 adds `BKIN`; version 1.7.0 adds `PLIN`; version 1.8.0 adds `PMOT`; version 1.9.0 adds `SFRN`. Their sizes are given by the formula above.
-Version 1.10.0 adds `TEVT`; version 1.11.0 adds the Y4 attributes and optional `DPRX`, with sizes given by the formula above. The version 1.11.0 example below has zero-duration budgets and empty histories/proxy lists.
+Version 1.10.0 adds `TEVT`; version 1.11.0 adds the Y4 attributes and optional `DPRX`. Version 1.12.0 adds optional `CRDM`, with payload length `16 + 8 × N + 36 × D + 32 × E`, where D is the number of cohorts and E the number of cohort lifecycle events. `Generate` always supplies CRDM; the section-envelope size adds another 16 bytes.
 
 ## Example
 

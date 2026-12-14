@@ -401,6 +401,8 @@ func TestResampleMovingPlates(t *testing.T) {
 				}
 			}
 
+			oldDomainIDs := slices.Clone(w.DomainIDs)
+			oldNextDomainID := w.NextDomainID
 			resample(t, w, 6)
 			checkCrust(t, w)
 			if round == 0 {
@@ -442,6 +444,10 @@ func TestResampleMovingPlates(t *testing.T) {
 				switch len(holders[i]) {
 				case 0:
 					gaps++
+					if w.DomainIDs[i] < oldNextDomainID {
+						t.Fatalf("new ridge crust at sample %d reused old domain ID %d; next ID was %d",
+							i, w.DomainIDs[i], oldNextDomainID)
+					}
 					// New oceanic crust, no older than the gap and not
 					// above sea level, in a plate that holds something.
 					if w.CrustType[i] != model.Oceanic || w.Thickness[i] != 7 || w.OrogenyType[i] != model.OrogenyNone ||
@@ -462,6 +468,11 @@ func TestResampleMovingPlates(t *testing.T) {
 					t.Fatalf("seed %d, round %d: sample %d went to plate %d, which does not hold it", seed, round, i, k)
 				}
 				h := holders[i][at]
+				source := h.corners[nearestCorner(h.corners, h.weights)]
+				if got, want := w.DomainIDs[i], oldDomainIDs[source]; got != want {
+					t.Fatalf("sample %d took domain %d, want dominant categorical source sample %d's domain %d",
+						i, got, source, want)
+				}
 				var crust, orogeny []uint8
 				lo, hi := math.Inf(1), math.Inf(-1)
 				for c, s := range h.corners {

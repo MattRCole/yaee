@@ -190,6 +190,7 @@ func Rift(ctx context.Context, w *model.World, areas []float64, k int32, rng *ra
 // event. The fragment construction follows §4.4; identity bookkeeping is
 // additional output and does not change fragment assignments or motion.
 func RiftAt(ctx context.Context, w *model.World, areas []float64, k int32, rng *rand.Rand, time float64) (int, error) {
+	initializeDomains(w)
 	ensurePlateIdentities(w)
 	mesh := w.Mesh
 	points := mesh.Points

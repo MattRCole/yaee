@@ -656,6 +656,44 @@ func TestCollisionAfterPenetration(t *testing.T) {
 	_ = terrane
 }
 
+func TestCollisionTransferPreservesAndLinksMaterialDomains(t *testing.T) {
+	w, terrane := island(t, 6000, 8)
+	initializeDomains(w)
+	before := slices.Clone(w.DomainIDs)
+	expected := make(map[uint64]bool)
+	for _, sample := range terrane {
+		expected[w.DomainIDs[sample]] = true
+	}
+	s := NewSubduction(w)
+	if moved := s.CollideAt(w, []Collision{contact(w, terrane, 0, 1)}, 5); moved == 0 {
+		t.Fatal("collision transferred no terrane")
+	}
+	if !slices.Equal(w.DomainIDs, before) {
+		t.Fatal("collision transfer changed material-origin cohort IDs")
+	}
+	linked := make(map[uint64]bool)
+	for _, event := range w.CrustDomainEvents {
+		if event.Type != model.CrustDomainAccreted {
+			continue
+		}
+		if event.Time != 5 || int(event.CollisionEvent) >= len(w.CollisionEvents) ||
+			int(event.PlateEvent) >= len(w.PlateLineage) ||
+			w.PlateLineage[event.PlateEvent].Type != model.PlateAccreted ||
+			w.PlateLineage[event.PlateEvent].CollisionEvent != event.CollisionEvent {
+			t.Fatalf("invalid cohort/collision link: %+v", event)
+		}
+		linked[event.DomainID] = true
+	}
+	for id := range linked {
+		if !expected[id] {
+			t.Errorf("collision linked unrelated cohort %d", id)
+		}
+	}
+	if len(linked) == 0 {
+		t.Fatal("collision transfer recorded no cohort links")
+	}
+}
+
 // An ocean converging on a continent is subduction, not collision, and
 // continents that part stop being tracked.
 func TestNoCollisionWithoutContinents(t *testing.T) {

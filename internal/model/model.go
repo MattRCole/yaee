@@ -127,6 +127,21 @@ type World struct {
 	// PlateLineage.
 	TectonicEventHistory []TectonicEventSnapshot
 
+	// DomainIDs maps each current sample to its persistent material-origin
+	// cohort. IDs are independent of plate and connected-region identity.
+	DomainIDs []uint64
+	// CrustDomains stores metadata for every cohort ever created in this
+	// run, ordered by ID.
+	CrustDomains []CrustDomain
+	// CrustDomainEvents records disappearance and collision-transfer links.
+	CrustDomainEvents []CrustDomainEvent
+	// DomainResamplings is the number of resampling operations completed.
+	DomainResamplings uint32
+	// NextDomainID is the next never-before-used material cohort ID.
+	NextDomainID uint64
+	// DomainsInitialized distinguishes allocated zero IDs from initialized IDs.
+	DomainsInitialized bool
+
 	// Plate is the number of the plate each sample belongs to, from 0
 	// to NumPlates-1.
 	Plate []int32
@@ -264,6 +279,36 @@ type CollisionEvent struct {
 	Centroid             sphere.Vec
 	ConvergenceDirection sphere.Vec // unit tangent, terrane-giving plate relative to recipient
 	ConvergenceSpeed     float64    // km/My at Centroid
+}
+
+// CrustDomain describes one material-origin cohort.
+type CrustDomain struct {
+	ID               uint64
+	CrustType        uint8
+	Origin           uint8
+	CreatedAt        float64
+	CreationResample uint32
+	CreationSample   uint32
+	DisappearedAt    float64
+	HasDisappeared   bool
+}
+
+// CrustDomainEventType identifies a change in a cohort's represented material.
+type CrustDomainEventType uint8
+
+const (
+	CrustDomainDisappeared CrustDomainEventType = 1
+	CrustDomainAccreted    CrustDomainEventType = 2
+)
+
+// CrustDomainEvent links a material cohort to its supported lifecycle event.
+type CrustDomainEvent struct {
+	Type           CrustDomainEventType
+	Time           float64
+	DomainID       uint64
+	Resampling     uint32
+	CollisionEvent uint32
+	PlateEvent     uint32
 }
 
 // PlateLineageEventType identifies a plate identity lifecycle event.

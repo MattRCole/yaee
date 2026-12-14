@@ -60,6 +60,7 @@ const (
 	kindDeformation = "DPRX"
 	kindPaths       = "PATH"
 	kindBoundaryKin = "BKIN"
+	kindCrustDomain = "CRDM"
 	kindAttr        = "ATTR"
 	kindEnd         = "END "
 )
@@ -221,6 +222,15 @@ func Write(w io.Writer, world *World) error {
 	if world.DeformationHistory != nil {
 		payload := encodeDeformationHistory(world.DeformationHistory)
 		begin(kindDeformation, len(payload))
+		buf = append(buf, payload...)
+		if err := end(); err != nil {
+			return err
+		}
+	}
+
+	if world.CrustDomainHistory != nil {
+		payload := encodeCrustDomainHistory(world.CrustDomainHistory)
+		begin(kindCrustDomain, len(payload))
 		buf = append(buf, payload...)
 		if err := end(); err != nil {
 			return err
@@ -389,6 +399,10 @@ func (w *World) check() error {
 	}
 	if err := checkDeformationHistory(w.DeformationHistory, w.PlateLineage, w.CollisionHistory, w.TectonicEventHistory, w.Config); err != nil {
 		return invalid("%s", err)
+	}
+	if err := checkCrustDomainHistory(w.CrustDomainHistory, w.Positions,
+		w.Attribute(AttrCrustType), w.CollisionHistory, w.PlateLineage, w.Config.Duration); err != nil {
+		return invalid("CRDM: %s", err)
 	}
 	if err := checkPaths(w.Junctions, w.Paths); err != nil {
 		return invalid("%s", err)
@@ -2345,7 +2359,7 @@ func Read(r io.Reader) (*World, error) {
 	}
 
 	world := &World{}
-	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, haveMotionHistory, haveSubductionHistory, haveTectonicEvents, haveDeformationHistory, havePaths, haveBoundaryKinematics bool
+	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, haveMotionHistory, haveSubductionHistory, haveTectonicEvents, haveDeformationHistory, haveCrustDomains, havePaths, haveBoundaryKinematics bool
 	names := map[string]bool{}
 	for index := 0; ; index++ {
 		what := fmt.Sprintf("section %d", index)
@@ -2535,6 +2549,19 @@ func Read(r io.Reader) (*World, error) {
 				return nil, corrupt("%s: %v", what, err)
 			}
 
+		case kindCrustDomain:
+			if haveCrustDomains {
+				return nil, corrupt("%s: more than one CRDM section", what)
+			}
+			if !haveSamples {
+				return nil, corrupt("%s: CRDM comes before SMPL", what)
+			}
+			haveCrustDomains = true
+			world.CrustDomainHistory, err = decodeCrustDomainHistory(payload)
+			if err != nil {
+				return nil, corrupt("%s: %v", what, err)
+			}
+
 		case kindPaths:
 			if havePaths {
 				return nil, corrupt("%s: more than one PATH section", what)
@@ -2601,6 +2628,10 @@ func Read(r io.Reader) (*World, error) {
 			}
 			if err := checkDeformationHistory(world.DeformationHistory, world.PlateLineage, world.CollisionHistory, world.TectonicEventHistory, world.Config); err != nil {
 				return nil, corrupt("DPRX: %v", err)
+			}
+			if err := checkCrustDomainHistory(world.CrustDomainHistory, world.Positions,
+				world.Attribute(AttrCrustType), world.CollisionHistory, world.PlateLineage, world.Config.Duration); err != nil {
+				return nil, corrupt("CRDM: %v", err)
 			}
 			if err := checkPaths(world.Junctions, world.Paths); err != nil {
 				return nil, corrupt("PATH: %v", err)

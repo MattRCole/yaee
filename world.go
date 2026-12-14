@@ -89,6 +89,12 @@ type World struct {
 	// Generate supplies it, including empty proxy lists.
 	DeformationHistory *DeformationHistory
 
+	// CrustDomainHistory contains final per-sample material-origin cohort
+	// IDs and cohort lifecycle records. It is nil when the file predates
+	// Y5; Generate always supplies it. Historical maps between resamplings
+	// are not stored.
+	CrustDomainHistory *CrustDomainHistory
+
 	// Junctions holds shared endpoints for Paths, as unit vectors. It is
 	// nil when the world has no PATH section, and non-nil (possibly empty)
 	// when Paths is present.
@@ -115,6 +121,99 @@ type DeformationHistory struct {
 	// RiftOpening contains the one-step opening proxy after each rift split.
 	RiftOpening []RiftOpeningProxy
 }
+
+// CrustDomainHistory maps final samples to YAEE-defined crust-material
+// origin cohorts and records cohort metadata and supported lifecycle events.
+// It does not identify geological provinces, terranes in the geological
+// sense, cratons, or ancient provenance.
+type CrustDomainHistory struct {
+	// FinalSampleIDs contains one stable cohort ID per World.Positions
+	// sample. IDs can occupy disconnected regions or cross plate boundaries.
+	FinalSampleIDs []uint64
+	// Domains contains every cohort created in the run, in ascending ID order.
+	Domains []CrustDomain
+	// Events records cohort disappearance and collision-transfer links in
+	// simulation order. It does not contain historical spatial maps.
+	Events []CrustDomainEvent
+	// ResamplingCount is the number of resampling operations in the run.
+	ResamplingCount uint32
+}
+
+// CrustDomainOrigin identifies the YAEE operation that created a cohort.
+type CrustDomainOrigin uint8
+
+const (
+	// CrustDomainOriginInitial is a connected component of initial crust
+	// with one crust type.
+	CrustDomainOriginInitial CrustDomainOrigin = 1
+	// CrustDomainOriginGapFill is a connected component of oceanic crust
+	// created in the resampling gap-fill operation. Not every such component
+	// has a geometrically resolvable ridge axis.
+	CrustDomainOriginGapFill CrustDomainOrigin = 2
+)
+
+// CrustDomain is metadata for one never-reused material-origin cohort.
+type CrustDomain struct {
+	// ID is a run-local uint64, assigned in deterministic creation order.
+	ID uint64
+	// CrustType is CrustOceanic or CrustContinental.
+	CrustType uint8
+	// Origin is CrustDomainOriginInitial or CrustDomainOriginGapFill.
+	Origin CrustDomainOrigin
+	// CreatedAt is the cohort creation time in My since simulation start.
+	CreatedAt float64
+	// CreationResample is the zero-based resampling index for ridge cohorts.
+	// Initial cohorts use CrustDomainInitialResample.
+	CreationResample uint32
+	// CreationSample is the lowest sample index of the connected component
+	// that created this cohort. It is a deterministic sort key, not a
+	// persistent geometric anchor.
+	CreationSample uint32
+	// DisappearedAt is the resampling time when no sample retained this
+	// cohort. It is meaningful only when Disappeared is true.
+	DisappearedAt float64
+	// Disappeared distinguishes a disappearance at time 0 from no
+	// disappearance. Disappearance means no represented samples remain.
+	Disappeared bool
+}
+
+// CrustDomainInitialResample is the CreationResample value for cohorts
+// assigned during initial crust setup.
+const CrustDomainInitialResample uint32 = ^uint32(0)
+
+// CrustDomainEventType identifies a recorded material-cohort lifecycle link.
+type CrustDomainEventType uint8
+
+const (
+	// CrustDomainDisappearance records that no sample represented a cohort
+	// after the referenced resampling. It does not identify the cause.
+	CrustDomainDisappearance CrustDomainEventType = 1
+	// CrustDomainCollisionTransfer links a cohort represented in transferred
+	// terrane samples to one COLL and PLIN accretion event.
+	CrustDomainCollisionTransfer CrustDomainEventType = 2
+)
+
+// CrustDomainEvent links a material cohort to one supported event.
+type CrustDomainEvent struct {
+	// Type is a CrustDomainEventType.
+	Type CrustDomainEventType
+	// Time is the event time in My since simulation start.
+	Time float64
+	// DomainID is the cohort involved.
+	DomainID uint64
+	// Resampling is the zero-based resampling index for disappearance.
+	// Collision-transfer events use CrustDomainInitialResample.
+	Resampling uint32
+	// CollisionEvent is the zero-based World.CollisionHistory index for a
+	// collision transfer. Disappearance uses CrustDomainNoEvent.
+	CollisionEvent uint32
+	// PlateEvent is the zero-based World.PlateLineage.Events index for a
+	// collision transfer. Disappearance uses CrustDomainNoEvent.
+	PlateEvent uint32
+}
+
+// CrustDomainNoEvent marks an event-reference field that does not apply.
+const CrustDomainNoEvent uint32 = ^uint32(0)
 
 // CollisionShorteningProxy is the collision detector's accumulated
 // pair-level closing distance, linked to all successful terrane transfers

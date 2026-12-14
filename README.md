@@ -23,6 +23,7 @@ A generated world has:
 - independent, end-of-step snapshots of YAEE-model subduction-front components, with stable overriding/downgoing identities and local relative motion.
 - event-time snapshots for successful terrane transfers and rift splits: collision-front point sets linked to `COLL`/`PLIN`, plus one `RiftAt` seed-sample anchor per child and optional mesh-derived post-split child-boundary traces.
 - cumulative, process-attributed vertical increments for subduction uplift, collision uplift, erosion, oceanic dampening, trench formation, and sediment filling; plus explicitly named model-specific subduction, collision-closure, and one-step rift-opening displacement proxies. These are not physical strain or feature geometry.
+- persistent crust-material origin cohorts, with a final per-sample map, creation type/time, and disappearance/collision-transfer links. Cohorts are not plates, connected regions, geological terranes, or ancient provinces; intermediate maps and partial material loss are not stored.
 
 With the defaults about a quarter of the sphere is land, half of the continental crust is below about 0.7 km, and half of the ocean floor is below about 4.4 km.
 
@@ -34,6 +35,7 @@ What it does not have:
 - Clean coasts. Continents contain channels of oceanic crust 1 to 6 samples wide, which the generator leaves in place; [docs/datafile.md](docs/datafile.md) gives their extent under `crust_type`.
 - Geological feature histories and authoritative feature geometry. `SFRN` and `TEVT` are independent YAEE-model snapshots at native sample scale, not episodes or geological observations. Collision points are not connected suture geometry; rift traces are not faults or grabens. They add no sub-grid detail.
 - Physical strain, continuous collision/rift deformation histories, or material/rheology response. Y4 horizontal outputs are documented proxies: subduction attributes use step-end front rates, collision closure is pair-level, and rift opening projects split-time rates over one following step. Their limitations and equations are in [docs/datafile.md](docs/datafile.md).
+- Geological provenance, cratons, basement age, lithology, strength, layering, or temperature. Y5 cohort IDs record only YAEE-defined crust-material origins; their final map is sample-indexed and is not geological topology.
 - The same bytes on every CPU architecture. A configuration gives the same datafile on machines of one architecture; ARM and AMD may differ.
 
 [PLAN.md](PLAN.md) lists what is built and what comes next.

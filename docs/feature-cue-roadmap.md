@@ -205,6 +205,10 @@ physical strain or geological measurements.
 
 ### Y5. Persistent crustal-domain context
 
+**Status:** implemented in library version 1.12.0 as material-origin cohorts
+and a final-only sample map in `CRDM`. IDs do not identify connected regions,
+plates, geological terranes, cratons, or ancient provenance.
+
 **Requirements**
 
 - Preserve stable domain IDs and their mapped extent through plate motion,
@@ -215,6 +219,15 @@ physical strain or geological measurements.
   supplied geological province.
 - Represent unknown strength, layering, temperature, basement age, and
   composition as unknown; do not derive them from `rock_type`.
+
+The initial cohorts are connected components of initial crust type, ordered
+by their lowest sample number. Each resampling's newly gap-filled oceanic
+components get new IDs, ordered by minimum sample number; surviving crust
+keeps the ID of the categorical source sample. Rift and collision transfer
+preserve IDs. Resampling records cohort disappearance only when no sample
+remains. `CRDM` maps final samples only: it does not store intermediate maps,
+partial loss, area totals, or geological outlines. Resampling uses the
+dominant categorical source and does not retain minority ancestry.
 
 **Enables downstream**
 
@@ -231,7 +244,8 @@ physical strain or geological measurements.
 **Acceptance**
 
 - A controlled accretion test retains the identity/provenance of each
-  participating domain and records consumed material explicitly.
+  participating domain and records the domain's participation. Whole-cohort
+  disappearance is recorded; partial material loss is explicitly unavailable.
 
 ### Y6. Resolution, provenance, and availability metadata
 

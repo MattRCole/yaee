@@ -434,12 +434,17 @@ func TestRiftRecordsStableParentAndChildren(t *testing.T) {
 	w.PlateAxis[0] = at(90, 0)
 	w.PlateSpeed[0] = 0.001
 
+	initializeDomains(w)
+	beforeDomains := slices.Clone(w.DomainIDs)
 	n, err := RiftAt(t.Context(), w, w.Mesh.PointAreas(), 0, rand.New(rand.NewPCG(12, 34)), 17)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n < 2 || n > 4 {
 		t.Fatalf("rift made %d fragments", n)
+	}
+	if !slices.Equal(w.DomainIDs, beforeDomains) {
+		t.Fatal("rift changed material-origin cohort IDs")
 	}
 	if len(w.PlateLineage) != 2 {
 		t.Fatalf("lineage events = %+v, want creation and split", w.PlateLineage)

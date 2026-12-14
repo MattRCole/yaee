@@ -80,7 +80,7 @@ func RidgeProfile(p model.Params, age float64) float64 {
 // no plate holds, marked by a Plate of −1, and gives each a plate.
 // Resample documents the rules. mesh is the mesh of the world, p its
 // parameters, and elapsed the time in My since the last resampling.
-func fillGaps(mesh *sphere.Mesh, p model.Params, next *model.World, elapsed float64) {
+func fillGaps(mesh *sphere.Mesh, p model.Params, next *model.World, elapsed float64) []int32 {
 	// slot[i] is the place of sample i in gaps, or −1.
 	slot := make([]int32, len(next.Plate))
 	var gaps []int32
@@ -92,7 +92,7 @@ func fillGaps(mesh *sphere.Mesh, p model.Params, next *model.World, elapsed floa
 		}
 	}
 	if len(gaps) == 0 {
-		return
+		return nil
 	}
 
 	// near[g] holds up to two border samples of different plates for
@@ -202,6 +202,7 @@ func fillGaps(mesh *sphere.Mesh, p model.Params, next *model.World, elapsed floa
 			next.RidgeDirection[i] = r.Normalize()
 		}
 	}
+	return gaps
 }
 
 // ridgeSmoothing is the number of times fillGaps averages the direction

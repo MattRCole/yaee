@@ -108,6 +108,17 @@ func handWorld() *yaee.World {
 	}
 }
 
+func cloneCrustDomainHistory(history *yaee.CrustDomainHistory) *yaee.CrustDomainHistory {
+	if history == nil {
+		return nil
+	}
+	cloned := *history
+	cloned.FinalSampleIDs = slices.Clone(history.FinalSampleIDs)
+	cloned.Domains = slices.Clone(history.Domains)
+	cloned.Events = slices.Clone(history.Events)
+	return &cloned
+}
+
 func TestRoundTripGenerated(t *testing.T) {
 	w := mustGenerate(t, smallConfig(2000))
 	if w.Paths == nil || w.Junctions == nil {
@@ -130,6 +141,14 @@ func TestRoundTripGenerated(t *testing.T) {
 	}
 	if w.DeformationHistory == nil {
 		t.Fatal("Generate did not provide deformation budgets")
+	}
+	if w.CrustDomainHistory == nil {
+		t.Fatal("Generate did not provide crust-domain history")
+	}
+	if len(w.CrustDomainHistory.FinalSampleIDs) != len(w.Positions) ||
+		len(w.CrustDomainHistory.Domains) == 0 {
+		t.Fatalf("generated domain history has %d IDs and %d domain records for %d samples",
+			len(w.CrustDomainHistory.FinalSampleIDs), len(w.CrustDomainHistory.Domains), len(w.Positions))
 	}
 	plate := w.Attribute(yaee.AttrPlate)
 	if len(w.PlateLineage.FinalPlates) != len(w.PlateMotions) {
@@ -154,6 +173,17 @@ func TestRoundTripGenerated(t *testing.T) {
 	// DeepEqual treats 0 and -0 as equal; the bytes do not.
 	if !bytes.Equal(encode(t, got), data) {
 		t.Fatal("writing the world read back gives different bytes")
+	}
+	badDomains := *w
+	badDomains.CrustDomainHistory = cloneCrustDomainHistory(w.CrustDomainHistory)
+	badDomains.CrustDomainHistory.FinalSampleIDs[0] = uint64(len(badDomains.CrustDomainHistory.Domains))
+	if err := yaee.Write(io.Discard, &badDomains); !errors.Is(err, yaee.ErrInvalidWorld) {
+		t.Fatalf("Write with an unknown domain ID: got %v, want ErrInvalidWorld", err)
+	}
+	badDomainBytes := sectionPayload(data, "CRDM")
+	binary.LittleEndian.PutUint64(badDomainBytes[16:], uint64(len(w.CrustDomainHistory.Domains)))
+	if _, err := yaee.Read(bytes.NewReader(replaceSection(data, "CRDM", badDomainBytes))); !errors.Is(err, yaee.ErrCorrupt) {
+		t.Fatalf("Read with an unknown domain ID: got %v, want ErrCorrupt", err)
 	}
 	bad := *w
 	bad.Attributes = slices.Clone(w.Attributes)
@@ -253,6 +283,11 @@ func TestRoundTripGenerated(t *testing.T) {
 		for _, proxy := range w.DeformationHistory.RiftOpening {
 			payload += 24 + 20*len(proxy.Vertices)
 		}
+		want += 16 + payload
+	}
+	if w.CrustDomainHistory != nil {
+		payload := 16 + 8*len(w.CrustDomainHistory.FinalSampleIDs) +
+			36*len(w.CrustDomainHistory.Domains) + 32*len(w.CrustDomainHistory.Events)
 		want += 16 + payload
 	}
 	for _, a := range w.Attributes {
@@ -889,6 +924,7 @@ func TestReadLegacyVersion110WithoutY4(t *testing.T) {
 	legacy.Version = "1.10.0"
 	legacy.Attributes = slices.Clone(w.Attributes[:11])
 	legacy.DeformationHistory = nil
+	legacy.CrustDomainHistory = nil
 	data := encode(t, &legacy)
 	got, err := yaee.Read(bytes.NewReader(data))
 	if err != nil {
@@ -896,6 +932,9 @@ func TestReadLegacyVersion110WithoutY4(t *testing.T) {
 	}
 	if got.DeformationHistory != nil {
 		t.Fatalf("legacy file has DPRX data %#v; want nil", got.DeformationHistory)
+	}
+	if got.CrustDomainHistory != nil {
+		t.Fatalf("legacy file has CRDM data %#v; want nil", got.CrustDomainHistory)
 	}
 	for _, name := range []string{
 		yaee.AttrSubductionUpliftBudget,
@@ -917,8 +956,8 @@ func TestReadLegacyVersion110WithoutY4(t *testing.T) {
 func TestReadLegacyWithoutMotionHistory(t *testing.T) {
 	w := mustGenerate(t, smallConfig(24))
 	data := encode(t, w)
-	legacy := removeSection(removeSection(removeSection(removeSection(data, "PMOT"), "SFRN"), "TEVT"), "DPRX")
-	meta := bytes.Replace(sectionPayload(legacy, "META"), []byte(`"library_version":"1.11.0"`), []byte(`"library_version":"1.7.0"`), 1)
+	legacy := removeSection(removeSection(removeSection(removeSection(removeSection(data, "PMOT"), "SFRN"), "TEVT"), "DPRX"), "CRDM")
+	meta := bytes.Replace(sectionPayload(legacy, "META"), []byte(`"library_version":"1.12.0"`), []byte(`"library_version":"1.7.0"`), 1)
 	legacy = replaceSection(legacy, "META", meta)
 	got, err := yaee.Read(bytes.NewReader(legacy))
 	if err != nil {
@@ -935,6 +974,9 @@ func TestReadLegacyWithoutMotionHistory(t *testing.T) {
 	}
 	if got.TectonicEventHistory != nil {
 		t.Fatalf("legacy file has tectonic-event history %#v; want nil", got.TectonicEventHistory)
+	}
+	if got.CrustDomainHistory != nil {
+		t.Fatalf("legacy file has crust-domain history %#v; want nil", got.CrustDomainHistory)
 	}
 
 	// A legacy lineage-less file remains valid too; stable IDs are never

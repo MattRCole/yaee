@@ -234,6 +234,12 @@ func cloneModelWorld(w *model.World) *model.World {
 	c.PlateMotionHistory = slices.Clone(w.PlateMotionHistory)
 	c.SubductionFrontHistory = cloneSubductionFrontHistory(w.SubductionFrontHistory)
 	c.TectonicEventHistory = cloneTectonicEventHistory(w.TectonicEventHistory)
+	c.DomainIDs = slices.Clone(w.DomainIDs)
+	c.CrustDomains = slices.Clone(w.CrustDomains)
+	c.CrustDomainEvents = slices.Clone(w.CrustDomainEvents)
+	c.DomainResamplings = w.DomainResamplings
+	c.NextDomainID = w.NextDomainID
+	c.DomainsInitialized = w.DomainsInitialized
 	c.NextPlateIdentity = w.NextPlateIdentity
 	c.PlateAxis = slices.Clone(w.PlateAxis)
 	c.PlateSpeed = slices.Clone(w.PlateSpeed)
@@ -476,6 +482,34 @@ func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 		}
 	}
 	w.DeformationHistory = exportDeformationHistory(cfg, mw)
+	w.CrustDomainHistory = &CrustDomainHistory{
+		FinalSampleIDs:  slices.Clone(mw.DomainIDs),
+		Domains:         make([]CrustDomain, len(mw.CrustDomains)),
+		Events:          make([]CrustDomainEvent, len(mw.CrustDomainEvents)),
+		ResamplingCount: mw.DomainResamplings,
+	}
+	for i, domain := range mw.CrustDomains {
+		w.CrustDomainHistory.Domains[i] = CrustDomain{
+			ID:               domain.ID,
+			CrustType:        domain.CrustType,
+			Origin:           CrustDomainOrigin(domain.Origin),
+			CreatedAt:        domain.CreatedAt,
+			CreationResample: domain.CreationResample,
+			CreationSample:   domain.CreationSample,
+			DisappearedAt:    domain.DisappearedAt,
+			Disappeared:      domain.HasDisappeared,
+		}
+	}
+	for i, event := range mw.CrustDomainEvents {
+		w.CrustDomainHistory.Events[i] = CrustDomainEvent{
+			Type:           CrustDomainEventType(event.Type),
+			Time:           event.Time,
+			DomainID:       event.DomainID,
+			Resampling:     event.Resampling,
+			CollisionEvent: event.CollisionEvent,
+			PlateEvent:     event.PlateEvent,
+		}
+	}
 	var err error
 	var meshNormals [][][3]float64
 	w.Junctions, w.Paths, meshNormals, err = derivePathsWithNormals(ctx, w.Positions, w.Triangles, mw.Plate, mw.Elevation)
