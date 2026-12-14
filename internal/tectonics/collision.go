@@ -349,6 +349,7 @@ func (s *Subduction) Collide(w *model.World, events []Collision) (moved int) {
 // downstream relief generation (§5). The footprint is tracked separately
 // because Table 1's orogeny fields are overwritten by later events.
 func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64) (moved int) {
+	ensurePlateIdentities(w)
 	mesh := w.Mesh
 	n := len(mesh.Points)
 	if len(w.CollisionTrace) != n {
@@ -411,6 +412,7 @@ func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64)
 		if area[0] < area[1] {
 			from, to = ev.Over, ev.Under
 		}
+		donorIdentity, recipientIdentity := w.PlateIdentity[from], w.PlateIdentity[to]
 		var moving []int32
 		var radius []float64
 		for t, in := range contact {
@@ -449,6 +451,13 @@ func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64)
 				Centroid:             tr.Centroid,
 				ConvergenceDirection: convergence,
 				ConvergenceSpeed:     speed,
+			})
+			w.PlateLineage = append(w.PlateLineage, model.PlateLineageEvent{
+				Type:              model.PlateAccreted,
+				Time:              time,
+				DonorIdentity:     donorIdentity,
+				RecipientIdentity: recipientIdentity,
+				CollisionEvent:    eventID,
 			})
 			if !(r > 0) {
 				continue

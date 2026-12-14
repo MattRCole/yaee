@@ -52,6 +52,7 @@ const (
 	kindTris        = "TRIS"
 	kindPlateMotion = "PLAT"
 	kindCollision   = "COLL"
+	kindLineage     = "PLIN"
 	kindPaths       = "PATH"
 	kindBoundaryKin = "BKIN"
 	kindAttr        = "ATTR"
@@ -171,6 +172,15 @@ func Write(w io.Writer, world *World) error {
 				}
 			}
 		}
+		if err := end(); err != nil {
+			return err
+		}
+	}
+
+	if world.PlateLineage != nil {
+		payload := encodePlateLineage(world.PlateLineage)
+		begin(kindLineage, len(payload))
+		buf = append(buf, payload...)
 		if err := end(); err != nil {
 			return err
 		}
@@ -321,6 +331,9 @@ func (w *World) check() error {
 	if err := checkCollisionHistory(w.CollisionHistory, w.Positions, w.Config.Duration, w.Config.MaxPlateSpeed, w.Config.CollisionDistance); err != nil {
 		return invalid("%s", err)
 	}
+	if err := checkPlateLineage(w.PlateLineage, w.Attribute(AttrPlate), len(w.PlateMotions), w.CollisionHistory, w.Config); err != nil {
+		return invalid("%s", err)
+	}
 	if err := checkPaths(w.Junctions, w.Paths); err != nil {
 		return invalid("%s", err)
 	}
@@ -469,6 +482,248 @@ func decodeCollisionHistory(payload []byte, samples int) ([]CollisionEvent, erro
 		return nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
 	}
 	return history, nil
+}
+
+func encodePlateLineage(lineage *PlateLineage) []byte {
+	le := binary.LittleEndian
+	payload := le.AppendUint32(nil, uint32(len(lineage.FinalPlates)))
+	for _, id := range lineage.FinalPlates {
+		payload = le.AppendUint64(payload, id)
+	}
+	payload = le.AppendUint32(payload, uint32(len(lineage.Events)))
+	for _, event := range lineage.Events {
+		payload = append(payload, byte(event.Type), 0, 0, 0)
+		payload = le.AppendUint64(payload, math.Float64bits(event.Time))
+		switch event.Type {
+		case PlateLineageCreated, PlateLineageDisappeared:
+			payload = le.AppendUint64(payload, event.PlateIdentity)
+		case PlateLineageSplit:
+			payload = le.AppendUint64(payload, event.PlateIdentity)
+			payload = le.AppendUint32(payload, uint32(len(event.Children)))
+			for _, id := range event.Children {
+				payload = le.AppendUint64(payload, id)
+			}
+		case PlateLineageAccreted:
+			payload = le.AppendUint64(payload, event.DonorIdentity)
+			payload = le.AppendUint64(payload, event.RecipientIdentity)
+			payload = le.AppendUint32(payload, event.CollisionEvent)
+		}
+	}
+	return payload
+}
+
+func decodePlateLineage(payload []byte) (*PlateLineage, error) {
+	le := binary.LittleEndian
+	readU32 := func() (uint32, error) {
+		if len(payload) < 4 {
+			return 0, errors.New("payload is truncated")
+		}
+		value := le.Uint32(payload)
+		payload = payload[4:]
+		return value, nil
+	}
+	readU64 := func() (uint64, error) {
+		if len(payload) < 8 {
+			return 0, errors.New("payload is truncated")
+		}
+		value := le.Uint64(payload)
+		payload = payload[8:]
+		return value, nil
+	}
+	count, err := readU32()
+	if err != nil {
+		return nil, errors.New("payload is too short for final plate count")
+	}
+	if uint64(count) > uint64(len(payload))/8 {
+		return nil, errors.New("payload is too short for final plate identities")
+	}
+	lineage := &PlateLineage{FinalPlates: make([]uint64, count)}
+	for i := range lineage.FinalPlates {
+		lineage.FinalPlates[i] = le.Uint64(payload)
+		payload = payload[8:]
+	}
+	eventCount, err := readU32()
+	if err != nil {
+		return nil, errors.New("payload is too short for event count")
+	}
+	if uint64(eventCount) > uint64(len(payload))/12 {
+		return nil, errors.New("payload is too short for event headers")
+	}
+	lineage.Events = make([]PlateLineageEvent, int(eventCount))
+	for i := range lineage.Events {
+		if len(payload) < 12 {
+			return nil, fmt.Errorf("event %d header is truncated", i)
+		}
+		typ := PlateLineageEventType(payload[0])
+		if payload[1] != 0 || payload[2] != 0 || payload[3] != 0 {
+			return nil, fmt.Errorf("event %d reserved bytes are not zero", i)
+		}
+		time := math.Float64frombits(le.Uint64(payload[4:]))
+		payload = payload[12:]
+		event := PlateLineageEvent{Type: typ, Time: time}
+		switch typ {
+		case PlateLineageCreated, PlateLineageDisappeared:
+			event.PlateIdentity, err = readU64()
+		case PlateLineageSplit:
+			event.PlateIdentity, err = readU64()
+			if err == nil {
+				var children uint32
+				children, err = readU32()
+				if err == nil {
+					if uint64(children) > uint64(len(payload))/8 {
+						err = errors.New("payload is too short for split children")
+					} else {
+						event.Children = make([]uint64, children)
+						for j := range event.Children {
+							event.Children[j] = le.Uint64(payload)
+							payload = payload[8:]
+						}
+					}
+				}
+			}
+		case PlateLineageAccreted:
+			event.DonorIdentity, err = readU64()
+			if err == nil {
+				event.RecipientIdentity, err = readU64()
+			}
+			if err == nil {
+				event.CollisionEvent, err = readU32()
+			}
+		default:
+			return nil, fmt.Errorf("event %d has unknown type %d", i, typ)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("event %d: %w", i, err)
+		}
+		lineage.Events[i] = event
+	}
+	if len(payload) != 0 {
+		return nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
+	}
+	return lineage, nil
+}
+
+func checkPlateLineage(lineage *PlateLineage, plate *Attribute, motionCount int, collisions []CollisionEvent, cfg Config) error {
+	if lineage == nil {
+		return nil
+	}
+	if plate == nil || plate.Type != Int32 || plate.Components != 1 {
+		return errors.New("PLIN requires an int32 plate attribute with 1 component")
+	}
+	if len(lineage.FinalPlates) == 0 || len(lineage.FinalPlates) > len(plate.Int32s) {
+		return errors.New("final plate identity count is outside 1 to the sample count")
+	}
+	if uint64(len(lineage.Events)) > math.MaxUint32 {
+		return errors.New("lifecycle event count exceeds u32")
+	}
+	if len(lineage.FinalPlates) != motionCount {
+		return errors.New("final plate identity count differs from PLAT")
+	}
+	finalSeen := make([]bool, len(lineage.FinalPlates))
+	for sample, label := range plate.Int32s {
+		if label < 0 || int(label) >= len(finalSeen) {
+			return fmt.Errorf("sample %d has plate label %d outside PLIN", sample, label)
+		}
+		finalSeen[label] = true
+	}
+	for label, seen := range finalSeen {
+		if !seen {
+			return fmt.Errorf("final plate label %d has no samples", label)
+		}
+	}
+
+	active := make(map[uint64]bool)
+	nextID := uint64(0)
+	initialCount := 0
+	initialEnded := false
+	linkedCollisions := make([]bool, len(collisions))
+	var previousTime float64
+	for i, event := range lineage.Events {
+		if math.IsNaN(event.Time) || math.IsInf(event.Time, 0) || event.Time < 0 || event.Time > cfg.Duration {
+			return fmt.Errorf("event %d time is outside 0 to Config.Duration", i)
+		}
+		if i > 0 && event.Time < previousTime {
+			return fmt.Errorf("event %d is earlier than the preceding event", i)
+		}
+		previousTime = event.Time
+		switch event.Type {
+		case PlateLineageCreated:
+			if initialEnded {
+				return fmt.Errorf("event %d creates an initial plate after lifecycle events began", i)
+			}
+			if event.Time != 0 || event.PlateIdentity != nextID {
+				return fmt.Errorf("event %d has an invalid initial identity or time", i)
+			}
+			active[event.PlateIdentity] = true
+			nextID++
+			initialCount++
+		case PlateLineageSplit:
+			initialEnded = true
+			if !active[event.PlateIdentity] || len(event.Children) < 2 {
+				return fmt.Errorf("event %d splits an inactive plate or has fewer than two children", i)
+			}
+			if len(event.Children) > 4 {
+				return fmt.Errorf("event %d has more than four split children", i)
+			}
+			if event.Children[0] != event.PlateIdentity {
+				return fmt.Errorf("event %d does not retain the parent identity as its first child", i)
+			}
+			for j, id := range event.Children {
+				if j == 0 {
+					continue
+				}
+				if id != nextID {
+					return fmt.Errorf("event %d child %d is not the next stable identity", i, j)
+				}
+				active[id] = true
+				nextID++
+			}
+		case PlateLineageAccreted:
+			initialEnded = true
+			if !active[event.DonorIdentity] || !active[event.RecipientIdentity] || event.DonorIdentity == event.RecipientIdentity {
+				return fmt.Errorf("event %d has invalid accretion participants", i)
+			}
+			if int(event.CollisionEvent) >= len(collisions) || linkedCollisions[event.CollisionEvent] {
+				return fmt.Errorf("event %d has an invalid or duplicate COLL link", i)
+			}
+			if collisions[event.CollisionEvent].Time != event.Time {
+				return fmt.Errorf("event %d time differs from linked COLL record", i)
+			}
+			linkedCollisions[event.CollisionEvent] = true
+		case PlateLineageDisappeared:
+			initialEnded = true
+			if !active[event.PlateIdentity] {
+				return fmt.Errorf("event %d disappears an inactive plate", i)
+			}
+			active[event.PlateIdentity] = false
+		default:
+			return fmt.Errorf("event %d has unknown type %d", i, event.Type)
+		}
+	}
+	if cfg.Plates > 0 && initialCount != cfg.Plates {
+		return fmt.Errorf("has %d initial identities, Config.Plates is %d", initialCount, cfg.Plates)
+	}
+	for i, linked := range linkedCollisions {
+		if !linked {
+			return fmt.Errorf("COLL record %d has no PLIN accretion link", i)
+		}
+	}
+	finalIDs := make(map[uint64]bool, len(lineage.FinalPlates))
+	for label, id := range lineage.FinalPlates {
+		if !active[id] || finalIDs[id] {
+			return fmt.Errorf("final plate label %d maps to an inactive or repeated identity", label)
+		}
+		finalIDs[id] = true
+	}
+	for id, isActive := range active {
+		if isActive && !finalIDs[id] {
+			return fmt.Errorf("active identity %d has no final plate label", id)
+		}
+		if !isActive && finalIDs[id] {
+			return fmt.Errorf("inactive identity %d has a final plate label", id)
+		}
+	}
+	return nil
 }
 
 // encodePaths encodes the optional PATH section.
@@ -905,7 +1160,7 @@ func Read(r io.Reader) (*World, error) {
 	}
 
 	world := &World{}
-	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, havePaths, haveBoundaryKinematics bool
+	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, havePaths, haveBoundaryKinematics bool
 	names := map[string]bool{}
 	for index := 0; ; index++ {
 		what := fmt.Sprintf("section %d", index)
@@ -1030,6 +1285,19 @@ func Read(r io.Reader) (*World, error) {
 			}
 			world.CollisionHistory = history
 
+		case kindLineage:
+			if haveLineage {
+				return nil, corrupt("%s: more than one PLIN section", what)
+			}
+			if !haveSamples {
+				return nil, corrupt("%s: PLIN comes before SMPL", what)
+			}
+			haveLineage = true
+			world.PlateLineage, err = decodePlateLineage(payload)
+			if err != nil {
+				return nil, corrupt("%s: %v", what, err)
+			}
+
 		case kindPaths:
 			if havePaths {
 				return nil, corrupt("%s: more than one PATH section", what)
@@ -1081,6 +1349,9 @@ func Read(r io.Reader) (*World, error) {
 			}
 			if err := checkCollisionHistory(world.CollisionHistory, world.Positions, world.Config.Duration, world.Config.MaxPlateSpeed, world.Config.CollisionDistance); err != nil {
 				return nil, corrupt("COLL: %v", err)
+			}
+			if err := checkPlateLineage(world.PlateLineage, world.Attribute(AttrPlate), len(world.PlateMotions), world.CollisionHistory, world.Config); err != nil {
+				return nil, corrupt("PLIN: %v", err)
 			}
 			if err := checkPaths(world.Junctions, world.Paths); err != nil {
 				return nil, corrupt("PATH: %v", err)

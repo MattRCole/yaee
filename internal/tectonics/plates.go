@@ -110,7 +110,20 @@ func (Plates) Name() string { return "plates" }
 func (Plates) Run(ctx context.Context, w *model.World, rng *rand.Rand) error {
 	centroids := placeCentroids(rng, w.Plates)
 	warp := newWarp(rng, w.Radius, w.PlateWarpAmplitude, w.PlateWarpFeatureSize)
-	return partition(ctx, w, centroids, warp)
+	if err := partition(ctx, w, centroids, warp); err != nil {
+		return err
+	}
+	w.PlateIdentity = make([]uint64, w.NumPlates)
+	for k := range w.NumPlates {
+		w.PlateIdentity[k] = uint64(k)
+		w.PlateLineage = append(w.PlateLineage, model.PlateLineageEvent{
+			Type:          model.PlateCreated,
+			PlateIdentity: uint64(k),
+			Time:          0,
+		})
+	}
+	w.NextPlateIdentity = uint64(w.NumPlates)
+	return nil
 }
 
 // placeCentroids draws n plate centroids. See step 1 of Plates.

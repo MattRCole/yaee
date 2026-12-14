@@ -229,6 +229,9 @@ func stagesWithCheckpoints(cfg Config, checkpoints []checkpoint, onCheckpoint fu
 func cloneModelWorld(w *model.World) *model.World {
 	c := *w
 	c.Plate = slices.Clone(w.Plate)
+	c.PlateIdentity = slices.Clone(w.PlateIdentity)
+	c.PlateLineage = clonePlateLineage(w.PlateLineage)
+	c.NextPlateIdentity = w.NextPlateIdentity
 	c.PlateAxis = slices.Clone(w.PlateAxis)
 	c.PlateSpeed = slices.Clone(w.PlateSpeed)
 	c.PlateRotation = slices.Clone(w.PlateRotation)
@@ -251,6 +254,14 @@ func cloneModelWorld(w *model.World) *model.World {
 		c.CollisionTrace[i] = slices.Clone(w.CollisionTrace[i])
 	}
 	return &c
+}
+
+func clonePlateLineage(events []model.PlateLineageEvent) []model.PlateLineageEvent {
+	cloned := slices.Clone(events)
+	for i := range cloned {
+		cloned[i].Children = slices.Clone(events[i].Children)
+	}
+	return cloned
 }
 
 // export copies the working data into a World.
@@ -312,6 +323,24 @@ func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 						trace.FoldDirection.Z,
 					},
 				})
+			}
+		}
+	}
+	if len(mw.PlateIdentity) > 0 {
+		w.PlateLineage = &PlateLineage{
+			FinalPlates: make([]uint64, len(mw.PlateIdentity)),
+			Events:      make([]PlateLineageEvent, len(mw.PlateLineage)),
+		}
+		copy(w.PlateLineage.FinalPlates, mw.PlateIdentity)
+		for i, event := range mw.PlateLineage {
+			w.PlateLineage.Events[i] = PlateLineageEvent{
+				Type:              PlateLineageEventType(event.Type),
+				Time:              event.Time,
+				PlateIdentity:     event.PlateIdentity,
+				Children:          slices.Clone(event.Children),
+				DonorIdentity:     event.DonorIdentity,
+				RecipientIdentity: event.RecipientIdentity,
+				CollisionEvent:    event.CollisionEvent,
 			}
 		}
 	}

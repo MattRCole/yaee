@@ -145,11 +145,11 @@ func simulateWithCheckpoints(ctx context.Context, w *model.World, rng *rand.Rand
 			}
 			sub.CollideAt(w, collisions, time)
 			for _, k := range rifts {
-				if _, err := Rift(ctx, w, sub.areas, k, rng); err != nil {
+				if _, err := RiftAt(ctx, w, sub.areas, k, rng, time); err != nil {
 					return resamplings, err
 				}
 			}
-			sub.Renumber(w, RemoveEmptyPlates(w))
+			sub.Renumber(w, RemoveEmptyPlatesAt(w, time))
 			sub.Reset(w)
 			resamplings++
 			moved, elapsed = 0, 0
@@ -176,7 +176,7 @@ func FinalizeCheckpoint(ctx context.Context, w *model.World, elapsed float64, ne
 	if err := Resample(ctx, w, elapsed); err != nil {
 		return err
 	}
-	RemoveEmptyPlates(w)
+	RemoveEmptyPlatesAt(w, w.Duration)
 	return ctx.Err()
 }
 

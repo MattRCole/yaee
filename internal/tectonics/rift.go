@@ -183,6 +183,14 @@ func DrawRifts(w *model.World, areas []float64, rng *rand.Rand, dt float64) []in
 // No crust attribute of any sample changes. World.PlateOceanAge is set
 // from the samples of the new plates.
 func Rift(ctx context.Context, w *model.World, areas []float64, k int32, rng *rand.Rand) (int, error) {
+	return RiftAt(ctx, w, areas, k, rng, 0)
+}
+
+// RiftAt is Rift with the elapsed simulation time recorded on its split
+// event. The fragment construction follows §4.4; identity bookkeeping is
+// additional output and does not change fragment assignments or motion.
+func RiftAt(ctx context.Context, w *model.World, areas []float64, k int32, rng *rand.Rand, time float64) (int, error) {
+	ensurePlateIdentities(w)
 	mesh := w.Mesh
 	points := mesh.Points
 	var (
@@ -324,8 +332,13 @@ func Rift(ctx context.Context, w *model.World, areas []float64, k int32, rng *ra
 	// Step 6.
 	number := make([]int32, n)
 	number[0] = k
+	parentIdentity := w.PlateIdentity[k]
+	children := make([]uint64, n)
+	children[0] = parentIdentity
 	for f := 1; f < n; f++ {
 		number[f] = int32(w.NumPlates + f - 1)
+		children[f] = w.NextPlateIdentity
+		w.NextPlateIdentity++
 	}
 	mean := make([]sphere.Vec, n)
 	for _, i := range samples {
@@ -333,6 +346,16 @@ func Rift(ctx context.Context, w *model.World, areas []float64, k int32, rng *ra
 		w.Plate[i] = number[f]
 		mean[f] = mean[f].Add(points[i].Scale(areas[i]))
 	}
+	w.PlateIdentity[k] = parentIdentity
+	for f := 1; f < n; f++ {
+		w.PlateIdentity = append(w.PlateIdentity, children[f])
+	}
+	w.PlateLineage = append(w.PlateLineage, model.PlateLineageEvent{
+		Type:          model.PlateSplit,
+		Time:          time,
+		PlateIdentity: parentIdentity,
+		Children:      children,
+	})
 
 	// Step 7.
 	var g sphere.Vec
@@ -365,11 +388,18 @@ func Rift(ctx context.Context, w *model.World, areas []float64, k int32, rng *ra
 // plate number as it was, the plate's new number, or −1 for a plate
 // that was removed.
 //
-// A plate loses its last sample when the whole of it has gone beneath
-// other plates, or when a collision moves all of it to another plate.
-// The paper does not say what becomes of such a plate. Nothing can
-// return to it: resampling gives new crust to the plates beside a gap.
+// The paper does not say what becomes of a plate with no samples. Nothing
+// can return to it: resampling gives new crust to plates beside a gap.
+// The lineage event records disappearance without assigning a cause,
+// because removal can follow subduction, terrane transfer, or both.
 func RemoveEmptyPlates(w *model.World) (remap []int32) {
+	return RemoveEmptyPlatesAt(w, 0)
+}
+
+// RemoveEmptyPlatesAt is RemoveEmptyPlates with disappearance events
+// timestamped at the elapsed simulation time.
+func RemoveEmptyPlatesAt(w *model.World, time float64) (remap []int32) {
+	ensurePlateIdentities(w)
 	used := make([]bool, w.NumPlates)
 	for _, k := range w.Plate {
 		used[k] = true
@@ -380,12 +410,18 @@ func RemoveEmptyPlates(w *model.World) (remap []int32) {
 	for k, u := range used {
 		if !u {
 			remap[k] = -1
+			w.PlateLineage = append(w.PlateLineage, model.PlateLineageEvent{
+				Type:          model.PlateDisappeared,
+				Time:          time,
+				PlateIdentity: w.PlateIdentity[k],
+			})
 			continue
 		}
 		remap[k] = int32(next)
 		w.PlateAxis[next] = w.PlateAxis[k]
 		w.PlateSpeed[next] = w.PlateSpeed[k]
 		w.PlateRotation[next] = w.PlateRotation[k]
+		w.PlateIdentity[next] = w.PlateIdentity[k]
 		if ocean {
 			w.PlateOceanAge[next] = w.PlateOceanAge[k]
 		}
@@ -397,6 +433,7 @@ func RemoveEmptyPlates(w *model.World) (remap []int32) {
 	w.PlateAxis = w.PlateAxis[:next]
 	w.PlateSpeed = w.PlateSpeed[:next]
 	w.PlateRotation = w.PlateRotation[:next]
+	w.PlateIdentity = w.PlateIdentity[:next]
 	if ocean {
 		w.PlateOceanAge = w.PlateOceanAge[:next]
 	}
@@ -405,6 +442,22 @@ func RemoveEmptyPlates(w *model.World) (remap []int32) {
 	}
 	w.NumPlates = next
 	return remap
+}
+
+func ensurePlateIdentities(w *model.World) {
+	if len(w.PlateIdentity) == w.NumPlates {
+		return
+	}
+	w.PlateIdentity = make([]uint64, w.NumPlates)
+	w.PlateLineage = nil
+	for k := range w.NumPlates {
+		w.PlateIdentity[k] = uint64(k)
+		w.PlateLineage = append(w.PlateLineage, model.PlateLineageEvent{
+			Type:          model.PlateCreated,
+			PlateIdentity: uint64(k),
+		})
+	}
+	w.NextPlateIdentity = uint64(w.NumPlates)
 }
 
 // Renumber prepares the state for plates that have been split (Rift) or

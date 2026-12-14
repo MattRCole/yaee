@@ -61,6 +61,11 @@ type World struct {
 	// when no continental terrane was accreted.
 	CollisionHistory []CollisionEvent
 
+	// PlateLineage contains stable plate identities, lifecycle events, and
+	// the final-label-to-identity map. It is nil when the file has no PLIN
+	// section; Generate always provides it.
+	PlateLineage *PlateLineage
+
 	// Junctions holds shared endpoints for Paths, as unit vectors. It is
 	// nil when the world has no PATH section, and non-nil (possibly empty)
 	// when Paths is present.
@@ -76,6 +81,61 @@ type World struct {
 	// datafile has no BKIN section. Generate supplies a non-nil slice,
 	// including an empty slice when there are no boundary paths.
 	BoundaryKinematics []BoundaryPathKinematics
+}
+
+// PlateLineage maps stable plate identities to final plate labels and
+// records lifecycle events in deterministic simulation order.
+type PlateLineage struct {
+	// FinalPlates is indexed by the final plate label in AttrPlate. Each
+	// entry is the stable identity of that plate.
+	FinalPlates []uint64
+
+	// Events records identity creation, splits, terrane accretions, and
+	// disappearance. Times are My since simulation start.
+	Events []PlateLineageEvent
+}
+
+// PlateLineageEventType identifies one plate identity lifecycle event.
+type PlateLineageEventType uint8
+
+const (
+	// PlateLineageCreated records an initial plate identity at time zero.
+	PlateLineageCreated PlateLineageEventType = iota + 1
+	// PlateLineageSplit records a rift split. The parent's identity remains
+	// with the first child; Children lists all resulting identities.
+	PlateLineageSplit
+	// PlateLineageAccreted records a terrane transferred from DonorIdentity
+	// to RecipientIdentity, linked to CollisionEvent.
+	PlateLineageAccreted
+	// PlateLineageDisappeared records an identity that has no samples after
+	// a resampling. The implementation does not attribute a cause.
+	PlateLineageDisappeared
+)
+
+// PlateLineageEvent records an identity relationship using stable IDs,
+// never mutable plate labels.
+type PlateLineageEvent struct {
+	// Type is the lifecycle operation recorded by this event.
+	Type PlateLineageEventType
+
+	// Time is the event time in My since simulation start.
+	Time float64
+
+	// PlateIdentity is the created or disappeared identity; for a split it
+	// is the continuing parent's identity.
+	PlateIdentity uint64
+
+	// Children are all resulting split identities in fragment-centroid
+	// order; the first is PlateIdentity.
+	Children []uint64
+
+	// DonorIdentity and RecipientIdentity are set for accretion events.
+	DonorIdentity     uint64
+	RecipientIdentity uint64
+
+	// CollisionEvent is the zero-based index in World.CollisionHistory for
+	// the accreted terrane, and is meaningful for accretion events only.
+	CollisionEvent uint32
 }
 
 // PathJunction is a shared endpoint where paths meet. Position is a unit

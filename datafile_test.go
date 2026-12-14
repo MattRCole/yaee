@@ -75,6 +75,18 @@ func TestRoundTripGenerated(t *testing.T) {
 	if w.BoundaryKinematics == nil {
 		t.Fatal("Generate did not provide boundary kinematics")
 	}
+	if w.PlateLineage == nil {
+		t.Fatal("Generate did not provide plate lineage")
+	}
+	plate := w.Attribute(yaee.AttrPlate)
+	if len(w.PlateLineage.FinalPlates) != len(w.PlateMotions) {
+		t.Fatalf("final identity map has %d entries for %d motions", len(w.PlateLineage.FinalPlates), len(w.PlateMotions))
+	}
+	for i, label := range plate.Int32s {
+		if label < 0 || int(label) >= len(w.PlateLineage.FinalPlates) {
+			t.Fatalf("sample %d has unmapped plate label %d", i, label)
+		}
+	}
 	data := encode(t, w)
 	got, err := yaee.Read(bytes.NewReader(data))
 	if err != nil {
@@ -111,6 +123,19 @@ func TestRoundTripGenerated(t *testing.T) {
 		}
 		want += 16 + payload
 	}
+	lineagePayload := 8 + 8*len(w.PlateLineage.FinalPlates)
+	for _, event := range w.PlateLineage.Events {
+		lineagePayload += 12
+		switch event.Type {
+		case yaee.PlateLineageCreated, yaee.PlateLineageDisappeared:
+			lineagePayload += 8
+		case yaee.PlateLineageSplit:
+			lineagePayload += 12 + 8*len(event.Children)
+		case yaee.PlateLineageAccreted:
+			lineagePayload += 20
+		}
+	}
+	want += 16 + lineagePayload
 	for _, a := range w.Attributes {
 		want += 16 + 4 + len(a.Name) + len(a.Unit) + a.Type.Size()*a.Components*2000
 	}
@@ -379,6 +404,13 @@ func TestReadCorrupt(t *testing.T) {
 		onePlate = le.AppendUint64(onePlate, math.Float64bits(v))
 	}
 	plat := section("PLAT", onePlate)
+	lineagePayload := le.AppendUint32(nil, 1)
+	lineagePayload = le.AppendUint64(lineagePayload, 0)
+	lineagePayload = le.AppendUint32(lineagePayload, 1)
+	lineagePayload = append(lineagePayload, byte(yaee.PlateLineageCreated), 0, 0, 0)
+	lineagePayload = le.AppendUint64(lineagePayload, math.Float64bits(0))
+	lineagePayload = le.AppendUint64(lineagePayload, 0)
+	lineage := section("PLIN", lineagePayload)
 	tests := []struct {
 		name string
 		file []byte
@@ -407,6 +439,9 @@ func TestReadCorrupt(t *testing.T) {
 		{"duplicate PLAT", join(header, meta, samples, tris, plat, plat, end)},
 		{"COLL before SMPL", join(header, meta, collision, samples, tris, end)},
 		{"duplicate COLL", join(header, meta, samples, tris, collision, collision, end)},
+		{"PLIN before SMPL", join(header, meta, lineage, samples, tris, end)},
+		{"PLIN truncated", join(header, meta, samples, tris, section("PLIN", le.AppendUint32(nil, 1)), end)},
+		{"duplicate PLIN", join(header, meta, samples, tris, lineage, lineage, end)},
 		{"BKIN before SMPL", join(header, meta, section("BKIN", le.AppendUint32(nil, 0)), samples, tris, end)},
 		{"duplicate BKIN", join(header, meta, samples, tris, section("BKIN", le.AppendUint32(nil, 0)), section("BKIN", le.AppendUint32(nil, 0)), end)},
 		{"BKIN truncated count", join(header, meta, samples, tris, section("BKIN", []byte{1, 0}), end)},
@@ -565,7 +600,10 @@ func exampleWorld(t testing.TB) *yaee.World {
 	cfg.Plates = 2
 	cfg.Duration = 0 // the initial world, which later versions change least
 	w := mustGenerate(t, cfg)
-	w.Version = "1.2.0"
+	w.Version = "1.7.0"
+	// Keep this compact example focused on the required sections plus
+	// PLIN; paths and boundary kinematics are optional.
+	w.Junctions, w.Paths, w.BoundaryKinematics = nil, nil, nil
 	return w
 }
 
@@ -576,7 +614,7 @@ const (
 	exampleEnd   = "<!-- example:end -->\n"
 )
 
-// The committed example is a fixed version 1.2.0 world. Its annotated
+// The committed example is a fixed version 1.7.0 world. Its annotated
 // listing is exact; its plate motions may differ from a local Generate
 // because floating-point math can vary by CPU architecture.
 //
@@ -630,8 +668,9 @@ func TestExampleFile(t *testing.T) {
 	want := exampleWorld(t)
 	if got.Version != want.Version || !reflect.DeepEqual(got.Config, want.Config) ||
 		!reflect.DeepEqual(got.Positions, want.Positions) || !reflect.DeepEqual(got.Triangles, want.Triangles) ||
-		!reflect.DeepEqual(got.Attributes, want.Attributes) {
-		t.Errorf("%s does not contain the example config, samples, triangles, and attributes", examplePath)
+		!reflect.DeepEqual(got.Attributes, want.Attributes) ||
+		!reflect.DeepEqual(got.PlateLineage, want.PlateLineage) {
+		t.Errorf("%s does not contain the example config, samples, triangles, attributes, and plate lineage", examplePath)
 	}
 }
 
@@ -709,6 +748,62 @@ func annotate(t testing.TB, data []byte) string {
 				lazy(8, func(b []byte) string {
 					return fmt.Sprintf("plate %d angular speed = %s rad/My", i, float(math.Float64frombits(le.Uint64(b))))
 				})
+			}
+		case "PLIN":
+			count := int(le.Uint32(lazy(4, func(b []byte) string {
+				return fmt.Sprintf("P = %d final plate identities", le.Uint32(b))
+			})))
+			for label := range count {
+				lazy(8, func(b []byte) string {
+					return fmt.Sprintf("final plate label %d stable identity = %d", label, le.Uint64(b))
+				})
+			}
+			events := int(le.Uint32(lazy(4, func(b []byte) string {
+				return fmt.Sprintf("E = %d lifecycle events", le.Uint32(b))
+			})))
+			for i := range events {
+				typ := data[off]
+				lazy(1, func(b []byte) string {
+					return fmt.Sprintf("event %d type = %d", i, b[0])
+				})
+				field(3, "event %d reserved bytes = zero", i)
+				lazy(8, func(b []byte) string {
+					return fmt.Sprintf("event %d time = %s My", i, float(math.Float64frombits(le.Uint64(b))))
+				})
+				switch typ {
+				case 1, 4:
+					lazy(8, func(b []byte) string {
+						name := "created"
+						if typ == 4 {
+							name = "disappeared"
+						}
+						return fmt.Sprintf("event %d %s identity = %d", i, name, le.Uint64(b))
+					})
+				case 2:
+					lazy(8, func(b []byte) string {
+						return fmt.Sprintf("event %d split parent identity = %d", i, le.Uint64(b))
+					})
+					children := int(le.Uint32(lazy(4, func(b []byte) string {
+						return fmt.Sprintf("event %d has %d child identities", i, le.Uint32(b))
+					})))
+					for child := range children {
+						lazy(8, func(b []byte) string {
+							return fmt.Sprintf("event %d child %d identity = %d", i, child, le.Uint64(b))
+						})
+					}
+				case 3:
+					lazy(8, func(b []byte) string {
+						return fmt.Sprintf("event %d donor identity = %d", i, le.Uint64(b))
+					})
+					lazy(8, func(b []byte) string {
+						return fmt.Sprintf("event %d recipient identity = %d", i, le.Uint64(b))
+					})
+					lazy(4, func(b []byte) string {
+						return fmt.Sprintf("event %d COLL record index = %d", i, le.Uint32(b))
+					})
+				default:
+					t.Fatalf("annotate: unknown PLIN event type %d", typ)
+				}
 			}
 		case "BKIN":
 			records := int(le.Uint32(lazy(4, func(b []byte) string {

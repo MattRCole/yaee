@@ -681,6 +681,40 @@ func TestGenerateIndependentOfProcessors(t *testing.T) {
 	if !reflect.DeepEqual(one, many) {
 		t.Fatalf("the world differs between 1 processor and %d", prev)
 	}
+	if !bytes.Equal(encode(t, one), encode(t, many)) {
+		t.Fatal("the datafile differs between processor counts")
+	}
+}
+
+func TestPlateLineageWithoutTectonicEvents(t *testing.T) {
+	cfg := smallConfig(100)
+	cfg.Duration, cfg.MaxPlateSpeed = 4, 0
+	w := mustGenerate(t, cfg)
+	if w.PlateLineage == nil {
+		t.Fatal("Generate did not provide plate lineage")
+	}
+	if got, want := len(w.PlateLineage.Events), cfg.Plates; got != want {
+		t.Fatalf("lineage has %d events, want %d initial-creation events", got, want)
+	}
+	for i, event := range w.PlateLineage.Events {
+		if event.Type != yaee.PlateLineageCreated || event.Time != 0 || event.PlateIdentity != uint64(i) {
+			t.Fatalf("lineage event %d = %+v, want initial creation of identity %d", i, event, i)
+		}
+	}
+	if got, want := len(w.PlateLineage.FinalPlates), cfg.Plates; got != want {
+		t.Fatalf("final map has %d labels, want %d", got, want)
+	}
+	var data bytes.Buffer
+	if err := yaee.Write(&data, w); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	got, err := yaee.Read(bytes.NewReader(data.Bytes()))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if !reflect.DeepEqual(got.PlateLineage, w.PlateLineage) {
+		t.Fatalf("lineage round trip changed: got %+v, want %+v", got.PlateLineage, w.PlateLineage)
+	}
 }
 
 // A different seed gives a different world, and nothing but the seed

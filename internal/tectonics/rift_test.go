@@ -361,6 +361,7 @@ func TestRiftSmallPlate(t *testing.T) {
 
 func TestRemoveEmptyPlates(t *testing.T) {
 	w := caps(t, 2000, []sphere.Vec{at(0, 0), at(90, 0), at(180, 0)}, []float64{20, 20, 20}, []uint8{land, ocean, land})
+	w.PlateIdentity = []uint64{100, 101, 102, 103}
 	for k := range w.NumPlates {
 		w.PlateSpeed[k] = float64(k + 1)
 		w.PlateAxis[k] = at(float64(10*k), 0)
@@ -386,6 +387,12 @@ func TestRemoveEmptyPlates(t *testing.T) {
 	remap = RemoveEmptyPlates(w)
 	if !slices.Equal(remap, []int32{-1, 0, -1, 1}) {
 		t.Fatalf("remap %v, want [-1 0 -1 1]", remap)
+	}
+	if !slices.Equal(w.PlateIdentity, []uint64{101, 103}) {
+		t.Fatalf("stable identities after renumbering %v, want [101 103]", w.PlateIdentity)
+	}
+	if len(w.PlateLineage) != 2 || w.PlateLineage[0].PlateIdentity != 100 || w.PlateLineage[1].PlateIdentity != 102 {
+		t.Fatalf("disappearance records = %+v, want identities 100 then 102", w.PlateLineage)
 	}
 	if w.NumPlates != 2 || len(w.PlateAxis) != 2 || len(w.PlateSpeed) != 2 || len(w.PlateRotation) != 2 || len(w.PlateOceanAge) != 2 {
 		t.Fatalf("NumPlates %d, %d axes, %d speeds, %d rotations, %d ocean ages; want 2 of each", w.NumPlates,
@@ -415,6 +422,38 @@ func TestRemoveEmptyPlates(t *testing.T) {
 	}
 	if err := s.Step(t.Context(), w, 2); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRiftRecordsStableParentAndChildren(t *testing.T) {
+	w := caps(t, 2000, []sphere.Vec{at(0, 0)}, []float64{20}, []uint8{land})
+	w.PlateIdentity = []uint64{42, 7}
+	w.NextPlateIdentity = 43
+	w.PlateLineage = []model.PlateLineageEvent{{Type: model.PlateCreated, PlateIdentity: 42}}
+	w.PlateAxis[0] = at(90, 0)
+	w.PlateSpeed[0] = 0.001
+
+	n, err := RiftAt(t.Context(), w, w.Mesh.PointAreas(), 0, rand.New(rand.NewPCG(12, 34)), 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 2 || n > 4 {
+		t.Fatalf("rift made %d fragments", n)
+	}
+	if len(w.PlateLineage) != 2 {
+		t.Fatalf("lineage events = %+v, want creation and split", w.PlateLineage)
+	}
+	event := w.PlateLineage[1]
+	if event.Type != model.PlateSplit || event.Time != 17 || event.PlateIdentity != 42 || len(event.Children) != n {
+		t.Fatalf("split event = %+v", event)
+	}
+	if event.Children[0] != 42 || !slices.Equal(w.PlateIdentity[2:], event.Children[1:]) {
+		t.Fatalf("children %v, current identities %v; parent must continue and new children append", event.Children, w.PlateIdentity)
+	}
+	for i := 1; i < len(event.Children); i++ {
+		if event.Children[i] != uint64(42+i) {
+			t.Fatalf("child identities %v are not allocated in order", event.Children)
+		}
 	}
 }
 

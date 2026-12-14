@@ -104,6 +104,16 @@ type World struct {
 	// NumPlates is the number of plates. Plates are numbered from 0.
 	NumPlates int
 
+	// PlateIdentity maps each current plate label to its stable identity.
+	// It is maintained alongside PlateAxis and is never renumbered.
+	PlateIdentity []uint64
+	// NextPlateIdentity is the next never-before-used identity.
+	NextPlateIdentity uint64
+
+	// PlateLineage records identity creation, splits, accretions and
+	// disappearance in simulation order.
+	PlateLineage []PlateLineageEvent
+
 	// Plate is the number of the plate each sample belongs to, from 0
 	// to NumPlates-1.
 	Plate []int32
@@ -209,6 +219,38 @@ type CollisionEvent struct {
 	Centroid             sphere.Vec
 	ConvergenceDirection sphere.Vec // unit tangent, terrane-giving plate relative to recipient
 	ConvergenceSpeed     float64    // km/My at Centroid
+}
+
+// PlateLineageEventType identifies a plate identity lifecycle event.
+type PlateLineageEventType uint8
+
+const (
+	PlateCreated PlateLineageEventType = iota + 1
+	PlateSplit
+	PlateAccreted
+	PlateDisappeared
+)
+
+// PlateLineageEvent records a lifecycle relation without using mutable
+// plate labels. Fields not used by the event type remain zero.
+type PlateLineageEvent struct {
+	Type PlateLineageEventType
+	Time float64 // My since simulation start
+
+	// PlateIdentity is the created or disappeared identity; for a split it
+	// is the continuing parent's identity.
+	PlateIdentity uint64
+
+	// Children are all identities of the resulting fragments, in fragment
+	// centroid order. The first is the parent's continuing identity.
+	Children []uint64
+
+	// DonorIdentity and RecipientIdentity identify the terrane-transfer
+	// participants. CollisionEvent is the corresponding CollisionEvents
+	// index.
+	DonorIdentity     uint64
+	RecipientIdentity uint64
+	CollisionEvent    uint32
 }
 
 // CollisionTrace records the local profile and fold direction for one

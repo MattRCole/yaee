@@ -68,7 +68,7 @@ It is what `zlib.crc32` returns in Python, `crc32.ChecksumIEEE` in Go, and `java
 
 ### Section kinds and their order
 
-A version 1.6.0 file written by `Generate` has these sections, in this order:
+A version 1.7.0 file written by `Generate` has these sections, in this order:
 
 | Order | Kind | Hexadecimal | Count | Payload |
 |-------|------|-------------|-------|---------|
@@ -77,10 +77,11 @@ A version 1.6.0 file written by `Generate` has these sections, in this order:
 | 3 | `TRIS` | `54 52 49 53` | 1 | Triangles |
 | 4 | `PLAT` | `50 4c 41 54` | 0 or 1 | Final motion of each tectonic plate |
 | 5 | `COLL` | `43 4f 4c 4c` | 0 or 1 | Historical continental collision records |
-| 6 | `PATH` | `50 41 54 48` | 0 or 1 | Final plate-boundary and shoreline splines |
-| 7 | `BKIN` | `42 4b 49 4e` | 0 or 1 | Final relative kinematics at boundary PATH controls |
-| 8 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
-| 9 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
+| 6 | `PLIN` | `50 4c 49 4e` | 0 or 1 | Stable plate identities and lifecycle events |
+| 7 | `PATH` | `50 41 54 48` | 0 or 1 | Final plate-boundary and shoreline splines |
+| 8 | `BKIN` | `42 4b 49 4e` | 0 or 1 | Final relative kinematics at boundary PATH controls |
+| 9 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
+| 10 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
 
 A later version of the library may add sections of other kinds, anywhere between the header and `END `, without changing the format version.
 A reader must skip a section whose kind it does not know; see "Reading a file".
@@ -91,6 +92,8 @@ Files written before library version 1.2.0 do not have `PLAT`.
 When `World.Paths` is non-nil, `World.Junctions` must also be non-nil; either slice may be empty.
 `Write` omits `BKIN` when `World.BoundaryKinematics` is nil; `Generate` always supplies it, including when there are no boundary paths.
 Files written before library version 1.6.0 do not have `BKIN`.
+Files written before library version 1.7.0 do not have `PLIN`.
+`Write` omits `PLIN` when `World.PlateLineage` is nil; `Generate` always supplies it, including when there are no lifecycle events after initial plate creation.
 
 ### Reading a file
 
@@ -103,6 +106,7 @@ This is what the library's reader does. A reader that follows it accepts every f
    - `META`, `SMPL`, `TRIS`: decode the payload. A second section of the same kind makes the file corrupt.
    - `PLAT`: corrupt if no `SMPL` section has been read, if a second `PLAT` section has been read, if P is 0 or greater than N, or if the payload length is not exactly 4 + 32 × P.
    - `COLL`: corrupt if no `SMPL` section has been read, if a second `COLL` section has been read, or if its payload is invalid as specified below.
+   - `PLIN`: corrupt if no `SMPL` section has been read, if a second `PLIN` section has been read, or if its payload is invalid as specified below.
    - `PATH`: corrupt if no `SMPL` section has been read, if a second `PATH` section has been read, or if its payload is invalid as specified below.
    - `BKIN`: corrupt if no `SMPL` section has been read, if a second `BKIN` section has been read, or if its payload is invalid as specified below.
    - `TRIS` and `ATTR`: corrupt if no `SMPL` section has been read, because N is not known.
@@ -113,7 +117,7 @@ This is what the library's reader does. A reader that follows it accepts every f
 
 The reader enforces no order of sections beyond step 4. It accepts `META` after `SMPL`, and an `ATTR` section before `TRIS`.
 
-The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PATH and BKIN geometry and association rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that plate motion entries correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
+The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PLAT, PLIN, PATH and BKIN rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that PLAT records correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
 
 In `META`, the reader accepts any JSON object that has the members `library_version` and `config`, with any whitespace and member order. It ignores members it does not know, and of two members with the same name it keeps the last. It does not check the members of `config` against their ranges.
 
@@ -279,6 +283,48 @@ The collision record is per accreted terrane, not per pair of plates. Its footpr
 At each later resampling, the footprint is interpolated from the same-crust corners used to resample the sample's crust; directions are rotated with their plate and projected tangent to the new sample position. Thus the sample numbers refer to the current fixed sample grid and the footprint follows surviving material, not the historical plate numbers or the collision's original geographic location. Replaced or subducted crust loses its footprint; new oceanic crust has none. Different collision events remain separate even when their footprints overlap. An event record remains if its entire footprint has since been replaced, in which case S is 0.
 
 `COLL` supplements rather than changes `orogeny_age`, `orogeny_type`, and `fold_direction`: those attributes retain their existing latest-orogeny semantics. The history supports relief generation from earlier Himalayan collision events (§4.2, §5); it does not contain detailed relief or an erosion record.
+
+### `PLIN`
+
+`PLIN` stores stable plate identities and lifecycle events. Plate labels in the `plate` attribute and the record indexes in `PLAT` are temporary labels: they can be renumbered when empty plates are removed. A stable identity is a `u64` assigned once during a run and is never reused. It does not identify an ancient geological domain.
+
+The payload is a final-label map followed by an ordered event list:
+
+| Offset | Width | Type | Field | Meaning |
+|--------|-------|------|-------|---------|
+| 0 | 4 | `u32` | P | Number of final plate labels; at least 1 |
+| 4 + 8 × k | 8 | `u64` | identity | Stable identity for final plate label k |
+| 4 + 8 × P | 4 | `u32` | E | Number of lifecycle events; at least 1 |
+| next | variable | — | events | E event records, in recorded order |
+
+The section length is the sum of the 4-byte count, 8 × P map bytes, 4-byte event count, and event records. `PLIN` requires `PLAT` and an `ATTR` named `plate` with element type 2 (`int32`) and 1 component. Final map entry k is the stable identity for label k in the final `plate` attribute and `PLAT`. Every final label from 0 to P − 1 has samples and maps to exactly one active identity. No active identity is mapped more than once.
+
+Every event starts with a 12-byte header:
+
+| Offset | Width | Type | Field | Meaning |
+|--------|-------|------|-------|---------|
+| 0 | 1 | `u8` | type | Event type: 1 creation, 2 split, 3 accretion, 4 disappearance |
+| 1 | 3 | `bytes[3]` | reserved | All zero |
+| 4 | 8 | `f64` | time | Event time in My since simulation start |
+
+The event body depends on `type`:
+
+| Type | Body layout | Meaning |
+|------|-------------|---------|
+| 1, creation | `u64` identity | One initial plate identity created at time 0 |
+| 2, split | `u64` parent identity; `u32` C; `u64` × C child identities | A rift split under §4.4. C is 2 to 4. Child identities are in fragment-centroid order; the first is the parent's continuing identity, and each later entry is a newly allocated identity. |
+| 3, accretion | `u64` donor identity; `u64` recipient identity; `u32` COLL index | One terrane transfer recorded in `COLL`. The index is zero-based among the records in that section. |
+| 4, disappearance | `u64` identity | The identity had no samples after the resampling and subsequent collision/rift processing at this event time. |
+
+Every time is finite and from 0 through `META.config.duration_my`. Events are ordered by time; equal-time events preserve simulation execution order. Initial creation records appear first in ascending identity order. During each step, successful terrane transfers are recorded first in the order of `COLL`; rift splits follow in ascending pre-removal plate-label order; disappearance records follow in ascending pre-removal plate-label order. Identity numbers start at 0 for initial plates in initial-label order. Each rift child after the continuing parent receives the next unused number, in split event and child order. These rules make IDs and event ordering deterministic for a configuration on one CPU architecture.
+
+An accretion is a terrane transfer, not a merge of whole plate identities. Donor and recipient identities remain distinct; either can continue to hold samples. If the donor later has no samples, a separate disappearance record is written. Accretion records exist only for terranes the current collision implementation actually transfers and records in `COLL`; they do not represent every collision attempt. The `COLL` section itself is unchanged, and the PLIN event links its participants to that existing collision record.
+
+Disappearance has no cause field. The simulation establishes only that no sample remains for that identity after the resampling and plate processing. It does not reliably distinguish complete subduction, terrane transfer, or a combination as the cause. The event does not imply geological extinction or whole-plate merger.
+
+The event record contains no event-time plate-label snapshot, motion history, or boundary geometry. Use stable IDs to join the lifecycle records and use the final map only for final labels. `PLIN` does not identify plate-carried crustal domains or geological terranes beyond the YAEE collision's recorded terrane transfer.
+
+The payload length must exactly match all counts. A reader rejects an unknown event type, nonzero reserved bytes, truncated records, trailing payload bytes, non-finite/out-of-range times, non-sequential or repeated created identities, invalid split parent/children, accretion participants that are not active, invalid or repeated `COLL` links, disappearance of an inactive identity, a final map inconsistent with the `plate` attribute or `PLAT`, or lifecycle events that do not account for every final active identity. When `PLIN` is present, every `COLL` record must have exactly one accretion event link. A file without `PLIN` has no stable identity or lineage data; readers must not infer it from plate labels.
 
 ### `PATH`
 
@@ -611,13 +657,13 @@ Consequences a reader may rely on:
 
 ## Size
 
-For N samples and P plates the file written by `Generate` is 12 + (16 + J_META) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J_META is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute, plus 16 + 4 + Σ(92 + 36 × S) bytes if `COLL` is present, plus 16 + 8 + 24 × J_PATH + Σ(24 + 48 × C_path) bytes if `PATH` is present, plus 16 + 4 + Σ(8 + 89 × C_boundary) bytes if `BKIN` is present, where J_PATH is its junction count, each PATH has C_path controls, and each boundary PATH has C_boundary controls.
-The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; version 1.4.0 adds `PATH`; version 1.6.0 adds `BKIN`. Their sizes are given by the formula above.
+For N samples and P plates the file written by `Generate` is 12 + (16 + J_META) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J_META is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute, plus 16 + 4 + Σ(92 + 36 × S) bytes if `COLL` is present, plus 16 + 8 + 8 × P + Σ(L_event) bytes if `PLIN` is present, plus 16 + 8 + 24 × J_PATH + Σ(24 + 48 × C_path) bytes if `PATH` is present, plus 16 + 4 + Σ(8 + 89 × C_boundary) bytes if `BKIN` is present. `L_event` is the event length from the `PLIN` event table: 20 bytes for creation or disappearance, 32 bytes for accretion, and 24 + 8 × C bytes for a split with C children. J_PATH is its junction count, each PATH has C_path controls, and each boundary PATH has C_boundary controls.
+The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; version 1.4.0 adds `PATH`; version 1.6.0 adds `BKIN`; version 1.7.0 adds `PLIN`. Their sizes are given by the formula above.
 
 ## Example
 
-The file `testdata/example.yaee` in the repository is 2200 bytes.
-It is the world generated by library version 1.2.0 from this configuration, which gives N = 6 samples and T = 8 triangles, and, because `duration_my` is 0, the initial world:
+The file `testdata/example.yaee` in the repository is 2280 bytes.
+It is the initial world generated by library version 1.7.0 from this configuration, which gives N = 6 samples and T = 8 triangles, and, because `duration_my` is 0, contains only initial plate-creation lineage events:
 
 ```json
 {"seed":42,"radius_km":6370,"sample_spacing_km":10000,"duration_my":0,"time_step_my":2,"plates":2,"plate_warp_amplitude_km":1500,"plate_warp_feature_size_km":2500,"land_coverage":0.3,"ridge_elevation_km":-2.5,"abyssal_elevation_km":-6,"trench_elevation_km":-10,"max_continental_elevation_km":10,"max_plate_speed_km_per_my":100,"oceanic_dampening_km_per_my":0.17,"subduction_distance_km":600,"subduction_uplift_km_per_my":0.6,"continental_erosion_km_per_my":0.1,"sediment_accretion_km_per_my":0.3,"collision_penetration_km":300,"collision_distance_km":1000,"collision_coefficient_per_km":5e-7,"rifting_rate_per_my":0.004,"elevation_noise_amplitude_km":0.5,"elevation_noise_feature_size_km":2000,"rock_noise_amplitude_km":500,"rock_noise_feature_size_km":1000,"rock_reach_km":300,"rock_orogeny_max_age_my":150,"rock_arc_uplift_km_per_my":0.01}
@@ -626,7 +672,7 @@ It is the world generated by library version 1.2.0 from this configuration, whic
 Its `META` payload is these 878 bytes of text:
 
 ```json
-{"library_version":"1.2.0","config":{"seed":42,"radius_km":6370,"sample_spacing_km":10000,"duration_my":0,"time_step_my":2,"plates":2,"plate_warp_amplitude_km":1500,"plate_warp_feature_size_km":2500,"land_coverage":0.3,"ridge_elevation_km":-2.5,"abyssal_elevation_km":-6,"trench_elevation_km":-10,"max_continental_elevation_km":10,"max_plate_speed_km_per_my":100,"oceanic_dampening_km_per_my":0.17,"subduction_distance_km":600,"subduction_uplift_km_per_my":0.6,"continental_erosion_km_per_my":0.1,"sediment_accretion_km_per_my":0.3,"collision_penetration_km":300,"collision_distance_km":1000,"collision_coefficient_per_km":5e-7,"rifting_rate_per_my":0.004,"elevation_noise_amplitude_km":0.5,"elevation_noise_feature_size_km":2000,"rock_noise_amplitude_km":500,"rock_noise_feature_size_km":1000,"rock_reach_km":300,"rock_orogeny_max_age_my":150,"rock_arc_uplift_km_per_my":0.01}}
+{"library_version":"1.7.0","config":{"seed":42,"radius_km":6370,"sample_spacing_km":10000,"duration_my":0,"time_step_my":2,"plates":2,"plate_warp_amplitude_km":1500,"plate_warp_feature_size_km":2500,"land_coverage":0.3,"ridge_elevation_km":-2.5,"abyssal_elevation_km":-6,"trench_elevation_km":-10,"max_continental_elevation_km":10,"max_plate_speed_km_per_my":100,"oceanic_dampening_km_per_my":0.17,"subduction_distance_km":600,"subduction_uplift_km_per_my":0.6,"continental_erosion_km_per_my":0.1,"sediment_accretion_km_per_my":0.3,"collision_penetration_km":300,"collision_distance_km":1000,"collision_coefficient_per_km":5e-7,"rifting_rate_per_my":0.004,"elevation_noise_amplitude_km":0.5,"elevation_noise_feature_size_km":2000,"rock_noise_amplitude_km":500,"rock_noise_feature_size_km":1000,"rock_reach_km":300,"rock_orogeny_max_age_my":150,"rock_arc_uplift_km_per_my":0.01}}
 ```
 
 Every byte of the file is listed below.
@@ -641,7 +687,7 @@ A field longer than 16 bytes continues on the following lines.
 000c  4d 45 54 41                                      section kind "META"
 0010  6e 03 00 00 00 00 00 00                          payload length = 878
 0018  7b 22 6c 69 62 72 61 72 79 5f 76 65 72 73 69 6f  payload: the JSON text shown above
-0028  6e 22 3a 22 31 2e 32 2e 30 22 2c 22 63 6f 6e 66
+0028  6e 22 3a 22 31 2e 37 2e 30 22 2c 22 63 6f 6e 66
 0038  69 67 22 3a 7b 22 73 65 65 64 22 3a 34 32 2c 22
 0048  72 61 64 69 75 73 5f 6b 6d 22 3a 36 33 37 30 2c
 0058  22 73 61 6d 70 6c 65 5f 73 70 61 63 69 6e 67 5f
@@ -695,7 +741,7 @@ A field longer than 16 bytes continues on the following lines.
 0358  61 67 65 5f 6d 79 22 3a 31 35 30 2c 22 72 6f 63
 0368  6b 5f 61 72 63 5f 75 70 6c 69 66 74 5f 6b 6d 5f
 0378  70 65 72 5f 6d 79 22 3a 30 2e 30 31 7d 7d
-0386  48 1e 03 81                                      CRC-32 of the 890 bytes from offset 000c = 81031e48
+0386  3d ec 85 a3                                      CRC-32 of the 890 bytes from offset 000c = a385ec3d
 
 038a  53 4d 50 4c                                      section kind "SMPL"
 038e  94 00 00 00 00 00 00 00                          payload length = 148
@@ -739,216 +785,232 @@ A field longer than 16 bytes continues on the following lines.
 04b2  0c 48 40 81 e1 c6 ee 3f                          plate 0 axis x = 0.9617774509845289
 04ba  01 64 3b bd 93 43 c0 bf                          plate 0 axis y = -0.1270622896179532
 04c2  f0 53 3d 28 79 0c cf bf                          plate 0 axis z = -0.2425681539995419
-04ca  7f 92 ec 8a c2 28 7c 3f                          plate 0 angular speed = 0.006874809200586029 rad/My
-04d2  ef a4 9a 84 15 3e b6 3f                          plate 1 axis x = 0.08688482749370839
-04da  d7 fb 38 21 d3 c9 ed 3f                          plate 1 axis y = 0.9308868073347821
+04ca  7e 92 ec 8a c2 28 7c 3f                          plate 0 angular speed = 0.006874809200586028 rad/My
+04d2  ee a4 9a 84 15 3e b6 3f                          plate 1 axis x = 0.08688482749370838
+04da  d6 fb 38 21 d3 c9 ed 3f                          plate 1 axis y = 0.930886807334782
 04e2  1c 95 c2 e7 73 b5 d6 3f                          plate 1 axis z = 0.3548249972612483
 04ea  8f 3f 15 84 c3 ec 8a 3f                          plate 1 angular speed = 0.01314690348468142 rad/My
-04f2  db ac b8 9b                                      CRC-32 of the 80 bytes from offset 04a2 = 9bb8acdb
+04f2  11 5e 03 44                                      CRC-32 of the 80 bytes from offset 04a2 = 44035e11
 
-04f6  41 54 54 52                                      section kind "ATTR"
-04fa  21 00 00 00 00 00 00 00                          payload length = 33
-0502  05                                               name length = 5
-0503  70 6c 61 74 65                                   name "plate"
-0508  00                                               unit length = 0
-0509                                                   unit ""
-0509  02                                               element type = 2 (int32)
-050a  01                                               components = 1
-050b  01 00 00 00                                      plate of sample 0 = 1
-050f  01 00 00 00                                      plate of sample 1 = 1
-0513  00 00 00 00                                      plate of sample 2 = 0
-0517  01 00 00 00                                      plate of sample 3 = 1
-051b  00 00 00 00                                      plate of sample 4 = 0
-051f  00 00 00 00                                      plate of sample 5 = 0
-0523  cb 98 75 80                                      CRC-32 of the 45 bytes from offset 04f6 = 807598cb
+04f6  50 4c 49 4e                                      section kind "PLIN"
+04fa  40 00 00 00 00 00 00 00                          payload length = 64
+0502  02 00 00 00                                      P = 2 final plate identities
+0506  00 00 00 00 00 00 00 00                          final plate label 0 stable identity = 0
+050e  01 00 00 00 00 00 00 00                          final plate label 1 stable identity = 1
+0516  02 00 00 00                                      E = 2 lifecycle events
+051a  01                                               event 0 type = 1
+051b  00 00 00                                         event 0 reserved bytes = zero
+051e  00 00 00 00 00 00 00 00                          event 0 time = 0 My
+0526  00 00 00 00 00 00 00 00                          event 0 created identity = 0
+052e  01                                               event 1 type = 1
+052f  00 00 00                                         event 1 reserved bytes = zero
+0532  00 00 00 00 00 00 00 00                          event 1 time = 0 My
+053a  01 00 00 00 00 00 00 00                          event 1 created identity = 1
+0542  ea e4 d8 47                                      CRC-32 of the 76 bytes from offset 04f6 = 47d8e4ea
 
-0527  41 54 54 52                                      section kind "ATTR"
-052b  14 00 00 00 00 00 00 00                          payload length = 20
-0533  0a                                               name length = 10
-0534  63 72 75 73 74 5f 74 79 70 65                    name "crust_type"
-053e  00                                               unit length = 0
-053f                                                   unit ""
-053f  01                                               element type = 1 (uint8)
-0540  01                                               components = 1
-0541  00                                               crust_type of sample 0 = 0
-0542  00                                               crust_type of sample 1 = 0
-0543  01                                               crust_type of sample 2 = 1
-0544  00                                               crust_type of sample 3 = 0
-0545  00                                               crust_type of sample 4 = 0
-0546  01                                               crust_type of sample 5 = 1
-0547  d9 55 40 92                                      CRC-32 of the 32 bytes from offset 0527 = 924055d9
+0546  41 54 54 52                                      section kind "ATTR"
+054a  21 00 00 00 00 00 00 00                          payload length = 33
+0552  05                                               name length = 5
+0553  70 6c 61 74 65                                   name "plate"
+0558  00                                               unit length = 0
+0559                                                   unit ""
+0559  02                                               element type = 2 (int32)
+055a  01                                               components = 1
+055b  01 00 00 00                                      plate of sample 0 = 1
+055f  01 00 00 00                                      plate of sample 1 = 1
+0563  00 00 00 00                                      plate of sample 2 = 0
+0567  01 00 00 00                                      plate of sample 3 = 1
+056b  00 00 00 00                                      plate of sample 4 = 0
+056f  00 00 00 00                                      plate of sample 5 = 0
+0573  cb 98 75 80                                      CRC-32 of the 45 bytes from offset 0546 = 807598cb
 
-054b  41 54 54 52                                      section kind "ATTR"
-054f  3f 00 00 00 00 00 00 00                          payload length = 63
-0557  09                                               name length = 9
-0558  74 68 69 63 6b 6e 65 73 73                       name "thickness"
-0561  02                                               unit length = 2
-0562  6b 6d                                            unit "km"
-0564  04                                               element type = 4 (float64)
-0565  01                                               components = 1
-0566  00 00 00 00 00 00 1c 40                          thickness of sample 0 = 7
-056e  00 00 00 00 00 00 1c 40                          thickness of sample 1 = 7
-0576  00 00 00 00 00 80 41 40                          thickness of sample 2 = 35
-057e  00 00 00 00 00 00 1c 40                          thickness of sample 3 = 7
-0586  00 00 00 00 00 00 1c 40                          thickness of sample 4 = 7
-058e  00 00 00 00 00 80 41 40                          thickness of sample 5 = 35
-0596  2c c8 e1 5a                                      CRC-32 of the 75 bytes from offset 054b = 5ae1c82c
+0577  41 54 54 52                                      section kind "ATTR"
+057b  14 00 00 00 00 00 00 00                          payload length = 20
+0583  0a                                               name length = 10
+0584  63 72 75 73 74 5f 74 79 70 65                    name "crust_type"
+058e  00                                               unit length = 0
+058f                                                   unit ""
+058f  01                                               element type = 1 (uint8)
+0590  01                                               components = 1
+0591  00                                               crust_type of sample 0 = 0
+0592  00                                               crust_type of sample 1 = 0
+0593  01                                               crust_type of sample 2 = 1
+0594  00                                               crust_type of sample 3 = 0
+0595  00                                               crust_type of sample 4 = 0
+0596  01                                               crust_type of sample 5 = 1
+0597  d9 55 40 92                                      CRC-32 of the 32 bytes from offset 0577 = 924055d9
 
-059a  41 54 54 52                                      section kind "ATTR"
-059e  3f 00 00 00 00 00 00 00                          payload length = 63
-05a6  09                                               name length = 9
-05a7  65 6c 65 76 61 74 69 6f 6e                       name "elevation"
-05b0  02                                               unit length = 2
-05b1  6b 6d                                            unit "km"
-05b3  04                                               element type = 4 (float64)
-05b4  01                                               components = 1
-05b5  00 00 00 00 00 00 04 c0                          elevation of sample 0 = -2.5
-05bd  00 00 00 00 00 00 04 c0                          elevation of sample 1 = -2.5
-05c5  9a 99 99 99 99 99 b9 3f                          elevation of sample 2 = 0.1
-05cd  00 00 00 00 00 00 04 c0                          elevation of sample 3 = -2.5
-05d5  00 00 00 00 00 00 04 c0                          elevation of sample 4 = -2.5
-05dd  9a 99 99 99 99 99 b9 3f                          elevation of sample 5 = 0.1
-05e5  a0 12 9a ad                                      CRC-32 of the 75 bytes from offset 059a = ad9a12a0
+059b  41 54 54 52                                      section kind "ATTR"
+059f  3f 00 00 00 00 00 00 00                          payload length = 63
+05a7  09                                               name length = 9
+05a8  74 68 69 63 6b 6e 65 73 73                       name "thickness"
+05b1  02                                               unit length = 2
+05b2  6b 6d                                            unit "km"
+05b4  04                                               element type = 4 (float64)
+05b5  01                                               components = 1
+05b6  00 00 00 00 00 00 1c 40                          thickness of sample 0 = 7
+05be  00 00 00 00 00 00 1c 40                          thickness of sample 1 = 7
+05c6  00 00 00 00 00 80 41 40                          thickness of sample 2 = 35
+05ce  00 00 00 00 00 00 1c 40                          thickness of sample 3 = 7
+05d6  00 00 00 00 00 00 1c 40                          thickness of sample 4 = 7
+05de  00 00 00 00 00 80 41 40                          thickness of sample 5 = 35
+05e6  2c c8 e1 5a                                      CRC-32 of the 75 bytes from offset 059b = 5ae1c82c
 
-05e9  41 54 54 52                                      section kind "ATTR"
-05ed  41 00 00 00 00 00 00 00                          payload length = 65
-05f5  0b                                               name length = 11
-05f6  6f 63 65 61 6e 69 63 5f 61 67 65                 name "oceanic_age"
-0601  02                                               unit length = 2
-0602  4d 79                                            unit "My"
-0604  04                                               element type = 4 (float64)
-0605  01                                               components = 1
-0606  78 78 78 78 78 78 5a 40                          oceanic_age of sample 0 = 105.88235294117646
-060e  78 78 78 78 78 78 5a 40                          oceanic_age of sample 1 = 105.88235294117646
-0616  00 00 00 00 00 00 00 00                          oceanic_age of sample 2 = 0
-061e  78 78 78 78 78 78 5a 40                          oceanic_age of sample 3 = 105.88235294117646
-0626  78 78 78 78 78 78 5a 40                          oceanic_age of sample 4 = 105.88235294117646
-062e  00 00 00 00 00 00 00 00                          oceanic_age of sample 5 = 0
-0636  34 ab 8f f6                                      CRC-32 of the 77 bytes from offset 05e9 = f68fab34
+05ea  41 54 54 52                                      section kind "ATTR"
+05ee  3f 00 00 00 00 00 00 00                          payload length = 63
+05f6  09                                               name length = 9
+05f7  65 6c 65 76 61 74 69 6f 6e                       name "elevation"
+0600  02                                               unit length = 2
+0601  6b 6d                                            unit "km"
+0603  04                                               element type = 4 (float64)
+0604  01                                               components = 1
+0605  00 00 00 00 00 00 04 c0                          elevation of sample 0 = -2.5
+060d  00 00 00 00 00 00 04 c0                          elevation of sample 1 = -2.5
+0615  9a 99 99 99 99 99 b9 3f                          elevation of sample 2 = 0.1
+061d  00 00 00 00 00 00 04 c0                          elevation of sample 3 = -2.5
+0625  00 00 00 00 00 00 04 c0                          elevation of sample 4 = -2.5
+062d  9a 99 99 99 99 99 b9 3f                          elevation of sample 5 = 0.1
+0635  a0 12 9a ad                                      CRC-32 of the 75 bytes from offset 05ea = ad9a12a0
 
-063a  41 54 54 52                                      section kind "ATTR"
-063e  a3 00 00 00 00 00 00 00                          payload length = 163
-0646  0f                                               name length = 15
-0647  72 69 64 67 65 5f 64 69 72 65 63 74 69 6f 6e     name "ridge_direction"
-0656  00                                               unit length = 0
-0657                                                   unit ""
-0657  04                                               element type = 4 (float64)
-0658  03                                               components = 3
-0659  00 00 00 00 00 00 00 00                          ridge_direction x of sample 0 = 0
-0661  00 00 00 00 00 00 00 00                          ridge_direction y of sample 0 = 0
-0669  00 00 00 00 00 00 00 00                          ridge_direction z of sample 0 = 0
-0671  00 00 00 00 00 00 00 00                          ridge_direction x of sample 1 = 0
-0679  00 00 00 00 00 00 00 00                          ridge_direction y of sample 1 = 0
-0681  00 00 00 00 00 00 00 00                          ridge_direction z of sample 1 = 0
-0689  00 00 00 00 00 00 00 00                          ridge_direction x of sample 2 = 0
-0691  00 00 00 00 00 00 00 00                          ridge_direction y of sample 2 = 0
-0699  00 00 00 00 00 00 00 00                          ridge_direction z of sample 2 = 0
-06a1  00 00 00 00 00 00 00 00                          ridge_direction x of sample 3 = 0
-06a9  00 00 00 00 00 00 00 00                          ridge_direction y of sample 3 = 0
-06b1  00 00 00 00 00 00 00 00                          ridge_direction z of sample 3 = 0
-06b9  00 00 00 00 00 00 00 00                          ridge_direction x of sample 4 = 0
-06c1  00 00 00 00 00 00 00 00                          ridge_direction y of sample 4 = 0
-06c9  00 00 00 00 00 00 00 00                          ridge_direction z of sample 4 = 0
-06d1  00 00 00 00 00 00 00 00                          ridge_direction x of sample 5 = 0
-06d9  00 00 00 00 00 00 00 00                          ridge_direction y of sample 5 = 0
-06e1  00 00 00 00 00 00 00 00                          ridge_direction z of sample 5 = 0
-06e9  92 07 59 35                                      CRC-32 of the 175 bytes from offset 063a = 35590792
+0639  41 54 54 52                                      section kind "ATTR"
+063d  41 00 00 00 00 00 00 00                          payload length = 65
+0645  0b                                               name length = 11
+0646  6f 63 65 61 6e 69 63 5f 61 67 65                 name "oceanic_age"
+0651  02                                               unit length = 2
+0652  4d 79                                            unit "My"
+0654  04                                               element type = 4 (float64)
+0655  01                                               components = 1
+0656  78 78 78 78 78 78 5a 40                          oceanic_age of sample 0 = 105.88235294117646
+065e  78 78 78 78 78 78 5a 40                          oceanic_age of sample 1 = 105.88235294117646
+0666  00 00 00 00 00 00 00 00                          oceanic_age of sample 2 = 0
+066e  78 78 78 78 78 78 5a 40                          oceanic_age of sample 3 = 105.88235294117646
+0676  78 78 78 78 78 78 5a 40                          oceanic_age of sample 4 = 105.88235294117646
+067e  00 00 00 00 00 00 00 00                          oceanic_age of sample 5 = 0
+0686  34 ab 8f f6                                      CRC-32 of the 77 bytes from offset 0639 = f68fab34
 
-06ed  41 54 54 52                                      section kind "ATTR"
-06f1  41 00 00 00 00 00 00 00                          payload length = 65
-06f9  0b                                               name length = 11
-06fa  6f 72 6f 67 65 6e 79 5f 61 67 65                 name "orogeny_age"
-0705  02                                               unit length = 2
-0706  4d 79                                            unit "My"
-0708  04                                               element type = 4 (float64)
-0709  01                                               components = 1
-070a  00 00 00 00 00 00 00 00                          orogeny_age of sample 0 = 0
-0712  00 00 00 00 00 00 00 00                          orogeny_age of sample 1 = 0
-071a  00 00 00 00 00 00 00 00                          orogeny_age of sample 2 = 0
-0722  00 00 00 00 00 00 00 00                          orogeny_age of sample 3 = 0
-072a  00 00 00 00 00 00 00 00                          orogeny_age of sample 4 = 0
-0732  00 00 00 00 00 00 00 00                          orogeny_age of sample 5 = 0
-073a  ae bc 7a 7f                                      CRC-32 of the 77 bytes from offset 06ed = 7f7abcae
+068a  41 54 54 52                                      section kind "ATTR"
+068e  a3 00 00 00 00 00 00 00                          payload length = 163
+0696  0f                                               name length = 15
+0697  72 69 64 67 65 5f 64 69 72 65 63 74 69 6f 6e     name "ridge_direction"
+06a6  00                                               unit length = 0
+06a7                                                   unit ""
+06a7  04                                               element type = 4 (float64)
+06a8  03                                               components = 3
+06a9  00 00 00 00 00 00 00 00                          ridge_direction x of sample 0 = 0
+06b1  00 00 00 00 00 00 00 00                          ridge_direction y of sample 0 = 0
+06b9  00 00 00 00 00 00 00 00                          ridge_direction z of sample 0 = 0
+06c1  00 00 00 00 00 00 00 00                          ridge_direction x of sample 1 = 0
+06c9  00 00 00 00 00 00 00 00                          ridge_direction y of sample 1 = 0
+06d1  00 00 00 00 00 00 00 00                          ridge_direction z of sample 1 = 0
+06d9  00 00 00 00 00 00 00 00                          ridge_direction x of sample 2 = 0
+06e1  00 00 00 00 00 00 00 00                          ridge_direction y of sample 2 = 0
+06e9  00 00 00 00 00 00 00 00                          ridge_direction z of sample 2 = 0
+06f1  00 00 00 00 00 00 00 00                          ridge_direction x of sample 3 = 0
+06f9  00 00 00 00 00 00 00 00                          ridge_direction y of sample 3 = 0
+0701  00 00 00 00 00 00 00 00                          ridge_direction z of sample 3 = 0
+0709  00 00 00 00 00 00 00 00                          ridge_direction x of sample 4 = 0
+0711  00 00 00 00 00 00 00 00                          ridge_direction y of sample 4 = 0
+0719  00 00 00 00 00 00 00 00                          ridge_direction z of sample 4 = 0
+0721  00 00 00 00 00 00 00 00                          ridge_direction x of sample 5 = 0
+0729  00 00 00 00 00 00 00 00                          ridge_direction y of sample 5 = 0
+0731  00 00 00 00 00 00 00 00                          ridge_direction z of sample 5 = 0
+0739  92 07 59 35                                      CRC-32 of the 175 bytes from offset 068a = 35590792
 
-073e  41 54 54 52                                      section kind "ATTR"
-0742  16 00 00 00 00 00 00 00                          payload length = 22
-074a  0c                                               name length = 12
-074b  6f 72 6f 67 65 6e 79 5f 74 79 70 65              name "orogeny_type"
-0757  00                                               unit length = 0
-0758                                                   unit ""
-0758  01                                               element type = 1 (uint8)
+073d  41 54 54 52                                      section kind "ATTR"
+0741  41 00 00 00 00 00 00 00                          payload length = 65
+0749  0b                                               name length = 11
+074a  6f 72 6f 67 65 6e 79 5f 61 67 65                 name "orogeny_age"
+0755  02                                               unit length = 2
+0756  4d 79                                            unit "My"
+0758  04                                               element type = 4 (float64)
 0759  01                                               components = 1
-075a  00                                               orogeny_type of sample 0 = 0
-075b  00                                               orogeny_type of sample 1 = 0
-075c  00                                               orogeny_type of sample 2 = 0
-075d  00                                               orogeny_type of sample 3 = 0
-075e  00                                               orogeny_type of sample 4 = 0
-075f  00                                               orogeny_type of sample 5 = 0
-0760  68 3c d7 22                                      CRC-32 of the 34 bytes from offset 073e = 22d73c68
+075a  00 00 00 00 00 00 00 00                          orogeny_age of sample 0 = 0
+0762  00 00 00 00 00 00 00 00                          orogeny_age of sample 1 = 0
+076a  00 00 00 00 00 00 00 00                          orogeny_age of sample 2 = 0
+0772  00 00 00 00 00 00 00 00                          orogeny_age of sample 3 = 0
+077a  00 00 00 00 00 00 00 00                          orogeny_age of sample 4 = 0
+0782  00 00 00 00 00 00 00 00                          orogeny_age of sample 5 = 0
+078a  ae bc 7a 7f                                      CRC-32 of the 77 bytes from offset 073d = 7f7abcae
 
-0764  41 54 54 52                                      section kind "ATTR"
-0768  a2 00 00 00 00 00 00 00                          payload length = 162
-0770  0e                                               name length = 14
-0771  66 6f 6c 64 5f 64 69 72 65 63 74 69 6f 6e        name "fold_direction"
-077f  00                                               unit length = 0
-0780                                                   unit ""
-0780  04                                               element type = 4 (float64)
-0781  03                                               components = 3
-0782  00 00 00 00 00 00 00 00                          fold_direction x of sample 0 = 0
-078a  00 00 00 00 00 00 00 00                          fold_direction y of sample 0 = 0
-0792  00 00 00 00 00 00 00 00                          fold_direction z of sample 0 = 0
-079a  00 00 00 00 00 00 00 00                          fold_direction x of sample 1 = 0
-07a2  00 00 00 00 00 00 00 00                          fold_direction y of sample 1 = 0
-07aa  00 00 00 00 00 00 00 00                          fold_direction z of sample 1 = 0
-07b2  00 00 00 00 00 00 00 00                          fold_direction x of sample 2 = 0
-07ba  00 00 00 00 00 00 00 00                          fold_direction y of sample 2 = 0
-07c2  00 00 00 00 00 00 00 00                          fold_direction z of sample 2 = 0
-07ca  00 00 00 00 00 00 00 00                          fold_direction x of sample 3 = 0
-07d2  00 00 00 00 00 00 00 00                          fold_direction y of sample 3 = 0
-07da  00 00 00 00 00 00 00 00                          fold_direction z of sample 3 = 0
-07e2  00 00 00 00 00 00 00 00                          fold_direction x of sample 4 = 0
-07ea  00 00 00 00 00 00 00 00                          fold_direction y of sample 4 = 0
-07f2  00 00 00 00 00 00 00 00                          fold_direction z of sample 4 = 0
-07fa  00 00 00 00 00 00 00 00                          fold_direction x of sample 5 = 0
-0802  00 00 00 00 00 00 00 00                          fold_direction y of sample 5 = 0
-080a  00 00 00 00 00 00 00 00                          fold_direction z of sample 5 = 0
-0812  78 68 10 90                                      CRC-32 of the 174 bytes from offset 0764 = 90106878
+078e  41 54 54 52                                      section kind "ATTR"
+0792  16 00 00 00 00 00 00 00                          payload length = 22
+079a  0c                                               name length = 12
+079b  6f 72 6f 67 65 6e 79 5f 74 79 70 65              name "orogeny_type"
+07a7  00                                               unit length = 0
+07a8                                                   unit ""
+07a8  01                                               element type = 1 (uint8)
+07a9  01                                               components = 1
+07aa  00                                               orogeny_type of sample 0 = 0
+07ab  00                                               orogeny_type of sample 1 = 0
+07ac  00                                               orogeny_type of sample 2 = 0
+07ad  00                                               orogeny_type of sample 3 = 0
+07ae  00                                               orogeny_type of sample 4 = 0
+07af  00                                               orogeny_type of sample 5 = 0
+07b0  68 3c d7 22                                      CRC-32 of the 34 bytes from offset 078e = 22d73c68
 
-0816  41 54 54 52                                      section kind "ATTR"
-081a  3f 00 00 00 00 00 00 00                          payload length = 63
-0822  06                                               name length = 6
-0823  75 70 6c 69 66 74                                name "uplift"
-0829  05                                               unit length = 5
-082a  6b 6d 2f 4d 79                                   unit "km/My"
-082f  04                                               element type = 4 (float64)
-0830  01                                               components = 1
-0831  00 00 00 00 00 00 00 00                          uplift of sample 0 = 0
-0839  00 00 00 00 00 00 00 00                          uplift of sample 1 = 0
-0841  00 00 00 00 00 00 00 00                          uplift of sample 2 = 0
-0849  00 00 00 00 00 00 00 00                          uplift of sample 3 = 0
-0851  00 00 00 00 00 00 00 00                          uplift of sample 4 = 0
-0859  00 00 00 00 00 00 00 00                          uplift of sample 5 = 0
-0861  b0 da e2 db                                      CRC-32 of the 75 bytes from offset 0816 = dbe2dab0
+07b4  41 54 54 52                                      section kind "ATTR"
+07b8  a2 00 00 00 00 00 00 00                          payload length = 162
+07c0  0e                                               name length = 14
+07c1  66 6f 6c 64 5f 64 69 72 65 63 74 69 6f 6e        name "fold_direction"
+07cf  00                                               unit length = 0
+07d0                                                   unit ""
+07d0  04                                               element type = 4 (float64)
+07d1  03                                               components = 3
+07d2  00 00 00 00 00 00 00 00                          fold_direction x of sample 0 = 0
+07da  00 00 00 00 00 00 00 00                          fold_direction y of sample 0 = 0
+07e2  00 00 00 00 00 00 00 00                          fold_direction z of sample 0 = 0
+07ea  00 00 00 00 00 00 00 00                          fold_direction x of sample 1 = 0
+07f2  00 00 00 00 00 00 00 00                          fold_direction y of sample 1 = 0
+07fa  00 00 00 00 00 00 00 00                          fold_direction z of sample 1 = 0
+0802  00 00 00 00 00 00 00 00                          fold_direction x of sample 2 = 0
+080a  00 00 00 00 00 00 00 00                          fold_direction y of sample 2 = 0
+0812  00 00 00 00 00 00 00 00                          fold_direction z of sample 2 = 0
+081a  00 00 00 00 00 00 00 00                          fold_direction x of sample 3 = 0
+0822  00 00 00 00 00 00 00 00                          fold_direction y of sample 3 = 0
+082a  00 00 00 00 00 00 00 00                          fold_direction z of sample 3 = 0
+0832  00 00 00 00 00 00 00 00                          fold_direction x of sample 4 = 0
+083a  00 00 00 00 00 00 00 00                          fold_direction y of sample 4 = 0
+0842  00 00 00 00 00 00 00 00                          fold_direction z of sample 4 = 0
+084a  00 00 00 00 00 00 00 00                          fold_direction x of sample 5 = 0
+0852  00 00 00 00 00 00 00 00                          fold_direction y of sample 5 = 0
+085a  00 00 00 00 00 00 00 00                          fold_direction z of sample 5 = 0
+0862  78 68 10 90                                      CRC-32 of the 174 bytes from offset 07b4 = 90106878
 
-0865  41 54 54 52                                      section kind "ATTR"
-0869  13 00 00 00 00 00 00 00                          payload length = 19
-0871  09                                               name length = 9
-0872  72 6f 63 6b 5f 74 79 70 65                       name "rock_type"
-087b  00                                               unit length = 0
-087c                                                   unit ""
-087c  01                                               element type = 1 (uint8)
-087d  01                                               components = 1
-087e  01                                               rock_type of sample 0 = 1
-087f  01                                               rock_type of sample 1 = 1
-0880  03                                               rock_type of sample 2 = 3
-0881  01                                               rock_type of sample 3 = 1
-0882  01                                               rock_type of sample 4 = 1
-0883  03                                               rock_type of sample 5 = 3
-0884  94 c6 66 91                                      CRC-32 of the 31 bytes from offset 0865 = 9166c694
+0866  41 54 54 52                                      section kind "ATTR"
+086a  3f 00 00 00 00 00 00 00                          payload length = 63
+0872  06                                               name length = 6
+0873  75 70 6c 69 66 74                                name "uplift"
+0879  05                                               unit length = 5
+087a  6b 6d 2f 4d 79                                   unit "km/My"
+087f  04                                               element type = 4 (float64)
+0880  01                                               components = 1
+0881  00 00 00 00 00 00 00 00                          uplift of sample 0 = 0
+0889  00 00 00 00 00 00 00 00                          uplift of sample 1 = 0
+0891  00 00 00 00 00 00 00 00                          uplift of sample 2 = 0
+0899  00 00 00 00 00 00 00 00                          uplift of sample 3 = 0
+08a1  00 00 00 00 00 00 00 00                          uplift of sample 4 = 0
+08a9  00 00 00 00 00 00 00 00                          uplift of sample 5 = 0
+08b1  b0 da e2 db                                      CRC-32 of the 75 bytes from offset 0866 = dbe2dab0
 
-0888  45 4e 44 20                                      section kind "END "
-088c  00 00 00 00 00 00 00 00                          payload length = 0
-0894  1f 11 8b 42                                      CRC-32 of the 12 bytes from offset 0888 = 428b111f
+08b5  41 54 54 52                                      section kind "ATTR"
+08b9  13 00 00 00 00 00 00 00                          payload length = 19
+08c1  09                                               name length = 9
+08c2  72 6f 63 6b 5f 74 79 70 65                       name "rock_type"
+08cb  00                                               unit length = 0
+08cc                                                   unit ""
+08cc  01                                               element type = 1 (uint8)
+08cd  01                                               components = 1
+08ce  01                                               rock_type of sample 0 = 1
+08cf  01                                               rock_type of sample 1 = 1
+08d0  03                                               rock_type of sample 2 = 3
+08d1  01                                               rock_type of sample 3 = 1
+08d2  01                                               rock_type of sample 4 = 1
+08d3  03                                               rock_type of sample 5 = 3
+08d4  94 c6 66 91                                      CRC-32 of the 31 bytes from offset 08b5 = 9166c694
+
+08d8  45 4e 44 20                                      section kind "END "
+08dc  00 00 00 00 00 00 00 00                          payload length = 0
+08e4  1f 11 8b 42                                      CRC-32 of the 12 bytes from offset 08d8 = 428b111f
 ```
 <!-- example:end -->
 

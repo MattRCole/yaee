@@ -356,6 +356,14 @@ func TestCollide(t *testing.T) {
 		if event.ConvergenceSpeed != RelativeSpeed(w, int(order[0]), int(order[1]), tr.Centroid) {
 			t.Errorf("order %v: recorded convergence speed %v", order, event.ConvergenceSpeed)
 		}
+		if len(w.PlateLineage) < 3 {
+			t.Fatalf("order %v: no accretion lineage event: %+v", order, w.PlateLineage)
+		}
+		lineage := w.PlateLineage[len(w.PlateLineage)-1]
+		if lineage.Type != model.PlateAccreted || lineage.Time != 50 ||
+			lineage.DonorIdentity != 0 || lineage.RecipientIdentity != 1 || lineage.CollisionEvent != 0 {
+			t.Errorf("order %v: accretion lineage = %+v, want donor 0, recipient 1, COLL 0", order, lineage)
+		}
 		var footprint int
 		for _, traces := range w.CollisionTrace {
 			for _, trace := range traces {
