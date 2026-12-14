@@ -68,7 +68,7 @@ It is what `zlib.crc32` returns in Python, `crc32.ChecksumIEEE` in Go, and `java
 
 ### Section kinds and their order
 
-A version 1.8.0 file written by `Generate` has these sections, in this order:
+A version 1.9.0 file written by `Generate` has these sections, in this order:
 
 | Order | Kind | Hexadecimal | Count | Payload |
 |-------|------|-------------|-------|---------|
@@ -79,10 +79,11 @@ A version 1.8.0 file written by `Generate` has these sections, in this order:
 | 5 | `COLL` | `43 4f 4c 4c` | 0 or 1 | Historical continental collision records |
 | 6 | `PLIN` | `50 4c 49 4e` | 0 or 1 | Stable plate identities and lifecycle events |
 | 7 | `PMOT` | `50 4d 4f 54` | 0 or 1 | Time-resolved stable-identity plate rotations |
-| 8 | `PATH` | `50 41 54 48` | 0 or 1 | Final plate-boundary and shoreline splines |
-| 9 | `BKIN` | `42 4b 49 4e` | 0 or 1 | Final relative kinematics at boundary PATH controls |
-| 10 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
-| 11 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
+| 8 | `SFRN` | `53 46 52 4e` | 0 or 1 | Per-step YAEE-model subduction-front snapshots |
+| 9 | `PATH` | `50 41 54 48` | 0 or 1 | Final plate-boundary and shoreline splines |
+| 10 | `BKIN` | `42 4b 49 4e` | 0 or 1 | Final relative kinematics at boundary PATH controls |
+| 11 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
+| 12 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
 
 A later version of the library may add sections of other kinds, anywhere between the header and `END `, without changing the format version.
 A reader must skip a section whose kind it does not know; see "Reading a file".
@@ -97,6 +98,8 @@ Files written before library version 1.7.0 do not have `PLIN`.
 `Write` omits `PLIN` when `World.PlateLineage` is nil; `Generate` always supplies it, including when there are no lifecycle events after initial plate creation.
 Files written before library version 1.8.0 do not have `PMOT`.
 `Write` omits `PMOT` when `World.PlateMotionHistory` is nil; `Generate` always supplies it, including an empty history when `duration_my` is 0.
+Files written before library version 1.9.0 do not have `SFRN`.
+`Write` omits `SFRN` when `World.SubductionFrontHistory` is nil; `Generate` always supplies it, including an empty history when no front was detected or `duration_my` is 0.
 
 ### Reading a file
 
@@ -111,6 +114,7 @@ This is what the library's reader does. A reader that follows it accepts every f
    - `COLL`: corrupt if no `SMPL` section has been read, if a second `COLL` section has been read, or if its payload is invalid as specified below.
    - `PLIN`: corrupt if no `SMPL` section has been read, if a second `PLIN` section has been read, or if its payload is invalid as specified below.
    - `PMOT`: corrupt if no `SMPL` section has been read, if a second `PMOT` section has been read, or if its payload is invalid as specified below. Its stable-identity and timeline checks are made at `END `, so `PLIN` may appear later.
+   - `SFRN`: corrupt if no `SMPL` section has been read, if a second `SFRN` section has been read, or if its payload is invalid as specified below. Its participant and motion-interval checks are made at `END `, so `PLIN` and `PMOT` may appear later.
    - `PATH`: corrupt if no `SMPL` section has been read, if a second `PATH` section has been read, or if its payload is invalid as specified below.
    - `BKIN`: corrupt if no `SMPL` section has been read, if a second `BKIN` section has been read, or if its payload is invalid as specified below.
    - `TRIS` and `ATTR`: corrupt if no `SMPL` section has been read, because N is not known.
@@ -121,7 +125,7 @@ This is what the library's reader does. A reader that follows it accepts every f
 
 The reader enforces no order of sections beyond step 4. It accepts `META` after `SMPL`, and an `ATTR` section before `TRIS`.
 
-The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PLAT, PLIN, PMOT, PATH and BKIN rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that PLAT records correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
+The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PLAT, PLIN, PMOT, SFRN, PATH and BKIN rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that PLAT records correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
 
 In `META`, the reader accepts any JSON object that has the members `library_version` and `config`, with any whitespace and member order. It ignores members it does not know, and of two members with the same name it keeps the last. It does not check the members of `config` against their ranges.
 
@@ -373,6 +377,61 @@ Initial identities begin motion at time 0. For a split at time t, the old identi
 For `duration_my` 0, `PMOT` has M = 0. For positive duration, intervals cover the full simulation time within the same time tolerance: per identity they are contiguous from its creation/split time through its disappearance time or `duration_my`. A split at the end of the run may leave a child with no interval. A zero-speed interval has the identity quaternion `(1, 0, 0, 0)`. Times are finite, `0 ≤ start < end ≤ duration_my`, and each interval spans one simulation step: `end − start` equals the lesser of `time_step_my` and `duration_my − start`, within a relative tolerance of 1e-12 plus eight smallest-positive binary64 values. Each quaternion is finite and unit length within 1e-12. Records must be sorted as specified; intervals for an identity may not overlap or have gaps. Intervals with equal start times have equal end times and frame numbers. Frame numbers start at 0 and stay constant or increase by exactly 1 between consecutive step starts.
 
 The history is piecewise at YAEE's actual simulation intervals. It is not a reconstruction from the endpoint rotation in `PLAT`. Replay can follow a hypothetical source relative to a chosen stable plate while that identity exists, but this section does not identify which rift child contains a particular source, supply split geometry, preserve a source through accretion or disappearance, or establish that a source exists.
+
+### `SFRN`
+
+`SFRN` stores independent snapshots of subduction fronts detected by YAEE at the end of each simulation step. A record's time support is the step interval `[start time, end time]`; its geometry and local frame are sampled at `end time`. Records are snapshots, not episodes or tracks. Record IDs restart at 0 in every interval and establish no continuity between steps.
+
+The only record type is 1, a YAEE-model subduction-front component. This is a tectonic cue, not a trench, fault, suture, mountain belt, subduction episode, geological observation, or physical slab geometry.
+
+The payload is a `u32` record count R followed by R variable-length records:
+
+| Offset | Width | Type | Field | Meaning |
+|--------|-------|------|-------|---------|
+| 0 | 4 | `u32` | R | Number of records; 0 to `2^32 − 1` |
+| 4 + preceding records | 44 | fields below | record | One component from one step snapshot |
+| record + 0 | 1 | `u8` | type | 1, YAEE-model subduction-front component |
+| record + 1 | 1 | `u8` | flags | Bit 0: closed path; bits 1–7 are zero |
+| record + 2 | 2 | `u16` | reserved | Zero |
+| record + 4 | 4 | `u32` | ID | Zero-based record order within this time interval |
+| record + 8 | 8 | `f64` | start time | Step start in My since simulation start |
+| record + 16 | 8 | `f64` | end time | Step end in My since simulation start; greater than start |
+| record + 24 | 8 | `u64` | overriding identity | Stable `PLIN` identity in the overriding role |
+| record + 32 | 8 | `u64` | downgoing identity | Stable `PLIN` identity in the downgoing role |
+| record + 40 | 4 | `u32` | V | Number of ordered vertices; at least 1 |
+| next + 0 | 24 | `f64` × 3 | position | Unit vector `(x, y, z)` on the `SMPL` sphere axes |
+| next + 24 | 24 | `f64` × 3 | normal | Unit tangent from downgoing side into overriding side, or zero when unavailable |
+| next + 48 | 24 | `f64` × 3 | tangent | Unit path tangent in increasing vertex order, or zero when unavailable |
+| next + 72 | 8 | `f64` | normal speed | Signed normal relative speed in km/My, or zero when unavailable |
+| next + 80 | 8 | `f64` | tangential speed | Signed tangential relative speed in km/My, or zero when unavailable |
+| next + 88 | 1 | `u8` | flags | Bit 0: normal and normal speed available; bit 1: tangent and tangential speed available; bits 2–7 are zero |
+
+Each vertex is 89 bytes. Each record is `44 + 89 × V` bytes. The entire payload length is exactly `4 + Σ(44 + 89 × V)` over the R records. A one-record, one-vertex payload is 137 bytes; its complete section, including the 12-byte section header and 4-byte checksum, is 153 bytes. All multibyte values use the file's little-endian encoding.
+
+`SFRN` requires valid `PLIN` and `PMOT` sections. Each record's start and end times equal one `PMOT` step interval, and both participant identities have a `PMOT` record for that interval. Participants are distinct. The role order is not sorted: overriding identity is always first, downgoing identity second. Records are ordered by ascending start time, then their zero-based ID. Within an interval, IDs are contiguous from 0, records share the same end time, and records are ordered by ascending overriding identity then downgoing identity, followed by deterministic path order.
+
+The geometry consists of ordered unit-vector sample positions in the fixed global sphere axes. Positions are those of YAEE's front samples after the plate advancement for the step. The detection and path ordering use YAEE's native sample-neighbour graph internally; sample indexes are not serialized, and a downstream reader needs neither `TRIS` nor `ATTR` to use the coordinates. The source discretization is YAEE's native sample scale. Paths add no sub-grid detail.
+
+Within one participant pair, connected front samples are split into maximal ordered segments at every graph vertex whose degree is not 2. A degree-0 sample is encoded as one vertex and is a point, not a line. Each open segment lists its endpoints and every intermediate vertex once; no connection is implied beyond consecutive vertices. A simple closed component has at least three vertices, sets the closed bit, and connects its final vertex to its first without repeating the first vertex. At a branch, each incident segment ends at the branch vertex; shared branch vertices may therefore occur in multiple records. Disconnected components remain separate. If multiple downgoing identities occur along one overriding front, records are split by the stable participant pair.
+
+For deterministic ordering, participant pairs are ordered by `(overriding identity, downgoing identity)`. Within a pair, YAEE sorts path starts by the internal sample number and then the first following sample number. An open segment starts at the lower-numbered endpoint encountered by that ordering; a closed component starts at its lowest-numbered sample and proceeds toward its lower-numbered neighbour. These internal numbers are only canonical sort keys and are not present in the file. The stored vertex sequence is sufficient for traversal.
+
+The tangent follows increasing stored vertex order. At an open path's first vertex it points along the spherical logarithm toward the next vertex; at its last vertex it points opposite the logarithm toward the previous vertex. At an interior or closed-path vertex it points along half the difference between the logarithms toward the next and previous vertices, wrapping indices for a closed path. The spherical logarithm from unit vector **p** toward **q** is `θ × normalize(q − (p · q)p)`, where `θ = atan2(‖p × q‖, p · q)`, or zero when `θ < 1e-15` or the projected direction has length below 1e-15. YAEE projects the tangent into the tangent plane at **p**, normalizes it, projects it once more to remove radial round-off, and normalizes again. If either projected length is less than 1e-12, the tangent and its speed are unavailable.
+
+The normal is opposite the local outward direction of the overriding plate's edge: it points from the downgoing side into the overriding side. YAEE forms the cross-boundary direction as `normalize(position × tangent)` and chooses its sign to point toward the negative of that edge-outward direction. If the absolute dot product between those two directions is less than 1e-12, the normal and its speed are unavailable. This construction keeps an available normal perpendicular to the ordered path tangent; it does not infer a geological boundary normal. For a vertex at position **p**, with stable identities `D` (downgoing) and `O` (overriding), YAEE evaluates the exact rigid-body velocity from the motion at the start of this step at the end-time position **p**:
+
+```text
+v_k(**p**) = radius_km × angular_speed_k × (axis_k × **p**)  km/My
+v_rel      = v_D(**p**) − v_O(**p**)                          km/My
+normal_speed     = v_rel · normal                             km/My
+tangential_speed = v_rel · tangent                            km/My
+```
+
+The axis and angular speed are the values that produced this interval's displacement. This is deliberate: the front is sampled after `Advance`, before `SlabPull` changes the next-step axis. Do not substitute final `PLAT` motion or the following step's motion. A positive normal speed means convergence; negative means divergence; zero means no normal component. Positive tangential speed means the downgoing plate moves relative to the overriding plate in increasing vertex order. The availability bits distinguish a valid zero speed from an unavailable frame or calculation. An unavailable vector and its speed must both be exactly zero. When both components are available, the unit normal and tangent are perpendicular.
+
+A line graph with branches is represented by separate deterministic segments, not by an invented traversal through the branch. Isolated samples remain explicit one-vertex records. The data does not contain sample indexes, source/material trajectories, boundary persistence, accumulated displacement, a slab surface, or geological process validation. Do not join records across steps as an episode unless a downstream model independently defines that interpretation.
+
+At `END `, a reader rejects an unknown type or flag, nonzero reserved bytes, truncated records or vertices, trailing payload bytes, zero vertices, a closed record with fewer than three vertices or a repeated first vertex, non-finite/out-of-range times, an interval whose duration differs from `min(time_step_my, duration_my − start_time)` by more than `1e-12 × max(abs(actual), abs(expected)) + 8 × smallest-positive-binary64`, non-sequential interval-local IDs, records out of time or stable-participant order, identical participant identities, missing participant motion intervals with exactly matching times, non-unit/non-finite positions or available frame vectors (unit-length tolerance 1e-12), frame vectors not tangent/perpendicular within 1e-10, nonzero values for unavailable components, and speeds whose magnitude exceeds `2 × max_plate_speed_km_per_my` (allowing relative tolerance 1e-12). A file without `SFRN` is valid and has no subduction-front snapshot data; readers must not reconstruct it from final `PATH`, elevation, or `PMOT`.
 
 ### `PATH`
 
@@ -705,13 +764,13 @@ Consequences a reader may rely on:
 
 ## Size
 
-For N samples and P plates the file written by `Generate` is 12 + (16 + J_META) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J_META is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute, plus 16 + 4 + Σ(92 + 36 × S) bytes if `COLL` is present, plus 16 + 8 + 8 × P + Σ(L_event) bytes if `PLIN` is present, plus 16 + 4 + 60 × M bytes if `PMOT` is present, plus 16 + 8 + 24 × J_PATH + Σ(24 + 48 × C_path) bytes if `PATH` is present, plus 16 + 4 + Σ(8 + 89 × C_boundary) bytes if `BKIN` is present. `L_event` is the event length from the `PLIN` event table: 20 bytes for creation or disappearance, 32 bytes for accretion, and 24 + 8 × C bytes for a split with C children. M is the number of PMOT intervals. J_PATH is its junction count, each PATH has C_path controls, and each boundary PATH has C_boundary controls.
-The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; version 1.4.0 adds `PATH`; version 1.6.0 adds `BKIN`; version 1.7.0 adds `PLIN`; version 1.8.0 adds `PMOT`. Their sizes are given by the formula above.
+For N samples and P plates the file written by `Generate` is 12 + (16 + J_META) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J_META is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute, plus 16 + 4 + Σ(92 + 36 × S) bytes if `COLL` is present, plus 16 + 8 + 8 × P + Σ(L_event) bytes if `PLIN` is present, plus 16 + 4 + 60 × M bytes if `PMOT` is present, plus 16 + 4 + Σ(44 + 89 × V) bytes if `SFRN` is present, plus 16 + 8 + 24 × J_PATH + Σ(24 + 48 × C_path) bytes if `PATH` is present, plus 16 + 4 + Σ(8 + 89 × C_boundary) bytes if `BKIN` is present. `L_event` is the event length from the `PLIN` event table: 20 bytes for creation or disappearance, 32 bytes for accretion, and 24 + 8 × C bytes for a split with C children. M is the number of PMOT intervals; V is the vertex count of each SFRN record. J_PATH is its junction count, each PATH has C_path controls, and each boundary PATH has C_boundary controls.
+The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; version 1.4.0 adds `PATH`; version 1.6.0 adds `BKIN`; version 1.7.0 adds `PLIN`; version 1.8.0 adds `PMOT`; version 1.9.0 adds `SFRN`. Their sizes are given by the formula above.
 
 ## Example
 
 The file `testdata/example.yaee` in the repository is 2300 bytes.
-It is the initial world generated by library version 1.8.0 from this configuration, which gives N = 6 samples and T = 8 triangles, and, because `duration_my` is 0, contains only initial plate-creation lineage events and an empty PMOT history:
+It is a legacy initial world generated by library version 1.8.0 from this configuration, which gives N = 6 samples and T = 8 triangles, and, because `duration_my` is 0, contains only initial plate-creation lineage events and an empty PMOT history. It predates `SFRN`, which is validly absent:
 
 ```json
 {"seed":42,"radius_km":6370,"sample_spacing_km":10000,"duration_my":0,"time_step_my":2,"plates":2,"plate_warp_amplitude_km":1500,"plate_warp_feature_size_km":2500,"land_coverage":0.3,"ridge_elevation_km":-2.5,"abyssal_elevation_km":-6,"trench_elevation_km":-10,"max_continental_elevation_km":10,"max_plate_speed_km_per_my":100,"oceanic_dampening_km_per_my":0.17,"subduction_distance_km":600,"subduction_uplift_km_per_my":0.6,"continental_erosion_km_per_my":0.1,"sediment_accretion_km_per_my":0.3,"collision_penetration_km":300,"collision_distance_km":1000,"collision_coefficient_per_km":5e-7,"rifting_rate_per_my":0.004,"elevation_noise_amplitude_km":0.5,"elevation_noise_feature_size_km":2000,"rock_noise_amplitude_km":500,"rock_noise_feature_size_km":1000,"rock_reach_km":300,"rock_orogeny_max_age_my":150,"rock_arc_uplift_km_per_my":0.01}

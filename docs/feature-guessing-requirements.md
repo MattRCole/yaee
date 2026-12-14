@@ -52,6 +52,7 @@ triangulation.
 | `PLAT` | Final plate rotations; with a location and plate assignment, permits calculation of instantaneous endpoint velocity. | No motion path, persistent plate identity, or event history. |
 | `PATH` | Final plate-label boundary splines and final zero-elevation shoreline splines. | Both are final mesh-derived contours. `PATH` is not event-time boundary geometry, a fault trace, a suture, or sub-grid geology. |
 | `BKIN` | Signed final boundary-normal and boundary-tangential relative speeds at the controls of kind-1 `PATH` paths, with local frame availability flags. | Endpoint snapshot only: no accumulated strain/displacement, past kinematics, or validated fault/process classification. |
+| `SFRN` | Ordered unit-vector snapshots of YAEE-detected subduction-front components at each step end; stable overriding/downgoing `PLIN` identities; step interval; signed local normal/tangential relative speeds using step-start motion; explicit frame availability. | Independent snapshots, not episodes or tracks. Native sample-scale geometry only; no sub-grid detail, material trajectories, slab geometry, trench, fault, suture, or geological validation. |
 | `COLL` / `CollisionHistory` | For each recorded accreted-terrane collision: event time, aggregate area, centroid, convergence direction/speed, influence radius and peak surge; surviving sample-indexed influence/fold footprint. | Not every collision attempt; no event duration, persistent participants, event-time contact/suture line, or terrane outline. Footprints follow surviving material and can be diffuse or empty. |
 | Per-sample `ATTR`s | `plate`, `crust_type`, `thickness`, `elevation`, `oceanic_age`, `ridge_direction`, `orogeny_age`, `orogeny_type`, `fold_direction`, `uplift`, `rock_type`. Useful as provisional spatial/context cues. | Not process histories or independent geological observations. `uplift` is subduction uplift in the last step; `orogeny_*` are YAEE model classifications; `fold_direction` is a model-specific convergence cue; `rock_type` is only igneous/metamorphic/sedimentary. |
 
@@ -103,16 +104,19 @@ failure/friction properties, inherited discontinuities, and material response.
 
 At minimum, a candidate subduction system needs a located convergent
 oceanic-lithosphere boundary and evidence/assumption about which side descends.
+`SFRN` supplies a YAEE-model front snapshot with participant roles and local
+kinematics; combine it with crust context before treating it as an oceanic
+candidate. Each record spans one step and does not continue an episode.
 Credible system geometry requires the time-varying interface and slab, slab
 age/dip/length/thermal state, rollback or advance, upper-plate history, and
-sediment and material context. YAEE's convergent `BKIN`, final `PATH` and
+sediment and material context. YAEE's `SFRN` step snapshots, convergent `BKIN`, final `PATH` and
 `PLAT`, crust context (`crust_type`, `oceanic_age`, `thickness`), and
 `orogeny_type`/`uplift` are provisional setting/response cues only.
 
 | Candidate | Additional requirements for credible geometry | Limit |
 |---|---|---|
-| Descending slab / subduction zone | Slab identity, interface, dip, length, thermal evolution, descent and rollback/advance history, and overriding-plate response. | Do not infer a slab or subduction history from endpoint convergence, YAEE uplift, or global subduction parameters. |
-| Trench | Event-time trench trace, plate-bending profile, width/depth, migration, and sediment context. | Do not infer a trench trace/profile from `trench_elevation_km`, a sampled low, `PATH`, or a plate boundary. |
+| Descending slab / subduction zone | Slab identity, interface, dip, length, thermal evolution, descent and rollback/advance history, and overriding-plate response. | Do not infer a slab or subduction episode from an `SFRN` step snapshot, endpoint convergence, YAEE uplift, or global subduction parameters. |
+| Trench | Event-time trench trace, plate-bending profile, width/depth, migration, and sediment context. | Do not infer a trench trace/profile from `SFRN`, `trench_elevation_km`, a sampled low, `PATH`, or a plate boundary. |
 | Accretionary prism | Incoming sediment volume/properties, accretion versus subduction/erosion partition, wedge mechanics and evolving margin geometry. | Do not infer a prism from a subduction candidate or `sediment_accretion_km_per_my`; that config rate fills inactive YAEE trenches and is not sediment supply. |
 | Forearc | Trench-to-arc relation, upper-plate structure, forearc loading/subsidence/uplift, and sediment history. | Do not infer a forearc merely as a fixed-width strip beside a boundary or between a guessed trench and arc. |
 | Volcanic arc | Melt production, slab-fluid transfer, mantle-wedge state, ascent/plumbing, vent/eruption locations and histories, and arc-relative geometry. | Do not infer that magma erupted from a subduction setting, `orogeny_type == Andean`, `uplift`, or `rock_type`. YAEE's `rock_arc_uplift_km_per_my` is a classification threshold, not an eruption record. |

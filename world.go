@@ -71,6 +71,12 @@ type World struct {
 	// Generate supplies it, including an empty history for Duration 0.
 	PlateMotionHistory []PlateMotionInterval
 
+	// SubductionFrontHistory holds independent YAEE-model front snapshots,
+	// in simulation-step order. It is nil when the file has no SFRN section;
+	// Generate supplies it, including an empty history when no fronts were
+	// detected.
+	SubductionFrontHistory []SubductionFrontSnapshot
+
 	// Junctions holds shared endpoints for Paths, as unit vectors. It is
 	// nil when the world has no PATH section, and non-nil (possibly empty)
 	// when Paths is present.
@@ -174,6 +180,87 @@ type PlateMotionInterval struct {
 	// Rotation is an active global-frame unit quaternion (w, x, y, z).
 	Rotation [4]float64
 }
+
+// SubductionFrontSnapshot is one ordered component of a YAEE-model
+// subduction front at the end of one simulation step. Its time support is
+// [StartTime, EndTime], but its geometry and local frame are sampled at
+// EndTime. Records in different steps are independent: IDs are local to
+// their step and do not identify an episode or track.
+//
+// The record is a tectonic cue only. It does not claim a trench, fault,
+// suture, mountain belt, subduction episode, geological observation, or
+// physical slab geometry.
+type SubductionFrontSnapshot struct {
+	// ID is the zero-based record order within this time interval.
+	ID uint32
+
+	// Type identifies the record as a YAEE-model subduction-front snapshot.
+	Type SubductionFrontType
+
+	// StartTime and EndTime are the time interval bounds in My since
+	// simulation start. EndTime is greater than StartTime.
+	StartTime, EndTime float64
+
+	// OverridingIdentity and DowngoingIdentity are stable PLIN identities
+	// with those explicit participant roles. They are not plate labels.
+	OverridingIdentity uint64
+	DowngoingIdentity  uint64
+
+	// Closed is true when the final vertex connects back to the first;
+	// the first vertex is not repeated at the end.
+	Closed bool
+
+	// Vertices are ordered spherical coordinates at EndTime, sampled at
+	// YAEE's native sample scale. A single vertex represents an isolated
+	// detected front sample, not a line. No sub-grid detail is added.
+	Vertices []SubductionFrontVertex
+}
+
+// SubductionFrontType identifies the type of a SubductionFrontSnapshot.
+type SubductionFrontType uint8
+
+const (
+	// SubductionFrontTypeSubductionFront is a step snapshot of a
+	// subduction front detected by YAEE's tectonic model.
+	SubductionFrontTypeSubductionFront SubductionFrontType = 1
+)
+
+// SubductionFrontVertex is a step-end position and optional local
+// boundary frame and kinematics, in the fixed global sphere axes.
+type SubductionFrontVertex struct {
+	// Position is a unit vector on the sphere at EndTime.
+	Position [3]float64
+
+	// Normal points from the downgoing side into the overriding side.
+	// It is zero when SubductionFrontNormalAvailable is not set.
+	Normal [3]float64
+
+	// Tangent is a unit vector in increasing vertex order. It is zero
+	// when SubductionFrontTangentAvailable is not set.
+	Tangent [3]float64
+
+	// NormalSpeed is (downgoing velocity − overriding velocity) · Normal
+	// in km/My, evaluated using step-start motion at Position. Positive
+	// means convergence; it is zero when the normal component is
+	// unavailable.
+	NormalSpeed float64
+
+	// TangentialSpeed is (downgoing velocity − overriding velocity) ·
+	// Tangent in km/My, using step-start motion at Position. Positive
+	// means relative motion in increasing vertex order. It is zero when
+	// the tangential component is unavailable.
+	TangentialSpeed float64
+
+	// Flags distinguishes unavailable frame/kinematics from valid zero
+	// speeds.
+	Flags uint8
+}
+
+// Availability bits for SubductionFrontVertex.Flags.
+const (
+	SubductionFrontNormalAvailable  uint8 = 1 << 0
+	SubductionFrontTangentAvailable uint8 = 1 << 1
+)
 
 // PathJunction is a shared endpoint where paths meet. Position is a unit
 // vector on the sphere. A junction is topological: it does not assert

@@ -20,6 +20,7 @@ A generated world has:
 - continents kept apart by plates that break into smaller plates from time to time;
 - land that erodes, and low-frequency noise of up to 0.5 km added to the elevation after the last step.
 - stable plate identities and exact per-step plate-motion history, alongside the existing final-motion snapshot.
+- independent, end-of-step snapshots of YAEE-model subduction-front components, with stable overriding/downgoing identities and local relative motion.
 
 With the defaults about a quarter of the sphere is land, half of the continental crust is below about 0.7 km, and half of the ocean floor is below about 4.4 km.
 
@@ -29,6 +30,7 @@ What it does not have:
 - Erosion by water, or rivers. Erosion is planned.
 - Climate or biomes. A client computes them.
 - Clean coasts. Continents contain channels of oceanic crust 1 to 6 samples wide, which the generator leaves in place; [docs/datafile.md](docs/datafile.md) gives their extent under `crust_type`.
+- Geological feature histories and geometry. Subduction-front snapshots are one-step YAEE-model cues at native sample scale, not episodes, trenches, faults, sutures, slabs, or geological observations. They add no sub-grid detail.
 - The same bytes on every CPU architecture. A configuration gives the same datafile on machines of one architecture; ARM and AMD may differ.
 
 [PLAN.md](PLAN.md) lists what is built and what comes next.

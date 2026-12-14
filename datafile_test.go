@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -121,6 +122,9 @@ func TestRoundTripGenerated(t *testing.T) {
 	if w.PlateMotionHistory == nil {
 		t.Fatal("Generate did not provide plate motion history")
 	}
+	if w.SubductionFrontHistory == nil {
+		t.Fatal("Generate did not provide subduction-front snapshots")
+	}
 	plate := w.Attribute(yaee.AttrPlate)
 	if len(w.PlateLineage.FinalPlates) != len(w.PlateMotions) {
 		t.Fatalf("final identity map has %d entries for %d motions", len(w.PlateLineage.FinalPlates), len(w.PlateMotions))
@@ -180,11 +184,186 @@ func TestRoundTripGenerated(t *testing.T) {
 	}
 	want += 16 + lineagePayload
 	want += 16 + 4 + 60*len(w.PlateMotionHistory)
+	if w.SubductionFrontHistory != nil {
+		payload := 4
+		for _, record := range w.SubductionFrontHistory {
+			payload += 44 + 89*len(record.Vertices)
+		}
+		want += 16 + payload
+	}
 	for _, a := range w.Attributes {
 		want += 16 + 4 + len(a.Name) + len(a.Unit) + a.Type.Size()*a.Components*2000
 	}
 	if j := len(data) - want - 16; j < 100 || j > 1000 {
 		t.Fatalf("file is %d bytes; want %d plus a META section, which leaves %d bytes of JSON", len(data), want, j)
+	}
+}
+
+func withTestSubductionFront(t *testing.T, w *yaee.World) *yaee.World {
+	t.Helper()
+	copy := *w
+	var first yaee.PlateMotionInterval
+	var second *yaee.PlateMotionInterval
+	haveFirst := false
+	for i := range w.PlateMotionHistory {
+		interval := &w.PlateMotionHistory[i]
+		if interval.StartTime != 0 {
+			continue
+		}
+		if !haveFirst {
+			first = *interval
+			haveFirst = true
+			continue
+		}
+		if interval.EndTime == first.EndTime && interval.PlateIdentity != first.PlateIdentity {
+			second = interval
+			break
+		}
+	}
+	if second == nil {
+		t.Fatal("generated test world has fewer than two identities in its first PMOT interval")
+	}
+	p := math.Sin(0.1)
+	c := math.Cos(0.1)
+	copy.SubductionFrontHistory = []yaee.SubductionFrontSnapshot{{
+		ID:                 0,
+		Type:               yaee.SubductionFrontTypeSubductionFront,
+		StartTime:          first.StartTime,
+		EndTime:            first.EndTime,
+		OverridingIdentity: first.PlateIdentity,
+		DowngoingIdentity:  second.PlateIdentity,
+		Vertices: []yaee.SubductionFrontVertex{
+			{
+				Position:        [3]float64{0, 0, 1},
+				Normal:          [3]float64{0, 1, 0},
+				Tangent:         [3]float64{1, 0, 0},
+				NormalSpeed:     1,
+				TangentialSpeed: -0.5,
+				Flags:           yaee.SubductionFrontNormalAvailable | yaee.SubductionFrontTangentAvailable,
+			},
+			{
+				Position:        [3]float64{p, 0, c},
+				Normal:          [3]float64{0, 1, 0},
+				Tangent:         [3]float64{c, 0, -p},
+				NormalSpeed:     0,
+				TangentialSpeed: 0,
+				Flags:           yaee.SubductionFrontNormalAvailable | yaee.SubductionFrontTangentAvailable,
+			},
+		},
+	}}
+	return &copy
+}
+
+func TestRoundTripSubductionFrontHistory(t *testing.T) {
+	w := withTestSubductionFront(t, mustGenerate(t, smallConfig(24)))
+	data := encode(t, w)
+	got, err := yaee.Read(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if !reflect.DeepEqual(got.SubductionFrontHistory, w.SubductionFrontHistory) {
+		t.Fatalf("round trip changed SFRN:\n got %+v\nwant %+v", got.SubductionFrontHistory, w.SubductionFrontHistory)
+	}
+	if !bytes.Equal(encode(t, got), data) {
+		t.Fatal("writing the world read back gives different bytes")
+	}
+}
+
+func TestSubductionFrontHistoryMalformedPayloads(t *testing.T) {
+	w := withTestSubductionFront(t, mustGenerate(t, smallConfig(24)))
+	data := encode(t, w)
+	payload := sectionPayload(data, "SFRN")
+	if len(payload) < 4+44+2*89 {
+		t.Fatalf("SFRN payload has %d bytes, want a complete record", len(payload))
+	}
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{
+			name: "truncated vertex",
+			data: replaceSection(data, "SFRN", payload[:len(payload)-1]),
+		},
+		{
+			name: "unknown type",
+			data: func() []byte {
+				bad := bytes.Clone(payload)
+				bad[4] = 255
+				return replaceSection(data, "SFRN", bad)
+			}(),
+		},
+		{
+			name: "unknown record flags",
+			data: func() []byte {
+				bad := bytes.Clone(payload)
+				bad[5] = 2
+				return replaceSection(data, "SFRN", bad)
+			}(),
+		},
+		{
+			name: "non-unit position",
+			data: func() []byte {
+				bad := bytes.Clone(payload)
+				binary.LittleEndian.PutUint64(bad[4+44:], math.Float64bits(2))
+				return replaceSection(data, "SFRN", bad)
+			}(),
+		},
+		{
+			name: "missing PMOT",
+			data: removeSection(data, "PMOT"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := yaee.Read(bytes.NewReader(tt.data)); !errors.Is(err, yaee.ErrCorrupt) {
+				t.Fatalf("Read: got %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
+func TestSubductionFrontHistoryWriterValidation(t *testing.T) {
+	original := withTestSubductionFront(t, mustGenerate(t, smallConfig(24)))
+	tests := []struct {
+		name   string
+		change func(*yaee.World)
+	}{
+		{
+			name: "missing lineage",
+			change: func(w *yaee.World) {
+				w.PlateLineage = nil
+			},
+		},
+		{
+			name: "missing motion intervals",
+			change: func(w *yaee.World) {
+				w.PlateMotionHistory = nil
+			},
+		},
+		{
+			name: "unknown flags",
+			change: func(w *yaee.World) {
+				w.SubductionFrontHistory[0].Vertices[0].Flags = 0x80
+			},
+		},
+		{
+			name: "invalid record ID",
+			change: func(w *yaee.World) {
+				w.SubductionFrontHistory[0].ID = 1
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bad := *original
+			bad.PlateMotionHistory = slices.Clone(original.PlateMotionHistory)
+			bad.SubductionFrontHistory = slices.Clone(original.SubductionFrontHistory)
+			bad.SubductionFrontHistory[0].Vertices = slices.Clone(original.SubductionFrontHistory[0].Vertices)
+			tt.change(&bad)
+			if err := yaee.Write(io.Discard, &bad); !errors.Is(err, yaee.ErrInvalidWorld) {
+				t.Fatalf("Write: got %v, want ErrInvalidWorld", err)
+			}
+		})
 	}
 }
 
@@ -285,11 +464,41 @@ func TestMotionHistoryWriterValidation(t *testing.T) {
 	}
 }
 
+func TestSubductionFrontRejectsNearlyRadialFrameResidual(t *testing.T) {
+	w := withTestSubductionFront(t, mustGenerate(t, smallConfig(24)))
+	vertex := &w.SubductionFrontHistory[0].Vertices[0]
+	const radialResidual = 5e-11
+	tangentX := math.Sqrt(1 - radialResidual*radialResidual)
+	vertex.Tangent = [3]float64{tangentX, 0, radialResidual}
+
+	// This is the result of the former successive tangent-plane
+	// projections for an inward direction with a radial component. The
+	// tangent's position dot is within tolerance, but the normal/path dot
+	// is just outside it.
+	alpha := 3 * radialResidual
+	normalX := -tangentX * alpha
+	normalLength := math.Hypot(normalX, 1)
+	vertex.Normal = [3]float64{normalX / normalLength, 1 / normalLength, 0}
+	if math.Abs(vertex.Position[0]*vertex.Tangent[0]+vertex.Position[1]*vertex.Tangent[1]+vertex.Position[2]*vertex.Tangent[2]) > 1e-10 {
+		t.Fatal("regression tangent is outside its position tolerance")
+	}
+	tangentDot := vertex.Normal[0]*vertex.Tangent[0] +
+		vertex.Normal[1]*vertex.Tangent[1] +
+		vertex.Normal[2]*vertex.Tangent[2]
+	if math.Abs(tangentDot) <= 1e-10 {
+		t.Fatal("regression normal/path dot does not exceed tolerance")
+	}
+	if err := yaee.Write(io.Discard, w); !errors.Is(err, yaee.ErrInvalidWorld) ||
+		!strings.Contains(err.Error(), "normal-tangent dot") {
+		t.Fatalf("Write: got %v, want invalid SFRN normal/tangent dot", err)
+	}
+}
+
 func TestReadLegacyWithoutMotionHistory(t *testing.T) {
 	w := mustGenerate(t, smallConfig(24))
 	data := encode(t, w)
-	legacy := removeSection(data, "PMOT")
-	meta := bytes.Replace(sectionPayload(legacy, "META"), []byte(`"library_version":"1.8.0"`), []byte(`"library_version":"1.7.0"`), 1)
+	legacy := removeSection(removeSection(data, "PMOT"), "SFRN")
+	meta := bytes.Replace(sectionPayload(legacy, "META"), []byte(`"library_version":"1.9.0"`), []byte(`"library_version":"1.7.0"`), 1)
 	legacy = replaceSection(legacy, "META", meta)
 	got, err := yaee.Read(bytes.NewReader(legacy))
 	if err != nil {
@@ -300,6 +509,9 @@ func TestReadLegacyWithoutMotionHistory(t *testing.T) {
 	}
 	if got.PlateMotionHistory != nil {
 		t.Fatalf("legacy file has motion history %#v; want nil", got.PlateMotionHistory)
+	}
+	if got.SubductionFrontHistory != nil {
+		t.Fatalf("legacy file has subduction-front history %#v; want nil", got.SubductionFrontHistory)
 	}
 
 	// A legacy lineage-less file remains valid too; stable IDs are never

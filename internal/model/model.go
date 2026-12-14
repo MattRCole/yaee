@@ -118,6 +118,10 @@ type World struct {
 	// over every simulation step.
 	PlateMotionHistory []PlateMotionInterval
 
+	// SubductionFrontHistory records independent per-step snapshots of
+	// the YAEE-detected subduction fronts.
+	SubductionFrontHistory []SubductionFrontSnapshot
+
 	// Plate is the number of the plate each sample belongs to, from 0
 	// to NumPlates-1.
 	Plate []int32
@@ -266,6 +270,34 @@ type PlateMotionInterval struct {
 	Frame         uint32
 	Rotation      [4]float64
 }
+
+// SubductionFrontSnapshot is one ordered path segment from a single
+// simulation-step snapshot. IDs are local to the step, not episode IDs.
+type SubductionFrontSnapshot struct {
+	ID                 uint32
+	Type               uint8
+	StartTime, EndTime float64
+	OverridingIdentity uint64
+	DowngoingIdentity  uint64
+	Closed             bool
+	Vertices           []SubductionFrontVertex
+}
+
+// SubductionFrontVertex is a step-end position and optional local frame
+// and kinematics, in the fixed global sphere axes.
+type SubductionFrontVertex struct {
+	Position        sphere.Vec
+	Normal          sphere.Vec
+	Tangent         sphere.Vec
+	NormalSpeed     float64
+	TangentialSpeed float64
+	Flags           uint8
+}
+
+const (
+	SubductionFrontNormalAvailable  uint8 = 1 << 0
+	SubductionFrontTangentAvailable uint8 = 1 << 1
+)
 
 // CollisionTrace records the local profile and fold direction for one
 // event at one sample.

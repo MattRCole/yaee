@@ -89,6 +89,11 @@ must preserve deterministic output and follow the datafile compatibility rules.
 
 ### Y3. Typed tectonic event records and event-time geometry
 
+**Status:** Y3a is implemented in library version 1.9.0 as independent
+subduction-front snapshots at each simulation-step end. These are not episode
+tracks. Collision/accretion contacts, rift traces, spreading axes, and general
+boundary-motion intervals remain separate work and are not implemented by Y3a.
+
 **Shared event requirements**
 
 - A stable event ID, event type, start/end time (or explicit instant), and

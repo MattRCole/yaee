@@ -123,6 +123,7 @@ func simulateWithCheckpoints(ctx context.Context, w *model.World, rng *rand.Rand
 	ensurePlateIdentities(w)
 	sub := NewSubduction(w)
 	w.PlateMotionHistory = make([]model.PlateMotionInterval, 0)
+	w.SubductionFrontHistory = make([]model.SubductionFrontSnapshot, 0)
 	var moved float64   // km, since the last resampling
 	var elapsed float64 // My, since the last resampling
 	var time float64    // My, since simulation start
@@ -141,10 +142,10 @@ func simulateWithCheckpoints(ctx context.Context, w *model.World, rng *rand.Rand
 		moved += maxSpeed(w) * dt
 		elapsed += dt
 		time += dt
-		if err := sub.Step(ctx, w, dt); err != nil {
+		end := min(time, w.Duration)
+		if err := sub.StepInterval(ctx, w, dt, start, end); err != nil {
 			return resamplings, err
 		}
-		end := min(time, w.Duration)
 		recordMotionStep(w, motion, start, end, dt, frame)
 		collisions := sub.Pending()
 		rifts := DrawRifts(w, sub.areas, rng, dt)
@@ -233,6 +234,17 @@ func FinalizeCheckpoint(ctx context.Context, w *model.World, elapsed float64, ne
 // Step carries the world through one time step of dt My: the eight
 // actions that Simulation lists, in that order.
 func (s *Subduction) Step(ctx context.Context, w *model.World, dt float64) error {
+	return s.step(ctx, w, dt, 0, dt, nil)
+}
+
+// StepInterval advances one simulation interval and captures its front
+// snapshot at the end-position, immediately after Fronts detects it.
+func (s *Subduction) StepInterval(ctx context.Context, w *model.World, dt, start, end float64) error {
+	motion := snapshotMotion(w)
+	return s.step(ctx, w, dt, start, end, motion)
+}
+
+func (s *Subduction) step(ctx context.Context, w *model.World, dt, start, end float64, motion []plateMotionState) error {
 	if err := s.Advance(ctx, w, dt); err != nil {
 		return err
 	}
@@ -241,6 +253,10 @@ func (s *Subduction) Step(ctx context.Context, w *model.World, dt float64) error
 	}
 	if err := s.Fronts(ctx, w); err != nil {
 		return err
+	}
+	if motion != nil {
+		w.SubductionFrontHistory = append(w.SubductionFrontHistory,
+			snapshotSubductionFronts(w, s, motion, start, end)...)
 	}
 	s.Converge(w, dt)
 	if err := s.Uplift(ctx, w, dt); err != nil {

@@ -232,6 +232,7 @@ func cloneModelWorld(w *model.World) *model.World {
 	c.PlateIdentity = slices.Clone(w.PlateIdentity)
 	c.PlateLineage = clonePlateLineage(w.PlateLineage)
 	c.PlateMotionHistory = slices.Clone(w.PlateMotionHistory)
+	c.SubductionFrontHistory = cloneSubductionFrontHistory(w.SubductionFrontHistory)
 	c.NextPlateIdentity = w.NextPlateIdentity
 	c.PlateAxis = slices.Clone(w.PlateAxis)
 	c.PlateSpeed = slices.Clone(w.PlateSpeed)
@@ -261,6 +262,14 @@ func clonePlateLineage(events []model.PlateLineageEvent) []model.PlateLineageEve
 	cloned := slices.Clone(events)
 	for i := range cloned {
 		cloned[i].Children = slices.Clone(events[i].Children)
+	}
+	return cloned
+}
+
+func cloneSubductionFrontHistory(history []model.SubductionFrontSnapshot) []model.SubductionFrontSnapshot {
+	cloned := slices.Clone(history)
+	for i := range cloned {
+		cloned[i].Vertices = slices.Clone(history[i].Vertices)
 	}
 	return cloned
 }
@@ -353,6 +362,30 @@ func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 			EndTime:       interval.EndTime,
 			Frame:         interval.Frame,
 			Rotation:      interval.Rotation,
+		}
+	}
+	w.SubductionFrontHistory = make([]SubductionFrontSnapshot, len(mw.SubductionFrontHistory))
+	for i, snapshot := range mw.SubductionFrontHistory {
+		vertices := make([]SubductionFrontVertex, len(snapshot.Vertices))
+		for j, vertex := range snapshot.Vertices {
+			vertices[j] = SubductionFrontVertex{
+				Position:        [3]float64{vertex.Position.X, vertex.Position.Y, vertex.Position.Z},
+				Normal:          [3]float64{vertex.Normal.X, vertex.Normal.Y, vertex.Normal.Z},
+				Tangent:         [3]float64{vertex.Tangent.X, vertex.Tangent.Y, vertex.Tangent.Z},
+				NormalSpeed:     vertex.NormalSpeed,
+				TangentialSpeed: vertex.TangentialSpeed,
+				Flags:           vertex.Flags,
+			}
+		}
+		w.SubductionFrontHistory[i] = SubductionFrontSnapshot{
+			ID:                 snapshot.ID,
+			Type:               SubductionFrontType(snapshot.Type),
+			StartTime:          snapshot.StartTime,
+			EndTime:            snapshot.EndTime,
+			OverridingIdentity: snapshot.OverridingIdentity,
+			DowngoingIdentity:  snapshot.DowngoingIdentity,
+			Closed:             snapshot.Closed,
+			Vertices:           vertices,
 		}
 	}
 	var err error

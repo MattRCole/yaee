@@ -180,6 +180,7 @@ type Subduction struct {
 	// Fronts, per overriding plate and per sample.
 	front    [][]int32    // the front samples of each plate, in order of sample number
 	under    []int32      // per sample: the plate subducting beneath a front sample, or −1
+	outward  []sphere.Vec // per sample: unit edge direction from overriding plate toward its exterior
 	slab     []float64    // per sample: the elevation in km of the crust subducting beneath a front sample
 	lost     []bool       // per plate: a sample of the plate was subducted since its distances were computed
 	dist2    []float64    // per sample: squared chord to the nearest front sample of its plate, +Inf if none within r_s
@@ -236,6 +237,7 @@ func NewSubduction(w *model.World) *Subduction {
 		next:     make([]bool, n),
 		front:    make([][]int32, w.NumPlates),
 		under:    make([]int32, n),
+		outward:  make([]sphere.Vec, n),
 		slab:     make([]float64, n),
 		lost:     make([]bool, w.NumPlates),
 		dist2:    make([]float64, n),
@@ -604,7 +606,7 @@ func (s *Subduction) Fronts(ctx context.Context, w *model.World) error {
 	err := model.ParallelRange(ctx, len(mesh.Points), func(lo, hi int) {
 		var ring []int32
 		for i := lo; i < hi; i++ {
-			s.under[i], s.approach[i] = -1, 0
+			s.under[i], s.approach[i], s.outward[i] = -1, 0, sphere.Vec{}
 			if w.Subducted[i] {
 				continue
 			}
@@ -642,6 +644,7 @@ func (s *Subduction) Fronts(ctx context.Context, w *model.World) error {
 				continue
 			}
 			out = out.Normalize()
+			s.outward[i] = out
 			for p := range int32(plates) {
 				if p == q || !(x.Dot(centre[p]) >= cosine[p]) {
 					continue

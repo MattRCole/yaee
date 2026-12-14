@@ -54,6 +54,7 @@ const (
 	kindCollision   = "COLL"
 	kindLineage     = "PLIN"
 	kindMotionHist  = "PMOT"
+	kindSubduction  = "SFRN"
 	kindPaths       = "PATH"
 	kindBoundaryKin = "BKIN"
 	kindAttr        = "ATTR"
@@ -190,6 +191,15 @@ func Write(w io.Writer, world *World) error {
 	if world.PlateMotionHistory != nil {
 		payload := encodePlateMotionHistory(world.PlateMotionHistory)
 		begin(kindMotionHist, len(payload))
+		buf = append(buf, payload...)
+		if err := end(); err != nil {
+			return err
+		}
+	}
+
+	if world.SubductionFrontHistory != nil {
+		payload := encodeSubductionFrontHistory(world.SubductionFrontHistory)
+		begin(kindSubduction, len(payload))
 		buf = append(buf, payload...)
 		if err := end(); err != nil {
 			return err
@@ -345,6 +355,9 @@ func (w *World) check() error {
 		return invalid("%s", err)
 	}
 	if err := checkPlateMotionHistory(w.PlateMotionHistory, w.PlateLineage, w.Config); err != nil {
+		return invalid("%s", err)
+	}
+	if err := checkSubductionFrontHistory(w.SubductionFrontHistory, w.PlateLineage, w.PlateMotionHistory, w.Config); err != nil {
 		return invalid("%s", err)
 	}
 	if err := checkPaths(w.Junctions, w.Paths); err != nil {
@@ -659,6 +672,248 @@ func decodePlateMotionHistory(payload []byte) ([]PlateMotionInterval, error) {
 		return nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
 	}
 	return history, nil
+}
+
+const subductionFrontVertexSize = 89
+const subductionFrontRecordHeaderSize = 44
+
+func encodeSubductionFrontHistory(history []SubductionFrontSnapshot) []byte {
+	le := binary.LittleEndian
+	payload := le.AppendUint32(nil, uint32(len(history)))
+	for _, record := range history {
+		payload = append(payload, byte(record.Type))
+		if record.Closed {
+			payload = append(payload, 1)
+		} else {
+			payload = append(payload, 0)
+		}
+		payload = le.AppendUint16(payload, 0)
+		payload = le.AppendUint32(payload, record.ID)
+		payload = le.AppendUint64(payload, math.Float64bits(record.StartTime))
+		payload = le.AppendUint64(payload, math.Float64bits(record.EndTime))
+		payload = le.AppendUint64(payload, record.OverridingIdentity)
+		payload = le.AppendUint64(payload, record.DowngoingIdentity)
+		payload = le.AppendUint32(payload, uint32(len(record.Vertices)))
+		for _, vertex := range record.Vertices {
+			for _, v := range vertex.Position {
+				payload = le.AppendUint64(payload, math.Float64bits(v))
+			}
+			for _, v := range vertex.Normal {
+				payload = le.AppendUint64(payload, math.Float64bits(v))
+			}
+			for _, v := range vertex.Tangent {
+				payload = le.AppendUint64(payload, math.Float64bits(v))
+			}
+			payload = le.AppendUint64(payload, math.Float64bits(vertex.NormalSpeed))
+			payload = le.AppendUint64(payload, math.Float64bits(vertex.TangentialSpeed))
+			payload = append(payload, vertex.Flags)
+		}
+	}
+	return payload
+}
+
+func decodeSubductionFrontHistory(payload []byte) ([]SubductionFrontSnapshot, error) {
+	le := binary.LittleEndian
+	if len(payload) < 4 {
+		return nil, errors.New("payload is too short for a record count")
+	}
+	count := uint64(le.Uint32(payload))
+	payload = payload[4:]
+	if count > uint64(len(payload))/subductionFrontRecordHeaderSize {
+		return nil, errors.New("payload is too short for its record count")
+	}
+	history := make([]SubductionFrontSnapshot, int(count))
+	for i := range history {
+		if len(payload) < subductionFrontRecordHeaderSize {
+			return nil, fmt.Errorf("record %d header is truncated", i)
+		}
+		data := payload[:subductionFrontRecordHeaderSize]
+		if data[1]&^byte(1) != 0 || le.Uint16(data[2:]) != 0 {
+			return nil, fmt.Errorf("record %d has unknown flags or non-zero reserved bits", i)
+		}
+		vertexCount := uint64(le.Uint32(data[40:]))
+		payload = payload[subductionFrontRecordHeaderSize:]
+		if vertexCount > uint64(len(payload))/subductionFrontVertexSize {
+			return nil, fmt.Errorf("record %d payload is too short for its vertex count", i)
+		}
+		record := SubductionFrontSnapshot{
+			ID:                 le.Uint32(data[4:]),
+			Type:               SubductionFrontType(data[0]),
+			StartTime:          math.Float64frombits(le.Uint64(data[8:])),
+			EndTime:            math.Float64frombits(le.Uint64(data[16:])),
+			OverridingIdentity: le.Uint64(data[24:]),
+			DowngoingIdentity:  le.Uint64(data[32:]),
+			Closed:             data[1]&1 != 0,
+			Vertices:           make([]SubductionFrontVertex, int(vertexCount)),
+		}
+		for j := range record.Vertices {
+			vertex := &record.Vertices[j]
+			data := payload[:subductionFrontVertexSize]
+			for k := range 3 {
+				vertex.Position[k] = math.Float64frombits(le.Uint64(data[8*k:]))
+				vertex.Normal[k] = math.Float64frombits(le.Uint64(data[24+8*k:]))
+				vertex.Tangent[k] = math.Float64frombits(le.Uint64(data[48+8*k:]))
+			}
+			vertex.NormalSpeed = math.Float64frombits(le.Uint64(data[72:]))
+			vertex.TangentialSpeed = math.Float64frombits(le.Uint64(data[80:]))
+			vertex.Flags = data[88]
+			payload = payload[subductionFrontVertexSize:]
+		}
+		history[i] = record
+	}
+	if len(payload) != 0 {
+		return nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
+	}
+	return history, nil
+}
+
+func checkSubductionFrontHistory(history []SubductionFrontSnapshot, lineage *PlateLineage, motions []PlateMotionInterval, cfg Config) error {
+	if history == nil {
+		return nil
+	}
+	if lineage == nil {
+		return errors.New("SFRN requires PLIN stable plate identities")
+	}
+	if motions == nil {
+		return errors.New("SFRN requires PMOT step motion")
+	}
+	if uint64(len(history)) > math.MaxUint32 {
+		return errors.New("record count exceeds u32")
+	}
+	finite := func(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
+	withinTimeTolerance := func(a, b float64) bool {
+		scale := max(math.Abs(a), math.Abs(b))
+		return math.Abs(a-b) <= 1e-12*scale+8*math.SmallestNonzeroFloat64
+	}
+	stepIdentities := make(map[[2]float64]map[uint64]bool)
+	for _, interval := range motions {
+		key := [2]float64{interval.StartTime, interval.EndTime}
+		if stepIdentities[key] == nil {
+			stepIdentities[key] = make(map[uint64]bool)
+		}
+		stepIdentities[key][interval.PlateIdentity] = true
+	}
+	var (
+		previousStart float64
+		previousEnd   float64
+		previousID    uint32
+		previousOver  uint64
+		previousDown  uint64
+		havePrevious  bool
+	)
+	for i, record := range history {
+		if record.Type != SubductionFrontTypeSubductionFront {
+			return fmt.Errorf("record %d has unknown type %d", i, record.Type)
+		}
+		if record.OverridingIdentity == record.DowngoingIdentity {
+			return fmt.Errorf("record %d has identical participant identities", i)
+		}
+		if !finite(record.StartTime) || !finite(record.EndTime) ||
+			record.StartTime < 0 || record.EndTime > cfg.Duration || !(record.EndTime > record.StartTime) {
+			return fmt.Errorf("record %d has invalid time bounds", i)
+		}
+		expected := min(cfg.TimeStep, cfg.Duration-record.StartTime)
+		if !withinTimeTolerance(record.EndTime-record.StartTime, expected) {
+			return fmt.Errorf("record %d does not span one simulation step", i)
+		}
+		if havePrevious {
+			switch {
+			case record.StartTime < previousStart:
+				return fmt.Errorf("record %d is not ordered by time", i)
+			case record.StartTime == previousStart:
+				if record.EndTime != previousEnd || record.ID != previousID+1 {
+					return fmt.Errorf("record %d has inconsistent interval bounds or ID order", i)
+				}
+				if record.OverridingIdentity < previousOver ||
+					record.OverridingIdentity == previousOver && record.DowngoingIdentity < previousDown {
+					return fmt.Errorf("record %d is not ordered by stable participant identities", i)
+				}
+			default:
+				if record.ID != 0 {
+					return fmt.Errorf("record %d does not start its interval IDs at 0", i)
+				}
+			}
+		} else if record.ID != 0 {
+			return errors.New("first record does not start interval IDs at 0")
+		}
+		previousStart, previousEnd, previousID = record.StartTime, record.EndTime, record.ID
+		previousOver, previousDown, havePrevious = record.OverridingIdentity, record.DowngoingIdentity, true
+		active := stepIdentities[[2]float64{record.StartTime, record.EndTime}]
+		if !active[record.OverridingIdentity] || !active[record.DowngoingIdentity] {
+			return fmt.Errorf("record %d participants do not both have matching PMOT intervals", i)
+		}
+		if len(record.Vertices) == 0 || uint64(len(record.Vertices)) > math.MaxUint32 {
+			return fmt.Errorf("record %d has no vertices or too many vertices", i)
+		}
+		if record.Closed && len(record.Vertices) < 3 {
+			return fmt.Errorf("record %d is closed with fewer than 3 vertices", i)
+		}
+		if record.Closed && record.Vertices[0].Position == record.Vertices[len(record.Vertices)-1].Position {
+			return fmt.Errorf("record %d repeats its first vertex to close the path", i)
+		}
+		for j, vertex := range record.Vertices {
+			if vertex.Flags & ^(SubductionFrontNormalAvailable|SubductionFrontTangentAvailable) != 0 {
+				return fmt.Errorf("record %d vertex %d has unknown flags", i, j)
+			}
+			if !finite(vertex.NormalSpeed) || !finite(vertex.TangentialSpeed) {
+				return fmt.Errorf("record %d vertex %d has a non-finite speed", i, j)
+			}
+			positionLength, ok := vectorLength(vertex.Position)
+			if !ok || math.Abs(positionLength-1) > 1e-12 {
+				return fmt.Errorf("record %d vertex %d position is not a unit vector", i, j)
+			}
+			normalOK := vertex.Flags&SubductionFrontNormalAvailable != 0
+			tangentOK := vertex.Flags&SubductionFrontTangentAvailable != 0
+			if normalOK && !tangentOK {
+				return fmt.Errorf("record %d vertex %d has a normal without a tangent", i, j)
+			}
+			if !normalOK && (vertex.Normal != [3]float64{} || vertex.NormalSpeed != 0) {
+				return fmt.Errorf("record %d vertex %d has unavailable normal data that is not zero", i, j)
+			}
+			if !tangentOK && (vertex.Tangent != [3]float64{} || vertex.TangentialSpeed != 0) {
+				return fmt.Errorf("record %d vertex %d has unavailable tangent data that is not zero", i, j)
+			}
+			if tangentOK {
+				length, ok := vectorLength(vertex.Tangent)
+				if !ok || math.Abs(length-1) > 1e-12 || math.Abs(dot(vertex.Position, vertex.Tangent)) > 1e-10 {
+					return fmt.Errorf("record %d vertex %d tangent is not a unit tangent vector", i, j)
+				}
+			}
+			if normalOK {
+				length, ok := vectorLength(vertex.Normal)
+				positionDot := dot(vertex.Position, vertex.Normal)
+				tangentDot := dot(vertex.Normal, vertex.Tangent)
+				if !ok || math.Abs(length-1) > 1e-12 {
+					return fmt.Errorf("record %d vertex %d normal length %.17g is not 1", i, j, length)
+				}
+				if math.Abs(positionDot) > 1e-10 {
+					return fmt.Errorf("record %d vertex %d normal-position dot %.17g exceeds tolerance", i, j, positionDot)
+				}
+				if math.Abs(tangentDot) > 1e-10 {
+					return fmt.Errorf("record %d vertex %d normal-tangent dot %.17g exceeds tolerance", i, j, tangentDot)
+				}
+			}
+			limit := 2 * cfg.MaxPlateSpeed * (1 + 1e-12)
+			if math.Abs(vertex.NormalSpeed) > limit || math.Abs(vertex.TangentialSpeed) > limit {
+				return fmt.Errorf("record %d vertex %d speed exceeds 2 × Config.MaxPlateSpeed", i, j)
+			}
+		}
+	}
+	return nil
+}
+
+func vectorLength(v [3]float64) (float64, bool) {
+	length2 := 0.0
+	for _, x := range v {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0, false
+		}
+		length2 += x * x
+	}
+	if math.IsNaN(length2) || math.IsInf(length2, 0) {
+		return 0, false
+	}
+	return math.Sqrt(length2), true
 }
 
 func checkPlateMotionHistory(history []PlateMotionInterval, lineage *PlateLineage, cfg Config) error {
@@ -1356,7 +1611,7 @@ func Read(r io.Reader) (*World, error) {
 	}
 
 	world := &World{}
-	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, haveMotionHistory, havePaths, haveBoundaryKinematics bool
+	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, haveMotionHistory, haveSubductionHistory, havePaths, haveBoundaryKinematics bool
 	names := map[string]bool{}
 	for index := 0; ; index++ {
 		what := fmt.Sprintf("section %d", index)
@@ -1507,6 +1762,19 @@ func Read(r io.Reader) (*World, error) {
 				return nil, corrupt("%s: %v", what, err)
 			}
 
+		case kindSubduction:
+			if haveSubductionHistory {
+				return nil, corrupt("%s: more than one SFRN section", what)
+			}
+			if !haveSamples {
+				return nil, corrupt("%s: SFRN comes before SMPL", what)
+			}
+			haveSubductionHistory = true
+			world.SubductionFrontHistory, err = decodeSubductionFrontHistory(payload)
+			if err != nil {
+				return nil, corrupt("%s: %v", what, err)
+			}
+
 		case kindPaths:
 			if havePaths {
 				return nil, corrupt("%s: more than one PATH section", what)
@@ -1564,6 +1832,9 @@ func Read(r io.Reader) (*World, error) {
 			}
 			if err := checkPlateMotionHistory(world.PlateMotionHistory, world.PlateLineage, world.Config); err != nil {
 				return nil, corrupt("PMOT: %v", err)
+			}
+			if err := checkSubductionFrontHistory(world.SubductionFrontHistory, world.PlateLineage, world.PlateMotionHistory, world.Config); err != nil {
+				return nil, corrupt("SFRN: %v", err)
 			}
 			if err := checkPaths(world.Junctions, world.Paths); err != nil {
 				return nil, corrupt("PATH: %v", err)
