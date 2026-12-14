@@ -16,6 +16,15 @@ import (
 // representation, not the paper's §6 tracking of moving boundary
 // triangles: paths describe only the final sample labels and elevation.
 func derivePaths(ctx context.Context, positions [][3]float64, triangles [][3]int32, plate []int32, elevation []float64) ([]PathJunction, []Path, error) {
+	junctions, paths, _, err := derivePathsWithNormals(ctx, positions, triangles, plate, elevation)
+	return junctions, paths, err
+}
+
+// derivePathsWithNormals also returns one A-to-B mesh-side direction for
+// each control of each path. The path geometry is still the final-mesh
+// contour described by §6; these side directions are derived from final
+// plate labels, not from elevation or from event-time boundary tracking.
+func derivePathsWithNormals(ctx context.Context, positions [][3]float64, triangles [][3]int32, plate []int32, elevation []float64) ([]PathJunction, []Path, [][][3]float64, error) {
 	nets := make(map[networkKey]*pathGraph)
 	graph := func(key networkKey) *pathGraph {
 		g := nets[key]
@@ -29,7 +38,7 @@ func derivePaths(ctx context.Context, positions [][3]float64, triangles [][3]int
 	for triIndex, tri := range triangles {
 		if triIndex&4095 == 0 {
 			if err := ctx.Err(); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 		}
 		ids := [3]int{int(tri[0]), int(tri[1]), int(tri[2])}
@@ -48,7 +57,11 @@ func derivePaths(ctx context.Context, positions [][3]float64, triangles [][3]int
 				next := (edge + 1) % 3
 				if labels[edge] != labels[next] {
 					key, p := edgeNode(ids[edge], ids[next], positions)
-					graph(networkKey{kind: PathPlateBoundary, a: unique[0], b: unique[1]}).addNode(key, p)
+					a, b := ids[edge], ids[next]
+					if labels[edge] == unique[1] {
+						a, b = b, a
+					}
+					graph(networkKey{kind: PathPlateBoundary, a: unique[0], b: unique[1]}).addBoundaryNode(key, p, positions[a], positions[b])
 					crossings = append(crossings, key)
 				}
 			}
@@ -66,8 +79,20 @@ func derivePaths(ctx context.Context, positions [][3]float64, triangles [][3]int
 				}
 				key, p := edgeNode(ids[edge], ids[next], positions)
 				g := graph(networkKey{kind: PathPlateBoundary, a: a, b: b})
-				g.addNode(key, p)
-				g.addNode(center, centerPosition)
+				from, to := ids[edge], ids[next]
+				if labels[edge] == b {
+					from, to = to, from
+				}
+				g.addBoundaryNode(key, p, positions[from], positions[to])
+				sampleA, sampleB := -1, -1
+				for corner, label := range labels {
+					if label == a {
+						sampleA = ids[corner]
+					} else if label == b {
+						sampleB = ids[corner]
+					}
+				}
+				g.addBoundaryNode(center, centerPosition, positions[sampleA], positions[sampleB])
 				g.addEdge(key, center)
 			}
 		}
@@ -122,6 +147,7 @@ func derivePaths(ctx context.Context, positions [][3]float64, triangles [][3]int
 	}
 
 	var paths []Path
+	var pathNormals [][][3]float64
 	for _, key := range keys {
 		g := nets[key]
 		nodes := make([]nodeKey, 0, len(g.adjacent))
@@ -141,7 +167,9 @@ func derivePaths(ctx context.Context, positions [][3]float64, triangles [][3]int
 					continue
 				}
 				sequence := g.walk(node, next, false)
-				paths = append(paths, makePathForGraph(key, sequence, false, junctionIDs, g))
+				path, normals := makePathForGraph(key, sequence, false, junctionIDs, g)
+				paths = append(paths, path)
+				pathNormals = append(pathNormals, normals)
 			}
 		}
 		for _, node := range nodes {
@@ -150,7 +178,9 @@ func derivePaths(ctx context.Context, positions [][3]float64, triangles [][3]int
 					continue
 				}
 				sequence := g.walk(node, next, true)
-				paths = append(paths, makePathForGraph(key, sequence, true, junctionIDs, g))
+				path, normals := makePathForGraph(key, sequence, true, junctionIDs, g)
+				paths = append(paths, path)
+				pathNormals = append(pathNormals, normals)
 			}
 		}
 	}
@@ -160,7 +190,7 @@ func derivePaths(ctx context.Context, positions [][3]float64, triangles [][3]int
 	if junctions == nil {
 		junctions = make([]PathJunction, 0)
 	}
-	return junctions, paths, nil
+	return junctions, paths, pathNormals, nil
 }
 
 type networkKey struct {
@@ -185,9 +215,11 @@ type junctionKey struct {
 }
 
 type pathGraph struct {
-	nodes    map[nodeKey][3]float64
-	adjacent map[nodeKey]map[nodeKey]struct{}
-	visited  map[edgeKey]bool
+	nodes        map[nodeKey][3]float64
+	adjacent     map[nodeKey]map[nodeKey]struct{}
+	normalSums   map[nodeKey][3]float64
+	normalCounts map[nodeKey]int
+	visited      map[edgeKey]bool
 }
 
 type edgeKey struct{ a, b nodeKey }
@@ -199,6 +231,31 @@ func (g *pathGraph) addNode(key nodeKey, p [3]float64) {
 	if g.adjacent[key] == nil {
 		g.adjacent[key] = make(map[nodeKey]struct{})
 	}
+}
+
+// addBoundaryNode records a tangent-plane vector pointing from the lower
+// plate label's side to the higher label's side. The input positions are
+// unit sample positions and are ordered by their plate labels.
+func (g *pathGraph) addBoundaryNode(key nodeKey, p, fromA, toB [3]float64) {
+	g.addNode(key, p)
+	a, b := sphereLog(p, fromA), sphereLog(p, toB)
+	side := sub(b, a)
+	if !finiteVec(side) || dot(side, side) < 1e-28 {
+		return
+	}
+	if g.normalSums == nil {
+		g.normalSums = make(map[nodeKey][3]float64)
+		g.normalCounts = make(map[nodeKey]int)
+	}
+	g.normalSums[key] = add(g.normalSums[key], side)
+	g.normalCounts[key]++
+}
+
+func (g *pathGraph) boundaryNormal(key nodeKey) [3]float64 {
+	if g.normalCounts[key] == 0 {
+		return [3]float64{}
+	}
+	return normalize(g.normalSums[key])
 }
 
 func (g *pathGraph) addEdge(a, b nodeKey) {
@@ -254,7 +311,7 @@ func (g *pathGraph) walk(start, next nodeKey, cycle bool) []nodeKey {
 	}
 }
 
-func makePathForGraph(key networkKey, sequence []nodeKey, closed bool, junctionIDs map[junctionKey]int32, g *pathGraph) Path {
+func makePathForGraph(key networkKey, sequence []nodeKey, closed bool, junctionIDs map[junctionKey]int32, g *pathGraph) (Path, [][3]float64) {
 	path := Path{
 		Kind:          key.kind,
 		PlateA:        key.a,
@@ -290,7 +347,13 @@ func makePathForGraph(key networkKey, sequence []nodeKey, closed bool, junctionI
 		}
 		path.Controls[i].Tangent = tangent
 	}
-	return path
+	normals := make([][3]float64, len(sequence))
+	if key.kind == PathPlateBoundary {
+		for i, node := range sequence {
+			normals[i] = g.boundaryNormal(node)
+		}
+	}
+	return path, normals
 }
 
 func edgeNode(i, j int, positions [][3]float64) (nodeKey, [3]float64) {
@@ -380,4 +443,13 @@ func scale(v [3]float64, s float64) [3]float64 {
 
 func dot(a, b [3]float64) float64 {
 	return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+}
+
+func finiteVec(v [3]float64) bool {
+	for _, x := range v {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return false
+		}
+	}
+	return true
 }

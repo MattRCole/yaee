@@ -72,6 +72,9 @@ func TestRoundTripGenerated(t *testing.T) {
 	if w.Paths == nil || w.Junctions == nil {
 		t.Fatal("Generate did not provide path data")
 	}
+	if w.BoundaryKinematics == nil {
+		t.Fatal("Generate did not provide boundary kinematics")
+	}
 	data := encode(t, w)
 	got, err := yaee.Read(bytes.NewReader(data))
 	if err != nil {
@@ -100,6 +103,13 @@ func TestRoundTripGenerated(t *testing.T) {
 			pathPayload += 24 + 48*len(path.Controls)
 		}
 		want += 16 + pathPayload
+	}
+	if w.BoundaryKinematics != nil {
+		payload := 4
+		for _, record := range w.BoundaryKinematics {
+			payload += 8 + 89*len(record.Samples)
+		}
+		want += 16 + payload
 	}
 	for _, a := range w.Attributes {
 		want += 16 + 4 + len(a.Name) + len(a.Unit) + a.Type.Size()*a.Components*2000
@@ -397,6 +407,9 @@ func TestReadCorrupt(t *testing.T) {
 		{"duplicate PLAT", join(header, meta, samples, tris, plat, plat, end)},
 		{"COLL before SMPL", join(header, meta, collision, samples, tris, end)},
 		{"duplicate COLL", join(header, meta, samples, tris, collision, collision, end)},
+		{"BKIN before SMPL", join(header, meta, section("BKIN", le.AppendUint32(nil, 0)), samples, tris, end)},
+		{"duplicate BKIN", join(header, meta, samples, tris, section("BKIN", le.AppendUint32(nil, 0)), section("BKIN", le.AppendUint32(nil, 0)), end)},
+		{"BKIN truncated count", join(header, meta, samples, tris, section("BKIN", []byte{1, 0}), end)},
 		{"COLL zero events", join(header, meta, samples, tris, section("COLL", le.AppendUint32(nil, 0)), end)},
 		{"COLL truncated event", join(header, meta, samples, tris, section("COLL", le.AppendUint32(nil, 1)), end)},
 		{"ATTR empty", join(header, meta, samples, tris, section("ATTR", nil), end)},
@@ -696,6 +709,37 @@ func annotate(t testing.TB, data []byte) string {
 				lazy(8, func(b []byte) string {
 					return fmt.Sprintf("plate %d angular speed = %s rad/My", i, float(math.Float64frombits(le.Uint64(b))))
 				})
+			}
+		case "BKIN":
+			records := int(le.Uint32(lazy(4, func(b []byte) string {
+				return fmt.Sprintf("R = %d boundary-path records", le.Uint32(b))
+			})))
+			for i := range records {
+				pathIndex := le.Uint32(lazy(4, func(b []byte) string {
+					return fmt.Sprintf("record %d PATH index = %d", i, le.Uint32(b))
+				}))
+				samples := int(le.Uint32(lazy(4, func(b []byte) string {
+					return fmt.Sprintf("record %d has %d control samples", i, le.Uint32(b))
+				})))
+				for j := range samples {
+					for _, vector := range []string{"position", "normal", "tangent"} {
+						for _, axis := range "xyz" {
+							lazy(8, func(b []byte) string {
+								return fmt.Sprintf("PATH %d control %d %s %c = %s", pathIndex, j, vector, axis,
+									float(math.Float64frombits(le.Uint64(b))))
+							})
+						}
+					}
+					lazy(8, func(b []byte) string {
+						return fmt.Sprintf("PATH %d control %d normal speed = %s km/My", pathIndex, j, float(math.Float64frombits(le.Uint64(b))))
+					})
+					lazy(8, func(b []byte) string {
+						return fmt.Sprintf("PATH %d control %d tangential speed = %s km/My", pathIndex, j, float(math.Float64frombits(le.Uint64(b))))
+					})
+					lazy(1, func(b []byte) string {
+						return fmt.Sprintf("PATH %d control %d availability flags = %02x", pathIndex, j, b[0])
+					})
+				}
 			}
 		case "ATTR":
 			l := int(lazy(1, func(b []byte) string { return fmt.Sprintf("name length = %d", b[0]) })[0])

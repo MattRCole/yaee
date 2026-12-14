@@ -316,10 +316,12 @@ func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 		}
 	}
 	var err error
-	w.Junctions, w.Paths, err = derivePaths(ctx, w.Positions, w.Triangles, mw.Plate, mw.Elevation)
+	var meshNormals [][][3]float64
+	w.Junctions, w.Paths, meshNormals, err = derivePathsWithNormals(ctx, w.Positions, w.Triangles, mw.Plate, mw.Elevation)
 	if err != nil {
 		return nil, err
 	}
+	w.BoundaryKinematics = deriveBoundaryKinematics(w.Paths, meshNormals, w.PlateMotions, cfg.Radius)
 	return w, nil
 }
 

@@ -68,7 +68,7 @@ It is what `zlib.crc32` returns in Python, `crc32.ChecksumIEEE` in Go, and `java
 
 ### Section kinds and their order
 
-A version 1.4.0 file written by `Generate` has these sections, in this order:
+A version 1.6.0 file written by `Generate` has these sections, in this order:
 
 | Order | Kind | Hexadecimal | Count | Payload |
 |-------|------|-------------|-------|---------|
@@ -78,8 +78,9 @@ A version 1.4.0 file written by `Generate` has these sections, in this order:
 | 4 | `PLAT` | `50 4c 41 54` | 0 or 1 | Final motion of each tectonic plate |
 | 5 | `COLL` | `43 4f 4c 4c` | 0 or 1 | Historical continental collision records |
 | 6 | `PATH` | `50 41 54 48` | 0 or 1 | Final plate-boundary and shoreline splines |
-| 7 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
-| 8 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
+| 7 | `BKIN` | `42 4b 49 4e` | 0 or 1 | Final relative kinematics at boundary PATH controls |
+| 8 | `ATTR` | `41 54 54 52` | 0 or more | One per-sample attribute each |
+| 9 | `END ` | `45 4e 44 20` | 1 | Empty. The fourth character is a space |
 
 A later version of the library may add sections of other kinds, anywhere between the header and `END `, without changing the format version.
 A reader must skip a section whose kind it does not know; see "Reading a file".
@@ -88,6 +89,8 @@ Files written before library version 1.2.0 do not have `PLAT`.
 `Write` omits `COLL` when `World.CollisionHistory` is empty; `Generate` supplies it only when at least one terrane was accreted in a collision.
 `Write` omits `PATH` when `World.Paths` is nil; `Generate` always supplies it, including when there are no boundary or shoreline paths.
 When `World.Paths` is non-nil, `World.Junctions` must also be non-nil; either slice may be empty.
+`Write` omits `BKIN` when `World.BoundaryKinematics` is nil; `Generate` always supplies it, including when there are no boundary paths.
+Files written before library version 1.6.0 do not have `BKIN`.
 
 ### Reading a file
 
@@ -101,6 +104,7 @@ This is what the library's reader does. A reader that follows it accepts every f
    - `PLAT`: corrupt if no `SMPL` section has been read, if a second `PLAT` section has been read, if P is 0 or greater than N, or if the payload length is not exactly 4 + 32 × P.
    - `COLL`: corrupt if no `SMPL` section has been read, if a second `COLL` section has been read, or if its payload is invalid as specified below.
    - `PATH`: corrupt if no `SMPL` section has been read, if a second `PATH` section has been read, or if its payload is invalid as specified below.
+   - `BKIN`: corrupt if no `SMPL` section has been read, if a second `BKIN` section has been read, or if its payload is invalid as specified below.
    - `TRIS` and `ATTR`: corrupt if no `SMPL` section has been read, because N is not known.
    - `ATTR`: corrupt if A is 0, C is 0, the name or the unit is not valid UTF-8, or an earlier `ATTR` section had the same name. These are checked before the element type, so they apply to an attribute that is then skipped. If the element type code is known, the payload length must be exactly as `ATTR` states.
    - `END `: corrupt if L is not 0, or if `META`, `SMPL`, or `TRIS` has not been read. Otherwise the file is complete: stop, and read nothing after the section's checksum. Bytes that follow are not part of the file.
@@ -109,7 +113,7 @@ This is what the library's reader does. A reader that follows it accepts every f
 
 The reader enforces no order of sections beyond step 4. It accepts `META` after `SMPL`, and an `ATTR` section before `TRIS`.
 
-The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PATH geometry and topology rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that plate motion entries correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
+The reader checks the lengths that each payload's layout states, that every triangle corner is less than N, and the PATH and BKIN geometry and association rules above. It does not check the other properties this document states of the contents: that positions have length 1 and decreasing z, that the triangles are the Delaunay triangulation, that plate axes have length 1, that plate motion entries correspond to every plate attribute value, that values are within their ranges, or which attributes are present. Those are properties of what the library writes. A reader may rely on them for a file the library wrote, and need not verify them.
 
 In `META`, the reader accepts any JSON object that has the members `library_version` and `config`, with any whitespace and member order. It ignores members it does not know, and of two members with the same name it keeps the last. It does not check the members of `config` against their ranges.
 
@@ -315,6 +319,54 @@ These are deterministic contours of the final sample data over `TRIS`, not new t
 
 The construction is a final-mesh contour extraction and departs from §6's boundary tracking, which tracks moving boundary triangles to detect collisions during simulation. It does not record event-time plate boundaries. Historical collision sutures are also omitted: the recorded collision influence is a diffuse uplift footprint, not a connected front. Reliable sutures require storing event-time contact segments with their connected mesh topology (and the participating terrane/contact labels) before resampling changes the sample-space boundary.
 
+### `BKIN`
+
+`BKIN` contains the final relative kinematics for every kind-1 boundary in `PATH`. It contains no shoreline samples. It is an endpoint snapshot derived from the matching `PATH` plate pair and `PLAT` rotations; it is not an event-time boundary history, fault trace, suture, mountain range, validation of geology, or sub-grid geological detail.
+
+The payload is a `u32` record count R, followed by R variable-length records:
+
+| Offset | Width | Type | Field | Meaning |
+|--------|-------|------|-------|---------|
+| 0 | 4 | `u32` | R | Number of boundary-path records |
+| 4 + preceding records | 8 | fields below | record | One for each kind-1 PATH, in ascending PATH index |
+| record + 0 | 4 | `u32` | path index | Index in PATH, whose path kind is 1 |
+| record + 4 | 4 | `u32` | S | Number of samples; exactly the PATH control count |
+| sample + 0 | 24 | `f64` × 3 | position | Unit vector (x, y, z), exactly the matching PATH control position |
+| sample + 24 | 24 | `f64` × 3 | normal | Unit cross-boundary tangent from PlateA toward PlateB, or zero when unavailable |
+| sample + 48 | 24 | `f64` × 3 | tangent | Unit path tangent in increasing control order, or zero when unavailable |
+| sample + 72 | 8 | `f64` | normal speed | Signed cross-boundary relative speed, in km/My; −2 × `max_plate_speed_km_per_my` to +2 × that value; zero when unavailable |
+| sample + 80 | 8 | `f64` | tangential speed | Signed along-boundary relative speed, in km/My; −2 × `max_plate_speed_km_per_my` to +2 × that value; zero when unavailable |
+| sample + 88 | 1 | `u8` | flags | Bit 0: normal and normal speed available; bit 1: tangent and tangential speed available; bits 2–7 are zero |
+
+Each sample is exactly 89 bytes. Each record is exactly `8 + 89 × S` bytes. The entire payload length is exactly `4 + Σ(8 + 89 × S)` over the R records. All values use the file's little-endian encoding. R is exactly the number of kind-1 paths in PATH; records are in ascending PATH index and each record's S equals its path's control count. A record exists even when every local frame is unavailable. With no boundary paths, R is zero.
+
+All positions and frame vectors use the axes and unit-sphere convention of `SMPL`. Frame vectors are tangent to the sphere at `position`; when both are available, normal and tangent are mutually perpendicular. Unavailable vectors and their speed components are exactly zero. A reader must not infer zero speed from an unavailable component; check its flag.
+
+For unit position **p**, radius r km, and PLAT record k with unit axis **a** and non-negative angular speed ω radians/My, its local velocity is:
+
+```text
+v_k = r × ω × (**a** × **p**)                 km/My
+v_rel = v_PlateB − v_PlateA                  km/My
+normal_speed = v_rel · normal                km/My
+tangential_speed = v_rel · tangent           km/My
+```
+
+Example: at **p** = (0, 0, 1), let PlateA be stationary, let PlateB have axis **a** = (1, 0, 0) and ω = 1 rad/My, and let r = 2 km. Then **v**rel = (0, −2, 0) km/My. With normal = (0, 1, 0) and tangent = (1, 0, 0), normal speed is −2 km/My (convergence) and tangential speed is 0. The simple perpendicular trend cue is the unoriented line ±(**p** × normal) = ±(−1, 0, 0).
+
+PATH stores the plate pair as `PlateA < PlateB`, so the normal always points from the lower-numbered plate's side toward the higher-numbered plate's side. Positive normal speed means divergence; negative means convergence; zero means no relative motion across the normal. Positive tangential speed means PlateB moves relative to PlateA in the increasing-control-order direction. Reversing PATH traversal reverses tangent and tangential-speed signs, but does not reverse normal or normal-speed signs. Plate-pair ordering and PATH traversal are deterministic as specified above.
+
+The two signed components permit component-based labels without another geometry pass: negative normal speed is convergent, positive is divergent, and zero has no normal component. A purely lateral sample has zero normal speed and non-zero tangential speed. A sample is oblique when both components are non-zero. For a local “mostly lateral” versus “mostly normal” comparison, compare `abs(tangential_speed)` with `abs(normal_speed)`; the greater component dominates, and equality is balanced oblique motion. YAEE imposes no additional category threshold.
+
+There is one output sample at each stored PATH spline control, in control order. No points are added between controls. These locations inherit the native mesh-derived PATH sampling density and do not claim finer spatial resolution. For an open path, increasing order is the first control to the last. For a closed path, it follows the stored order and wraps from the final control to the first.
+
+The normal direction comes from the tangent-plane direction between final mesh samples labelled PlateA and PlateB at the corresponding boundary node, projected perpendicular to the spline tangent. At a triple junction this is evaluated independently for each PATH plate pair. If this local A-to-B direction or the spline tangent is degenerate, the normal flag is clear and normal and normal speed are zero. If the path tangent is degenerate, its flag is clear and tangent and tangential speed are zero. Non-finite calculations are unavailable, never NaN or infinity. Zero or identical plate motion gives available zero speeds wherever the frame is valid. A file without PLAT can omit BKIN; if BKIN is present, each referenced boundary must have matching PLAT records.
+
+#### Using the cue for a stylized buckle/fold generator
+
+When `normal speed` is negative and the normal is available, `normal` is a local shortening axis: the relative motion of PlateB toward PlateA is along `−normal`. The sign and PlateA/PlateB side convention let a client retain which side is which; the shortening axis itself can be treated as unoriented. Under a deliberately simple orthogonal-shortening heuristic, an approximate fold-axis/crest trend is the unoriented tangent line `±normalize(position × normal)`, which is perpendicular to the shortening axis on the sphere. The stored PATH tangent provides a second direction check for the local boundary.
+
+This is only a final kinematic cue for a client to decide whether and how to place its own stylized features. YAEE does not emit folds, buckle locations, fold wavelengths, amplitudes, or actual geological features. The snapshot does not contain strain accumulation, material properties, crustal strength, lithology-specific response, event-time boundary migration, or a buckling model. A client must not treat a convergent cue as proof that a fold exists.
+
 ### `ATTR`
 
 Each `ATTR` section holds one attribute: one named kind of data, with a value for every sample.
@@ -361,6 +413,7 @@ Library version 1.0.0 wrote the same attributes, with the same values for the sa
 Library version 1.2.0 adds the `PLAT` section; it does not change these attributes.
 Library version 1.3.0 adds the optional `COLL` section; it does not change these attributes.
 Library version 1.4.0 adds the optional `PATH` section; it does not change these attributes.
+Library version 1.6.0 adds the optional `BKIN` section; it does not change these attributes.
 
 | Name | Element type | Components | Unit | Range | Meaning |
 |------|--------------|------------|------|-------|---------|
@@ -558,8 +611,8 @@ Consequences a reader may rely on:
 
 ## Size
 
-For N samples and P plates the file written by `Generate` is 12 + (16 + J_META) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J_META is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute, plus 16 + 4 + Σ(92 + 36 × S) bytes if `COLL` is present, plus 16 + 8 + 24 × J_PATH + Σ(24 + 48 × C_path) bytes if `PATH` is present, where J_PATH is its junction count and each path has C_path controls.
-The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; version 1.4.0 adds `PATH`. Their sizes are given by the formula above.
+For N samples and P plates the file written by `Generate` is 12 + (16 + J_META) + (20 + 24 × N) + (20 + 12 × (2 × N − 4)) + (20 + 32 × P) + 16 bytes, where J_META is the length of the `META` JSON, plus 16 + 4 + A + U + S × C × N for each attribute, plus 16 + 4 + Σ(92 + 36 × S) bytes if `COLL` is present, plus 16 + 8 + 24 × J_PATH + Σ(24 + 48 × C_path) bytes if `PATH` is present, plus 16 + 4 + Σ(8 + 89 × C_boundary) bytes if `BKIN` is present, where J_PATH is its junction count, each PATH has C_path controls, and each boundary PATH has C_boundary controls.
+The default world has N = 942,059. With library version 1.2.0, its size is 134,715,714 + 32 × P bytes, where P is the plate count in that world. Version 1.3.0 adds `COLL` when collision history exists; version 1.4.0 adds `PATH`; version 1.6.0 adds `BKIN`. Their sizes are given by the formula above.
 
 ## Example
 

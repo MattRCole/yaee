@@ -70,6 +70,12 @@ type World struct {
 	// shoreline. It is nil when the world has no PATH section; Generate
 	// always provides path data, even when the list is empty.
 	Paths []Path
+
+	// BoundaryKinematics contains final relative-velocity samples for
+	// boundary paths, in ascending PATH index order. It is nil when the
+	// datafile has no BKIN section. Generate supplies a non-nil slice,
+	// including an empty slice when there are no boundary paths.
+	BoundaryKinematics []BoundaryPathKinematics
 }
 
 // PathJunction is a shared endpoint where paths meet. Position is a unit
@@ -120,6 +126,58 @@ type SplineControl struct {
 	Position [3]float64
 	Tangent  [3]float64
 }
+
+// BoundaryPathKinematics associates control-point kinematics directly
+// with one boundary path in World.Paths.
+type BoundaryPathKinematics struct {
+	// PathIndex is the index in World.Paths. The referenced path is a
+	// PathPlateBoundary, and its PlateA and PlateB identify the motion
+	// records used to calculate the samples.
+	PathIndex uint32
+
+	// Samples contains one record per control in the referenced PATH, in
+	// control order. Each location is the corresponding spline control
+	// position, not a resampled point on the spline.
+	Samples []BoundaryKinematicSample
+}
+
+// BoundaryKinematicSample is a final relative-velocity sample at a
+// boundary spline control point.
+type BoundaryKinematicSample struct {
+	// Position is the unit-vector location on the sphere.
+	Position [3]float64
+
+	// Normal is a unit tangent vector pointing from PlateA toward PlateB,
+	// or zero when BoundaryKinematicsNormalAvailable is not set.
+	Normal [3]float64
+
+	// Tangent is a unit tangent vector in increasing PATH control order,
+	// or zero when BoundaryKinematicsTangentAvailable is not set.
+	Tangent [3]float64
+
+	// NormalSpeed is the relative velocity's component along Normal, in
+	// km/My. Positive means divergence (B moving away from A); negative
+	// means convergence. In generated worlds its magnitude is at most
+	// 2 × World.Config.MaxPlateSpeed. It is zero when Normal is unavailable.
+	NormalSpeed float64
+
+	// TangentialSpeed is the relative velocity's component along Tangent,
+	// in km/My. Positive means PlateB moves relative to PlateA in the
+	// direction of increasing PATH control order. In generated worlds its
+	// magnitude is at most 2 × World.Config.MaxPlateSpeed. It is zero when
+	// Tangent is unavailable.
+	TangentialSpeed float64
+
+	// Flags states which local frame vectors and corresponding speed
+	// components are available.
+	Flags uint8
+}
+
+// Availability bits for BoundaryKinematicSample.Flags.
+const (
+	BoundaryKinematicsNormalAvailable  uint8 = 1 << 0
+	BoundaryKinematicsTangentAvailable uint8 = 1 << 1
+)
 
 // CollisionEvent records one continental terrane accreted in a collision.
 // Events are ordered by occurrence; they have no plate-number identity.

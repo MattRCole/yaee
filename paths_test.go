@@ -133,6 +133,48 @@ func TestDerivePathsTopologyAndDeterminism(t *testing.T) {
 	}
 }
 
+func TestBoundaryNormalUsesPlateLabelsForAtoBOrientation(t *testing.T) {
+	positions := [][3]float64{
+		{0, 0, 1},
+		{1, 0, 0},
+		{0, 1, 0},
+	}
+	triangles := [][3]int32{{0, 1, 2}}
+	plates := []int32{0, 1, 1}
+	elevation := []float64{-1, -1, -1}
+	_, paths, meshNormals, err := derivePathsWithNormals(context.Background(), positions, triangles, plates, elevation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 || paths[0].Kind != PathPlateBoundary || paths[0].PlateA != 0 || paths[0].PlateB != 1 {
+		t.Fatalf("paths = %+v; want one 0-to-1 boundary", paths)
+	}
+	motions := []PlateMotion{
+		{Axis: [3]float64{0, 0, 1}},
+		{Axis: [3]float64{0, 0, 1}},
+	}
+	kinematics := deriveBoundaryKinematics(paths, meshNormals, motions, 1)
+	for i, sample := range kinematics[0].Samples {
+		if sample.Flags != (BoundaryKinematicsNormalAvailable | BoundaryKinematicsTangentAvailable) {
+			t.Fatalf("control %d has flags %02b; want a complete frame", i, sample.Flags)
+		}
+		// At each edge midpoint, compare the emitted normal with the
+		// tangent-plane direction from the A sample toward the B sample.
+		bSample := -1
+		bestDot := math.Inf(-1)
+		for j := range positions {
+			if plates[j] == 1 && dot(sample.Position, positions[j]) > bestDot {
+				bSample = j
+				bestDot = dot(sample.Position, positions[j])
+			}
+		}
+		aToB := sub(sphereLog(sample.Position, positions[bSample]), sphereLog(sample.Position, positions[0]))
+		if dot(sample.Normal, aToB) <= 0 {
+			t.Errorf("control %d normal %v does not point from plate A toward plate B (%v)", i, sample.Normal, aToB)
+		}
+	}
+}
+
 func TestPathSectionRoundTripAndMalformed(t *testing.T) {
 	position := func(x, y, z float64) [3]float64 {
 		length := math.Sqrt(x*x + y*y + z*z)

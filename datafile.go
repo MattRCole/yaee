@@ -53,6 +53,7 @@ const (
 	kindPlateMotion = "PLAT"
 	kindCollision   = "COLL"
 	kindPaths       = "PATH"
+	kindBoundaryKin = "BKIN"
 	kindAttr        = "ATTR"
 	kindEnd         = "END "
 )
@@ -178,6 +179,15 @@ func Write(w io.Writer, world *World) error {
 	if world.Paths != nil {
 		payload := encodePaths(world.Junctions, world.Paths)
 		begin(kindPaths, len(payload))
+		buf = append(buf, payload...)
+		if err := end(); err != nil {
+			return err
+		}
+	}
+
+	if world.BoundaryKinematics != nil {
+		payload := encodeBoundaryKinematics(world.BoundaryKinematics)
+		begin(kindBoundaryKin, len(payload))
 		buf = append(buf, payload...)
 		if err := end(); err != nil {
 			return err
@@ -315,6 +325,9 @@ func (w *World) check() error {
 		return invalid("%s", err)
 	}
 	if err := checkPathPlateReferences(w.Attributes, w.Paths); err != nil {
+		return invalid("%s", err)
+	}
+	if err := checkBoundaryKinematics(w.BoundaryKinematics, w.Paths, w.PlateMotions); err != nil {
 		return invalid("%s", err)
 	}
 	return nil
@@ -492,6 +505,154 @@ func encodePaths(junctions []PathJunction, paths []Path) []byte {
 		}
 	}
 	return payload
+}
+
+// encodeBoundaryKinematics encodes the optional BKIN section.
+func encodeBoundaryKinematics(records []BoundaryPathKinematics) []byte {
+	le := binary.LittleEndian
+	payload := le.AppendUint32(nil, uint32(len(records)))
+	for _, record := range records {
+		payload = le.AppendUint32(payload, uint32(record.PathIndex))
+		payload = le.AppendUint32(payload, uint32(len(record.Samples)))
+		for _, sample := range record.Samples {
+			for _, v := range sample.Position {
+				payload = le.AppendUint64(payload, math.Float64bits(v))
+			}
+			for _, v := range sample.Normal {
+				payload = le.AppendUint64(payload, math.Float64bits(v))
+			}
+			for _, v := range sample.Tangent {
+				payload = le.AppendUint64(payload, math.Float64bits(v))
+			}
+			payload = le.AppendUint64(payload, math.Float64bits(sample.NormalSpeed))
+			payload = le.AppendUint64(payload, math.Float64bits(sample.TangentialSpeed))
+			payload = append(payload, sample.Flags)
+		}
+	}
+	return payload
+}
+
+// decodeBoundaryKinematics decodes the BKIN section payload. Each sample
+// has a fixed 89-byte record, so counts are checked before allocation.
+func decodeBoundaryKinematics(payload []byte) ([]BoundaryPathKinematics, error) {
+	const sampleSize = 89
+	le := binary.LittleEndian
+	if len(payload) < 4 {
+		return nil, errors.New("payload is too short for a record count")
+	}
+	count := uint64(le.Uint32(payload))
+	payload = payload[4:]
+	if count > uint64(len(payload))/8 {
+		return nil, errors.New("payload is too short for its record count")
+	}
+	records := make([]BoundaryPathKinematics, int(count))
+	for i := range records {
+		if len(payload) < 8 {
+			return nil, fmt.Errorf("record %d header is truncated", i)
+		}
+		pathIndex := le.Uint32(payload)
+		sampleCount := uint64(le.Uint32(payload[4:]))
+		payload = payload[8:]
+		if sampleCount > uint64(len(payload))/sampleSize {
+			return nil, fmt.Errorf("record %d payload is too short for its sample count", i)
+		}
+		record := BoundaryPathKinematics{
+			PathIndex: pathIndex,
+			Samples:   make([]BoundaryKinematicSample, int(sampleCount)),
+		}
+		for j := range record.Samples {
+			data := payload[:sampleSize]
+			sample := &record.Samples[j]
+			for k := range 3 {
+				sample.Position[k] = math.Float64frombits(le.Uint64(data[8*k:]))
+				sample.Normal[k] = math.Float64frombits(le.Uint64(data[24+8*k:]))
+				sample.Tangent[k] = math.Float64frombits(le.Uint64(data[48+8*k:]))
+			}
+			sample.NormalSpeed = math.Float64frombits(le.Uint64(data[72:]))
+			sample.TangentialSpeed = math.Float64frombits(le.Uint64(data[80:]))
+			sample.Flags = data[88]
+			payload = payload[sampleSize:]
+		}
+		records[i] = record
+	}
+	if len(payload) != 0 {
+		return nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
+	}
+	return records, nil
+}
+
+// checkBoundaryKinematics validates that BKIN records correspond one-to-one
+// with boundary paths and contain finite, well-formed local frames.
+func checkBoundaryKinematics(records []BoundaryPathKinematics, paths []Path, motions []PlateMotion) error {
+	if records == nil {
+		return nil
+	}
+	if paths == nil {
+		return errors.New("BKIN is present but PATH is absent")
+	}
+	recordIndex := 0
+	for pathIndex, path := range paths {
+		if path.Kind != PathPlateBoundary {
+			continue
+		}
+		if recordIndex >= len(records) {
+			return fmt.Errorf("boundary path %d has no BKIN record", pathIndex)
+		}
+		record := records[recordIndex]
+		if record.PathIndex != uint32(pathIndex) {
+			return fmt.Errorf("BKIN record %d refers to path %d; want boundary path %d", recordIndex, record.PathIndex, pathIndex)
+		}
+		if path.PlateA < 0 || path.PlateB < 0 ||
+			int(path.PlateA) >= len(motions) || int(path.PlateB) >= len(motions) {
+			return fmt.Errorf("boundary path %d has no matching PLAT motions", pathIndex)
+		}
+		if len(record.Samples) != len(path.Controls) {
+			return fmt.Errorf("BKIN record %d has %d samples for %d path controls", recordIndex, len(record.Samples), len(path.Controls))
+		}
+		for i, sample := range record.Samples {
+			if sample.Position != path.Controls[i].Position {
+				return fmt.Errorf("BKIN record %d sample %d location differs from its PATH control", recordIndex, i)
+			}
+			if sample.Flags&^(BoundaryKinematicsNormalAvailable|BoundaryKinematicsTangentAvailable) != 0 {
+				return fmt.Errorf("BKIN record %d sample %d has unknown flags", recordIndex, i)
+			}
+			if !finite(sample.NormalSpeed) || !finite(sample.TangentialSpeed) {
+				return fmt.Errorf("BKIN record %d sample %d has a non-finite speed", recordIndex, i)
+			}
+			normalOK := sample.Flags&BoundaryKinematicsNormalAvailable != 0
+			tangentOK := sample.Flags&BoundaryKinematicsTangentAvailable != 0
+			if normalOK && !tangentOK {
+				return fmt.Errorf("BKIN record %d sample %d has a normal without a tangent", recordIndex, i)
+			}
+			if !normalOK && (sample.Normal != [3]float64{} || sample.NormalSpeed != 0) {
+				return fmt.Errorf("BKIN record %d sample %d has unavailable normal data that is not zero", recordIndex, i)
+			}
+			if !tangentOK && (sample.Tangent != [3]float64{} || sample.TangentialSpeed != 0) {
+				return fmt.Errorf("BKIN record %d sample %d has unavailable tangent data that is not zero", recordIndex, i)
+			}
+			if tangentOK && (!unitVector(sample.Tangent) ||
+				math.Abs(dot(sample.Position, sample.Tangent)) > 1e-10) {
+				return fmt.Errorf("BKIN record %d sample %d tangent is not a unit tangent vector", recordIndex, i)
+			}
+			if normalOK && (!unitVector(sample.Normal) ||
+				math.Abs(dot(sample.Position, sample.Normal)) > 1e-10 ||
+				math.Abs(dot(sample.Normal, sample.Tangent)) > 1e-10) {
+				return fmt.Errorf("BKIN record %d sample %d normal is not a unit cross-boundary tangent", recordIndex, i)
+			}
+		}
+		recordIndex++
+	}
+	if recordIndex != len(records) {
+		return fmt.Errorf("BKIN has %d records for %d boundary paths", len(records), recordIndex)
+	}
+	return nil
+}
+
+func unitVector(v [3]float64) bool {
+	if !finiteVec(v) {
+		return false
+	}
+	return math.Abs(dot(v, v)-1) <= 1e-12
 }
 
 // decodePaths decodes the PATH section payload. Limits and geometric
@@ -744,7 +905,7 @@ func Read(r io.Reader) (*World, error) {
 	}
 
 	world := &World{}
-	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, havePaths bool
+	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, havePaths, haveBoundaryKinematics bool
 	names := map[string]bool{}
 	for index := 0; ; index++ {
 		what := fmt.Sprintf("section %d", index)
@@ -882,6 +1043,19 @@ func Read(r io.Reader) (*World, error) {
 				return nil, corrupt("%s: %v", what, err)
 			}
 
+		case kindBoundaryKin:
+			if haveBoundaryKinematics {
+				return nil, corrupt("%s: more than one BKIN section", what)
+			}
+			if !haveSamples {
+				return nil, corrupt("%s: BKIN comes before SMPL", what)
+			}
+			haveBoundaryKinematics = true
+			world.BoundaryKinematics, err = decodeBoundaryKinematics(payload)
+			if err != nil {
+				return nil, corrupt("%s: %v", what, err)
+			}
+
 		case kindAttr:
 			if !haveSamples {
 				return nil, corrupt("%s: ATTR comes before SMPL", what)
@@ -913,6 +1087,9 @@ func Read(r io.Reader) (*World, error) {
 			}
 			if err := checkPathPlateReferences(world.Attributes, world.Paths); err != nil {
 				return nil, corrupt("PATH: %v", err)
+			}
+			if err := checkBoundaryKinematics(world.BoundaryKinematics, world.Paths, world.PlateMotions); err != nil {
+				return nil, corrupt("BKIN: %v", err)
 			}
 			return world, nil
 
