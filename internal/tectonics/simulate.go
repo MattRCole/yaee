@@ -7,8 +7,10 @@ import (
 	"context"
 	"math"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/maloquacious/yaee/internal/model"
+	"github.com/maloquacious/yaee/internal/sphere"
 )
 
 // resampleDistance is the distance in km that the fastest sample of any
@@ -118,10 +120,13 @@ func simulate(ctx context.Context, w *model.World, rng *rand.Rand, distance floa
 
 func simulateWithCheckpoints(ctx context.Context, w *model.World, rng *rand.Rand, distance float64, checkpoints []int, onCheckpoint func(context.Context, *model.World, int, float64, bool) error) (resamplings int, err error) {
 	steps := Steps(w.Duration, w.TimeStep)
+	ensurePlateIdentities(w)
 	sub := NewSubduction(w)
+	w.PlateMotionHistory = make([]model.PlateMotionInterval, 0)
 	var moved float64   // km, since the last resampling
 	var elapsed float64 // My, since the last resampling
 	var time float64    // My, since simulation start
+	var frame uint32    // resampling frame of the mesh-relative plate rotations
 	nextCheckpoint := 0
 	for s := range steps {
 		if err := ctx.Err(); err != nil {
@@ -131,18 +136,23 @@ func simulateWithCheckpoints(ctx context.Context, w *model.World, rng *rand.Rand
 		if s == steps-1 {
 			dt = w.Duration - float64(steps-1)*w.TimeStep
 		}
+		start := time
+		motion := snapshotMotion(w)
 		moved += maxSpeed(w) * dt
 		elapsed += dt
 		time += dt
 		if err := sub.Step(ctx, w, dt); err != nil {
 			return resamplings, err
 		}
+		end := min(time, w.Duration)
+		recordMotionStep(w, motion, start, end, dt, frame)
 		collisions := sub.Pending()
 		rifts := DrawRifts(w, sub.areas, rng, dt)
 		if moved >= distance || len(collisions) > 0 || len(rifts) > 0 || s == steps-1 && moved > 0 {
 			if err := Resample(ctx, w, elapsed); err != nil {
 				return resamplings, err
 			}
+			frame++
 			sub.CollideAt(w, collisions, time)
 			for _, k := range rifts {
 				if _, err := RiftAt(ctx, w, sub.areas, k, rng, time); err != nil {
@@ -164,6 +174,46 @@ func simulateWithCheckpoints(ctx context.Context, w *model.World, rng *rand.Rand
 		}
 	}
 	return resamplings, nil
+}
+
+type plateMotionState struct {
+	identity uint64
+	axis     sphere.Vec
+	speed    float64
+}
+
+func snapshotMotion(w *model.World) []plateMotionState {
+	state := make([]plateMotionState, w.NumPlates)
+	for k := range w.NumPlates {
+		state[k] = plateMotionState{
+			identity: w.PlateIdentity[k],
+			axis:     w.PlateAxis[k],
+			speed:    w.PlateSpeed[k],
+		}
+	}
+	slices.SortFunc(state, func(a, b plateMotionState) int {
+		if a.identity < b.identity {
+			return -1
+		}
+		if a.identity > b.identity {
+			return 1
+		}
+		return 0
+	})
+	return state
+}
+
+func recordMotionStep(w *model.World, state []plateMotionState, start, end, dt float64, frame uint32) {
+	for _, motion := range state {
+		rotation := sphere.NewRotation(motion.axis, motion.speed*dt).Quaternion()
+		w.PlateMotionHistory = append(w.PlateMotionHistory, model.PlateMotionInterval{
+			PlateIdentity: motion.identity,
+			StartTime:     start,
+			EndTime:       end,
+			Frame:         frame,
+			Rotation:      rotation,
+		})
+	}
 }
 
 // FinalizeCheckpoint gives a private simulation branch the final

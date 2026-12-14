@@ -49,3 +49,8 @@ func (r Rotation) Then(s Rotation) Rotation {
 
 // Inverse returns the rotation that undoes r.
 func (r Rotation) Inverse() Rotation { return Rotation{w: r.w, v: r.v.Scale(-1)} }
+
+// Quaternion returns the active rotation quaternion as (w, x, y, z).
+func (r Rotation) Quaternion() [4]float64 {
+	return [4]float64{r.w, r.v.X, r.v.Y, r.v.Z}
+}

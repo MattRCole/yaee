@@ -41,6 +41,46 @@ func section(kind string, payload []byte) []byte {
 	return binary.LittleEndian.AppendUint32(b, crc32.ChecksumIEEE(b))
 }
 
+func replaceSection(data []byte, kind string, payload []byte) []byte {
+	out := bytes.Clone(data[:12])
+	for at := 12; at < len(data); {
+		length := binary.LittleEndian.Uint64(data[at+4:])
+		end := at + 16 + int(length)
+		current := string(data[at : at+4])
+		if current == kind {
+			out = append(out, section(kind, payload)...)
+		} else {
+			out = append(out, data[at:end]...)
+		}
+		at = end
+	}
+	return out
+}
+
+func removeSection(data []byte, kind string) []byte {
+	out := bytes.Clone(data[:12])
+	for at := 12; at < len(data); {
+		length := binary.LittleEndian.Uint64(data[at+4:])
+		end := at + 16 + int(length)
+		if string(data[at:at+4]) != kind {
+			out = append(out, data[at:end]...)
+		}
+		at = end
+	}
+	return out
+}
+
+func sectionPayload(data []byte, kind string) []byte {
+	for at := 12; at < len(data); {
+		length := int(binary.LittleEndian.Uint64(data[at+4:]))
+		if string(data[at:at+4]) == kind {
+			return bytes.Clone(data[at+12 : at+12+length])
+		}
+		at += 16 + length
+	}
+	return nil
+}
+
 // attrPayload encodes the payload of an ATTR section.
 func attrPayload(name, unit string, typ, components byte, data []byte) []byte {
 	b := append([]byte{byte(len(name))}, name...)
@@ -77,6 +117,9 @@ func TestRoundTripGenerated(t *testing.T) {
 	}
 	if w.PlateLineage == nil {
 		t.Fatal("Generate did not provide plate lineage")
+	}
+	if w.PlateMotionHistory == nil {
+		t.Fatal("Generate did not provide plate motion history")
 	}
 	plate := w.Attribute(yaee.AttrPlate)
 	if len(w.PlateLineage.FinalPlates) != len(w.PlateMotions) {
@@ -136,11 +179,138 @@ func TestRoundTripGenerated(t *testing.T) {
 		}
 	}
 	want += 16 + lineagePayload
+	want += 16 + 4 + 60*len(w.PlateMotionHistory)
 	for _, a := range w.Attributes {
 		want += 16 + 4 + len(a.Name) + len(a.Unit) + a.Type.Size()*a.Components*2000
 	}
 	if j := len(data) - want - 16; j < 100 || j > 1000 {
 		t.Fatalf("file is %d bytes; want %d plus a META section, which leaves %d bytes of JSON", len(data), want, j)
+	}
+}
+
+func TestMotionHistoryShortFinalStep(t *testing.T) {
+	cfg := smallConfig(24)
+	cfg.Duration, cfg.TimeStep = 1, 0.3
+	w := mustGenerate(t, cfg)
+	data := encode(t, w)
+	got, err := yaee.Read(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if !reflect.DeepEqual(got.PlateMotionHistory, w.PlateMotionHistory) {
+		t.Fatal("reading the short-final-step history changed its intervals")
+	}
+	if len(w.PlateMotionHistory) == 0 || w.PlateMotionHistory[len(w.PlateMotionHistory)-1].EndTime > cfg.Duration {
+		t.Fatalf("final motion interval does not end within Duration: %+v", w.PlateMotionHistory)
+	}
+}
+
+func TestMotionHistoryMalformedPayloads(t *testing.T) {
+	w := mustGenerate(t, smallConfig(24))
+	data := encode(t, w)
+	payload := sectionPayload(data, "PMOT")
+	if len(payload) < 4+60 {
+		t.Fatalf("PMOT payload has %d bytes, want at least one interval", len(payload))
+	}
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{
+			name: "truncated record",
+			data: replaceSection(data, "PMOT", payload[:len(payload)-1]),
+		},
+		{
+			name: "non-unit quaternion",
+			data: func() []byte {
+				bad := bytes.Clone(payload)
+				binary.LittleEndian.PutUint64(bad[4+28:], math.Float64bits(2))
+				return replaceSection(data, "PMOT", bad)
+			}(),
+		},
+		{
+			name: "missing lineage",
+			data: removeSection(data, "PLIN"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := yaee.Read(bytes.NewReader(tt.data)); !errors.Is(err, yaee.ErrCorrupt) {
+				t.Fatalf("Read: got %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
+func TestMotionHistoryWriterValidation(t *testing.T) {
+	w := mustGenerate(t, smallConfig(24))
+	tests := []struct {
+		name   string
+		change func(*yaee.World)
+	}{
+		{
+			name: "missing lineage",
+			change: func(w *yaee.World) {
+				w.PlateLineage = nil
+			},
+		},
+		{
+			name: "invalid quaternion",
+			change: func(w *yaee.World) {
+				w.PlateMotionHistory[0].Rotation = [4]float64{2, 0, 0, 0}
+			},
+		},
+		{
+			name: "time gap",
+			change: func(w *yaee.World) {
+				for i := 1; i < len(w.PlateMotionHistory); i++ {
+					if w.PlateMotionHistory[i].PlateIdentity == w.PlateMotionHistory[0].PlateIdentity {
+						w.PlateMotionHistory[i].StartTime++
+						return
+					}
+				}
+				t.Fatal("generated history has no second interval for its first identity")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bad := *w
+			bad.PlateMotionHistory = append([]yaee.PlateMotionInterval(nil), w.PlateMotionHistory...)
+			tt.change(&bad)
+			if err := yaee.Write(io.Discard, &bad); !errors.Is(err, yaee.ErrInvalidWorld) {
+				t.Fatalf("Write: got %v, want ErrInvalidWorld", err)
+			}
+		})
+	}
+}
+
+func TestReadLegacyWithoutMotionHistory(t *testing.T) {
+	w := mustGenerate(t, smallConfig(24))
+	data := encode(t, w)
+	legacy := removeSection(data, "PMOT")
+	meta := bytes.Replace(sectionPayload(legacy, "META"), []byte(`"library_version":"1.8.0"`), []byte(`"library_version":"1.7.0"`), 1)
+	legacy = replaceSection(legacy, "META", meta)
+	got, err := yaee.Read(bytes.NewReader(legacy))
+	if err != nil {
+		t.Fatalf("Read v1.7-compatible file: %v", err)
+	}
+	if got.Version != "1.7.0" {
+		t.Fatalf("legacy library version = %q, want 1.7.0", got.Version)
+	}
+	if got.PlateMotionHistory != nil {
+		t.Fatalf("legacy file has motion history %#v; want nil", got.PlateMotionHistory)
+	}
+
+	// A legacy lineage-less file remains valid too; stable IDs are never
+	// inferred from its mutable plate labels.
+	withoutLineage := handWorld()
+	got, err = yaee.Read(bytes.NewReader(encode(t, withoutLineage)))
+	if err != nil {
+		t.Fatalf("Read file without PLIN or PMOT: %v", err)
+	}
+	if got.PlateLineage != nil || got.PlateMotionHistory != nil {
+		t.Fatalf("legacy file inferred lineage/history: %+v", got)
 	}
 }
 
@@ -600,9 +770,9 @@ func exampleWorld(t testing.TB) *yaee.World {
 	cfg.Plates = 2
 	cfg.Duration = 0 // the initial world, which later versions change least
 	w := mustGenerate(t, cfg)
-	w.Version = "1.7.0"
-	// Keep this compact example focused on the required sections plus
-	// PLIN; paths and boundary kinematics are optional.
+	w.Version = "1.8.0"
+	// Keep this compact example focused on required sections plus PLIN and
+	// PMOT; paths and boundary kinematics are optional.
 	w.Junctions, w.Paths, w.BoundaryKinematics = nil, nil, nil
 	return w
 }
@@ -614,7 +784,7 @@ const (
 	exampleEnd   = "<!-- example:end -->\n"
 )
 
-// The committed example is a fixed version 1.7.0 world. Its annotated
+// The committed example is a fixed version 1.8.0 world. Its annotated
 // listing is exact; its plate motions may differ from a local Generate
 // because floating-point math can vary by CPU architecture.
 //
@@ -669,8 +839,9 @@ func TestExampleFile(t *testing.T) {
 	if got.Version != want.Version || !reflect.DeepEqual(got.Config, want.Config) ||
 		!reflect.DeepEqual(got.Positions, want.Positions) || !reflect.DeepEqual(got.Triangles, want.Triangles) ||
 		!reflect.DeepEqual(got.Attributes, want.Attributes) ||
-		!reflect.DeepEqual(got.PlateLineage, want.PlateLineage) {
-		t.Errorf("%s does not contain the example config, samples, triangles, attributes, and plate lineage", examplePath)
+		!reflect.DeepEqual(got.PlateLineage, want.PlateLineage) ||
+		!reflect.DeepEqual(got.PlateMotionHistory, want.PlateMotionHistory) {
+		t.Errorf("%s does not contain the example config, samples, triangles, attributes, plate lineage, and motion history", examplePath)
 	}
 }
 
@@ -803,6 +974,29 @@ func annotate(t testing.TB, data []byte) string {
 					})
 				default:
 					t.Fatalf("annotate: unknown PLIN event type %d", typ)
+				}
+			}
+		case "PMOT":
+			intervals := int(le.Uint32(lazy(4, func(b []byte) string {
+				return fmt.Sprintf("M = %d plate-motion intervals", le.Uint32(b))
+			})))
+			for i := range intervals {
+				lazy(8, func(b []byte) string {
+					return fmt.Sprintf("interval %d stable identity = %d", i, le.Uint64(b))
+				})
+				lazy(8, func(b []byte) string {
+					return fmt.Sprintf("interval %d start time = %s My", i, float(math.Float64frombits(le.Uint64(b))))
+				})
+				lazy(8, func(b []byte) string {
+					return fmt.Sprintf("interval %d end time = %s My", i, float(math.Float64frombits(le.Uint64(b))))
+				})
+				lazy(4, func(b []byte) string {
+					return fmt.Sprintf("interval %d resampling frame = %d", i, le.Uint32(b))
+				})
+				for _, component := range []string{"w", "x", "y", "z"} {
+					lazy(8, func(b []byte) string {
+						return fmt.Sprintf("interval %d rotation %s = %s", i, component, float(math.Float64frombits(le.Uint64(b))))
+					})
 				}
 			}
 		case "BKIN":

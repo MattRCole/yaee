@@ -53,6 +53,7 @@ const (
 	kindPlateMotion = "PLAT"
 	kindCollision   = "COLL"
 	kindLineage     = "PLIN"
+	kindMotionHist  = "PMOT"
 	kindPaths       = "PATH"
 	kindBoundaryKin = "BKIN"
 	kindAttr        = "ATTR"
@@ -180,6 +181,15 @@ func Write(w io.Writer, world *World) error {
 	if world.PlateLineage != nil {
 		payload := encodePlateLineage(world.PlateLineage)
 		begin(kindLineage, len(payload))
+		buf = append(buf, payload...)
+		if err := end(); err != nil {
+			return err
+		}
+	}
+
+	if world.PlateMotionHistory != nil {
+		payload := encodePlateMotionHistory(world.PlateMotionHistory)
+		begin(kindMotionHist, len(payload))
 		buf = append(buf, payload...)
 		if err := end(); err != nil {
 			return err
@@ -332,6 +342,9 @@ func (w *World) check() error {
 		return invalid("%s", err)
 	}
 	if err := checkPlateLineage(w.PlateLineage, w.Attribute(AttrPlate), len(w.PlateMotions), w.CollisionHistory, w.Config); err != nil {
+		return invalid("%s", err)
+	}
+	if err := checkPlateMotionHistory(w.PlateMotionHistory, w.PlateLineage, w.Config); err != nil {
 		return invalid("%s", err)
 	}
 	if err := checkPaths(w.Junctions, w.Paths); err != nil {
@@ -601,6 +614,189 @@ func decodePlateLineage(payload []byte) (*PlateLineage, error) {
 		return nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
 	}
 	return lineage, nil
+}
+
+func encodePlateMotionHistory(history []PlateMotionInterval) []byte {
+	le := binary.LittleEndian
+	payload := le.AppendUint32(nil, uint32(len(history)))
+	for _, interval := range history {
+		payload = le.AppendUint64(payload, interval.PlateIdentity)
+		payload = le.AppendUint64(payload, math.Float64bits(interval.StartTime))
+		payload = le.AppendUint64(payload, math.Float64bits(interval.EndTime))
+		payload = le.AppendUint32(payload, interval.Frame)
+		for _, v := range interval.Rotation {
+			payload = le.AppendUint64(payload, math.Float64bits(v))
+		}
+	}
+	return payload
+}
+
+func decodePlateMotionHistory(payload []byte) ([]PlateMotionInterval, error) {
+	const recordSize = 60
+	le := binary.LittleEndian
+	if len(payload) < 4 {
+		return nil, errors.New("payload is too short for an interval count")
+	}
+	count := uint64(le.Uint32(payload))
+	payload = payload[4:]
+	if count > uint64(len(payload))/recordSize {
+		return nil, errors.New("payload is too short for its interval count")
+	}
+	history := make([]PlateMotionInterval, int(count))
+	for i := range history {
+		data := payload[:recordSize]
+		interval := &history[i]
+		interval.PlateIdentity = le.Uint64(data)
+		interval.StartTime = math.Float64frombits(le.Uint64(data[8:]))
+		interval.EndTime = math.Float64frombits(le.Uint64(data[16:]))
+		interval.Frame = le.Uint32(data[24:])
+		for j := range interval.Rotation {
+			interval.Rotation[j] = math.Float64frombits(le.Uint64(data[28+8*j:]))
+		}
+		payload = payload[recordSize:]
+	}
+	if len(payload) != 0 {
+		return nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
+	}
+	return history, nil
+}
+
+func checkPlateMotionHistory(history []PlateMotionInterval, lineage *PlateLineage, cfg Config) error {
+	if history == nil {
+		return nil
+	}
+	if lineage == nil {
+		return errors.New("PMOT requires PLIN stable plate identities")
+	}
+	if math.IsNaN(cfg.Duration) || math.IsInf(cfg.Duration, 0) || cfg.Duration < 0 {
+		return errors.New("Config.Duration is not finite and non-negative")
+	}
+	if math.IsNaN(cfg.TimeStep) || math.IsInf(cfg.TimeStep, 0) || cfg.TimeStep <= 0 {
+		return errors.New("Config.TimeStep is not finite and greater than 0")
+	}
+	if uint64(len(history)) > math.MaxUint32 {
+		return errors.New("interval count exceeds u32")
+	}
+	finite := func(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
+	withinTimeTolerance := func(a, b float64) bool {
+		scale := max(math.Abs(a), math.Abs(b))
+		return math.Abs(a-b) <= 1e-12*scale+8*math.SmallestNonzeroFloat64
+	}
+	type life struct {
+		birth float64
+		death float64
+	}
+	lives := make(map[uint64]life)
+	for _, event := range lineage.Events {
+		switch event.Type {
+		case PlateLineageCreated:
+			lives[event.PlateIdentity] = life{birth: event.Time, death: cfg.Duration}
+		case PlateLineageSplit:
+			for _, id := range event.Children[1:] {
+				lives[id] = life{birth: event.Time, death: cfg.Duration}
+			}
+		case PlateLineageDisappeared:
+			span := lives[event.PlateIdentity]
+			span.death = event.Time
+			lives[event.PlateIdentity] = span
+		}
+	}
+
+	perIdentity := make(map[uint64][]PlateMotionInterval)
+	var (
+		previousStart float64
+		previousID    uint64
+		previousEnd   float64
+		previousFrame uint32
+		havePrevious  bool
+	)
+	for i, interval := range history {
+		if !finite(interval.StartTime) || !finite(interval.EndTime) ||
+			interval.StartTime < 0 || interval.EndTime > cfg.Duration ||
+			!(interval.EndTime > interval.StartTime) {
+			return fmt.Errorf("interval %d has invalid time bounds", i)
+		}
+		duration := interval.EndTime - interval.StartTime
+		expectedDuration := min(cfg.TimeStep, cfg.Duration-interval.StartTime)
+		if !withinTimeTolerance(duration, expectedDuration) {
+			return fmt.Errorf("interval %d does not span one simulation step", i)
+		}
+		if havePrevious {
+			if interval.StartTime < previousStart ||
+				interval.StartTime == previousStart && interval.PlateIdentity <= previousID {
+				return fmt.Errorf("interval %d is not ordered by start time and stable identity", i)
+			}
+			if interval.StartTime != previousStart {
+				if interval.StartTime != previousEnd {
+					return fmt.Errorf("interval %d does not continue the preceding simulation step", i)
+				}
+				if interval.Frame < previousFrame || interval.Frame > previousFrame+1 {
+					return fmt.Errorf("interval %d has an invalid resampling frame transition", i)
+				}
+			} else {
+				if interval.Frame != previousFrame {
+					return fmt.Errorf("interval %d differs in frame from another interval starting at the same time", i)
+				}
+				if interval.EndTime != previousEnd {
+					return fmt.Errorf("interval %d has a different end time from another interval starting at the same time", i)
+				}
+			}
+		} else if interval.StartTime != 0 || interval.Frame != 0 {
+			return errors.New("first interval does not start at time 0 in frame 0")
+		}
+		previousStart, previousID = interval.StartTime, interval.PlateIdentity
+		previousEnd, previousFrame, havePrevious = interval.EndTime, interval.Frame, true
+
+		span, ok := lives[interval.PlateIdentity]
+		if !ok || interval.StartTime < span.birth || interval.EndTime > span.death {
+			return fmt.Errorf("interval %d is outside stable identity %d's lifetime", i, interval.PlateIdentity)
+		}
+		norm2 := 0.0
+		for _, x := range interval.Rotation {
+			if !finite(x) {
+				return fmt.Errorf("interval %d rotation is not finite", i)
+			}
+			norm2 += x * x
+		}
+		if math.Abs(norm2-1) > 1e-12 {
+			return fmt.Errorf("interval %d rotation is not a unit quaternion", i)
+		}
+		perIdentity[interval.PlateIdentity] = append(perIdentity[interval.PlateIdentity], interval)
+	}
+	if cfg.Duration == 0 {
+		if len(history) != 0 {
+			return errors.New("zero-duration world has motion intervals")
+		}
+		return nil
+	}
+	if len(history) == 0 || history[0].StartTime != 0 || !withinTimeTolerance(previousEnd, cfg.Duration) {
+		return errors.New("motion history does not cover Config.Duration")
+	}
+	for id, span := range lives {
+		intervals := perIdentity[id]
+		if !(span.death > span.birth) {
+			if len(intervals) != 0 {
+				return fmt.Errorf("stable identity %d has intervals but no lifetime", id)
+			}
+			continue
+		}
+		if len(intervals) == 0 {
+			if withinTimeTolerance(span.birth, cfg.Duration) {
+				continue
+			}
+			return fmt.Errorf("stable identity %d has no motion intervals", id)
+		}
+		if intervals[0].StartTime != span.birth ||
+			!withinTimeTolerance(intervals[len(intervals)-1].EndTime, span.death) {
+			return fmt.Errorf("stable identity %d motion intervals do not cover its lifetime", id)
+		}
+		for i := 1; i < len(intervals); i++ {
+			if intervals[i].StartTime != intervals[i-1].EndTime {
+				return fmt.Errorf("stable identity %d has a gap or overlap in its motion history", id)
+			}
+		}
+	}
+	return nil
 }
 
 func checkPlateLineage(lineage *PlateLineage, plate *Attribute, motionCount int, collisions []CollisionEvent, cfg Config) error {
@@ -1160,7 +1356,7 @@ func Read(r io.Reader) (*World, error) {
 	}
 
 	world := &World{}
-	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, havePaths, haveBoundaryKinematics bool
+	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, haveMotionHistory, havePaths, haveBoundaryKinematics bool
 	names := map[string]bool{}
 	for index := 0; ; index++ {
 		what := fmt.Sprintf("section %d", index)
@@ -1298,6 +1494,19 @@ func Read(r io.Reader) (*World, error) {
 				return nil, corrupt("%s: %v", what, err)
 			}
 
+		case kindMotionHist:
+			if haveMotionHistory {
+				return nil, corrupt("%s: more than one PMOT section", what)
+			}
+			if !haveSamples {
+				return nil, corrupt("%s: PMOT comes before SMPL", what)
+			}
+			haveMotionHistory = true
+			world.PlateMotionHistory, err = decodePlateMotionHistory(payload)
+			if err != nil {
+				return nil, corrupt("%s: %v", what, err)
+			}
+
 		case kindPaths:
 			if havePaths {
 				return nil, corrupt("%s: more than one PATH section", what)
@@ -1352,6 +1561,9 @@ func Read(r io.Reader) (*World, error) {
 			}
 			if err := checkPlateLineage(world.PlateLineage, world.Attribute(AttrPlate), len(world.PlateMotions), world.CollisionHistory, world.Config); err != nil {
 				return nil, corrupt("PLIN: %v", err)
+			}
+			if err := checkPlateMotionHistory(world.PlateMotionHistory, world.PlateLineage, world.Config); err != nil {
+				return nil, corrupt("PMOT: %v", err)
 			}
 			if err := checkPaths(world.Junctions, world.Paths); err != nil {
 				return nil, corrupt("PATH: %v", err)

@@ -114,6 +114,10 @@ type World struct {
 	// disappearance in simulation order.
 	PlateLineage []PlateLineageEvent
 
+	// PlateMotionHistory records each plate identity's exact rotation
+	// over every simulation step.
+	PlateMotionHistory []PlateMotionInterval
+
 	// Plate is the number of the plate each sample belongs to, from 0
 	// to NumPlates-1.
 	Plate []int32
@@ -251,6 +255,16 @@ type PlateLineageEvent struct {
 	DonorIdentity     uint64
 	RecipientIdentity uint64
 	CollisionEvent    uint32
+}
+
+// PlateMotionInterval is one plate identity's rotation over a simulation
+// step. Rotation is the active global-frame quaternion (w, x, y, z).
+type PlateMotionInterval struct {
+	PlateIdentity uint64
+	StartTime     float64
+	EndTime       float64
+	Frame         uint32
+	Rotation      [4]float64
 }
 
 // CollisionTrace records the local profile and fold direction for one

@@ -231,6 +231,7 @@ func cloneModelWorld(w *model.World) *model.World {
 	c.Plate = slices.Clone(w.Plate)
 	c.PlateIdentity = slices.Clone(w.PlateIdentity)
 	c.PlateLineage = clonePlateLineage(w.PlateLineage)
+	c.PlateMotionHistory = slices.Clone(w.PlateMotionHistory)
 	c.NextPlateIdentity = w.NextPlateIdentity
 	c.PlateAxis = slices.Clone(w.PlateAxis)
 	c.PlateSpeed = slices.Clone(w.PlateSpeed)
@@ -342,6 +343,16 @@ func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 				RecipientIdentity: event.RecipientIdentity,
 				CollisionEvent:    event.CollisionEvent,
 			}
+		}
+	}
+	w.PlateMotionHistory = make([]PlateMotionInterval, len(mw.PlateMotionHistory))
+	for i, interval := range mw.PlateMotionHistory {
+		w.PlateMotionHistory[i] = PlateMotionInterval{
+			PlateIdentity: interval.PlateIdentity,
+			StartTime:     interval.StartTime,
+			EndTime:       interval.EndTime,
+			Frame:         interval.Frame,
+			Rotation:      interval.Rotation,
 		}
 	}
 	var err error

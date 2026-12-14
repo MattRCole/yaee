@@ -66,6 +66,11 @@ type World struct {
 	// section; Generate always provides it.
 	PlateLineage *PlateLineage
 
+	// PlateMotionHistory holds exact per-step rotations joined to stable
+	// plate identities. It is nil when the file has no PMOT section;
+	// Generate supplies it, including an empty history for Duration 0.
+	PlateMotionHistory []PlateMotionInterval
+
 	// Junctions holds shared endpoints for Paths, as unit vectors. It is
 	// nil when the world has no PATH section, and non-nil (possibly empty)
 	// when Paths is present.
@@ -136,6 +141,38 @@ type PlateLineageEvent struct {
 	// CollisionEvent is the zero-based index in World.CollisionHistory for
 	// the accreted terrane, and is meaningful for accretion events only.
 	CollisionEvent uint32
+}
+
+// PlateMotionInterval is the exact rigid rotation of one stable plate
+// identity over one YAEE simulation interval.
+//
+// The rotation is an active unit quaternion (w, x, y, z) in the fixed
+// global sphere axes used by Positions. It maps a unit-vector point at
+// StartTime to its position at EndTime. Apply the quaternion to a point as
+// q·(0,p)·conjugate(q). To replay successive intervals, apply them in
+// increasing time order (the later transform acts on the result of the
+// earlier transform). Frame identifies the mesh-resampling epoch at the
+// interval start; it increments after each resampling, but does not change
+// the fixed global coordinate axes or require a coordinate conversion.
+//
+// This is plate motion only. It does not assert that a hotspot, plume, or
+// other persistent source exists; preserve crustal-domain trajectories
+// through collision/accretion; or provide event-time boundary geometry.
+// The history is piecewise at YAEE's actual simulation intervals, not a
+// reconstruction from PLAT's endpoint rotation.
+type PlateMotionInterval struct {
+	// PlateIdentity is the stable identity defined by PlateLineage.
+	PlateIdentity uint64
+
+	// StartTime and EndTime are the interval bounds in My since simulation
+	// start. EndTime is greater than StartTime.
+	StartTime, EndTime float64
+
+	// Frame is the resampling epoch at StartTime; the initial epoch is 0.
+	Frame uint32
+
+	// Rotation is an active global-frame unit quaternion (w, x, y, z).
+	Rotation [4]float64
 }
 
 // PathJunction is a shared endpoint where paths meet. Position is a unit

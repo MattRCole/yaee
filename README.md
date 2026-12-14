@@ -19,6 +19,7 @@ A generated world has:
 - mountains where two continents have collided and joined;
 - continents kept apart by plates that break into smaller plates from time to time;
 - land that erodes, and low-frequency noise of up to 0.5 km added to the elevation after the last step.
+- stable plate identities and exact per-step plate-motion history, alongside the existing final-motion snapshot.
 
 With the defaults about a quarter of the sphere is land, half of the continental crust is below about 0.7 km, and half of the ocean floor is below about 4.4 km.
 
