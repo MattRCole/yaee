@@ -44,6 +44,9 @@ func TestAgeOcean(t *testing.T) {
 		elapsed := float64(s) * dt
 		for i, z := range w.Elevation {
 			z0, tr := start[i%len(start)], trench[i%len(trench)]
+			if got, want := w.OceanDampeningBudget[i], z-z0; math.Abs(got-want) > 1e-12 {
+				t.Fatalf("sample %d after %v My: dampening budget %v km, actual elevation change %v km", i, elapsed, got, want)
+			}
 			if w.Trench[i] != tr {
 				t.Fatalf("sample %d: the trench changed from %v to %v", i, tr, w.Trench[i])
 			}

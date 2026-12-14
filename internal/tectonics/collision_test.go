@@ -328,6 +328,9 @@ func TestCollide(t *testing.T) {
 	for _, order := range [][2]int32{{0, 1}, {1, 0}} {
 		w, terrane := island(t, 12000, 8)
 		w.PlateSpeed = []float64{0.004, 0.004} // 25 km/My each at the equator
+		for i := range w.Mesh.Points {
+			w.SubductionUpliftBudget[i] = 3
+		}
 		s := NewSubduction(w)
 		spacing := sphere.SampleSpacing(w.Radius, len(w.Mesh.Points))
 		before := continentalArea(w, -1)
@@ -342,13 +345,23 @@ func TestCollide(t *testing.T) {
 			t.Fatalf("r = %.0f km and the surge %.2f km are too small to test", r, peak)
 		}
 		wasOne := slices.Clone(w.Plate)
+		beforeElevation := slices.Clone(w.Elevation)
 
 		detected := contact(w, terrane, order[0], order[1])
+		detected.StartTime, detected.EndTime, detected.ShorteningKm = 48, 50, 320
 		if moved := s.CollideAt(w, []Collision{detected}, 50); moved != 1 {
 			t.Fatalf("order %v: %d terranes moved, want 1", order, moved)
 		}
 		if len(w.CollisionEvents) != 1 {
 			t.Fatalf("order %v: recorded %d collision events, want 1", order, len(w.CollisionEvents))
+		}
+		if len(w.CollisionShorteningProxies) != 1 {
+			t.Fatalf("order %v: recorded %d closure proxies, want 1", order, len(w.CollisionShorteningProxies))
+		}
+		proxy := w.CollisionShorteningProxies[0]
+		if proxy.StartTime != 48 || proxy.EndTime != 50 || proxy.ShorteningKm != 320 ||
+			!slices.Equal(proxy.CollisionEvents, []uint32{0}) || !slices.Equal(proxy.LineageEvents, []uint32{uint32(len(w.PlateLineage) - 1)}) {
+			t.Fatalf("order %v: invalid linked collision-closure proxy: %+v", order, proxy)
 		}
 		if len(w.TectonicEventHistory) != 1 {
 			t.Fatalf("order %v: recorded %d event snapshots, want 1", order, len(w.TectonicEventHistory))
@@ -383,6 +396,11 @@ func TestCollide(t *testing.T) {
 		if event.ConvergenceSpeed != RelativeSpeed(w, int(order[0]), int(order[1]), tr.Centroid) {
 			t.Errorf("order %v: recorded convergence speed %v", order, event.ConvergenceSpeed)
 		}
+		for i, elevation := range w.Elevation {
+			if got, want := w.CollisionUpliftBudget[i], elevation-beforeElevation[i]; math.Abs(got-want) > 1e-12 {
+				t.Fatalf("order %v: sample %d collision uplift budget %v km, actual elevation change %v km", order, i, got, want)
+			}
+		}
 		if len(w.PlateLineage) < 3 {
 			t.Fatalf("order %v: no accretion lineage event: %+v", order, w.PlateLineage)
 		}
@@ -416,6 +434,9 @@ func TestCollide(t *testing.T) {
 		for _, i := range terrane {
 			if w.Plate[i] != 1 {
 				t.Fatalf("order %v: sample %d of the terrane is in plate %d", order, i, w.Plate[i])
+			}
+			if w.SubductionUpliftBudget[i] != 3 {
+				t.Fatalf("order %v: transferred terrane sample %d lost its material budget: %v", order, i, w.SubductionUpliftBudget[i])
 			}
 		}
 		if w.PlateSpeed[0] != 0.004 {

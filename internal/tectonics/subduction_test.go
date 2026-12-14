@@ -441,6 +441,9 @@ func TestUplift(t *testing.T) {
 	for i, p := range w.Mesh.Points {
 		d, _, ok := s.FrontDistance(w, i)
 		z0 := before.elevation[i]
+		if got, want := w.SubductionUpliftBudget[i], w.Elevation[i]-z0; math.Abs(got-want) > 1e-12 {
+			t.Fatalf("sample %d: cumulative subduction uplift %v km, actual elevation change %v km", i, got, want)
+		}
 		if !ok {
 			if w.Elevation[i] != z0 || w.Uplift[i] != 0 || w.FoldDirection[i] != (sphere.Vec{}) || w.OrogenyType[i] != model.OrogenyNone {
 				t.Fatalf("sample %d outside the subduction region was changed", i)
@@ -658,6 +661,7 @@ func TestTrenchForms(t *testing.T) {
 	const n = 120000
 	w, s := converging(t, n)
 	spacing := sphere.SampleSpacing(w.Radius, n)
+	before := slices.Clone(w.Elevation)
 	if err := s.Trenches(t.Context(), w, 2); err != nil {
 		t.Fatal(err)
 	}
@@ -665,6 +669,9 @@ func TestTrenchForms(t *testing.T) {
 	front := s.Front(1)
 	trench, deepest := 0, 0.0
 	for i := range w.Mesh.Points {
+		if got, want := w.TrenchFormationBudget[i], w.Elevation[i]-before[i]; math.Abs(got-want) > 1e-12 {
+			t.Fatalf("sample %d: trench-formation budget %v km, actual elevation change %v km", i, got, want)
+		}
 		x := Position(w, i)
 		nearest := math.Inf(1)
 		if math.Abs(longitude(x)) < 6 {
@@ -705,11 +712,11 @@ func TestTrenchForms(t *testing.T) {
 	// Forming it again changes nothing: the profile is a state, not a
 	// rate.
 	w.SedimentAccretion = 0
-	before := slices.Clone(w.Elevation)
+	beforeSecond := slices.Clone(w.Elevation)
 	if err := s.Trenches(t.Context(), w, 2); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(before, w.Elevation) {
+	if !slices.Equal(beforeSecond, w.Elevation) {
 		t.Fatal("forming a trench twice lowered it twice")
 	}
 }
@@ -728,6 +735,9 @@ func TestSedimentAccretion(t *testing.T) {
 		}
 		if math.Abs(w.Trench[in]-want) > 1e-12 || math.Abs(w.Elevation[in]-(oceanFloor-want)) > 1e-12 {
 			t.Fatalf("after step %d: trench %v at elevation %v, want %v at %v", step+1, w.Trench[in], w.Elevation[in], want, oceanFloor-want)
+		}
+		if got, expected := w.SedimentAccretionBudget[in], 2-want; math.Abs(got-expected) > 1e-12 {
+			t.Fatalf("after step %d: sediment budget %v km, want %v km", step+1, got, expected)
 		}
 	}
 	for i := range before {
@@ -772,6 +782,12 @@ func TestErode(t *testing.T) {
 		if w.CrustType[i] == land && i != shelf && z != 0 {
 			t.Fatalf("sample %d: %v km after a step that erodes everything", i, z)
 		}
+	}
+	if got, want := w.ErosionBudget[high], w.Elevation[high]-10; math.Abs(got-want) > 1e-12 || got >= 0 {
+		t.Fatalf("erosion budget %v km, actual cumulative elevation change %v km", got, want)
+	}
+	if w.ErosionBudget[shelf] != 0 || w.ErosionBudget[sea] != 0 {
+		t.Fatal("erosion budget records samples that erosion does not change")
 	}
 }
 

@@ -57,6 +57,7 @@ const (
 	kindMotionHist  = "PMOT"
 	kindSubduction  = "SFRN"
 	kindTectonicEvt = "TEVT"
+	kindDeformation = "DPRX"
 	kindPaths       = "PATH"
 	kindBoundaryKin = "BKIN"
 	kindAttr        = "ATTR"
@@ -217,6 +218,15 @@ func Write(w io.Writer, world *World) error {
 		}
 	}
 
+	if world.DeformationHistory != nil {
+		payload := encodeDeformationHistory(world.DeformationHistory)
+		begin(kindDeformation, len(payload))
+		buf = append(buf, payload...)
+		if err := end(); err != nil {
+			return err
+		}
+	}
+
 	if world.Paths != nil {
 		payload := encodePaths(world.Junctions, world.Paths)
 		begin(kindPaths, len(payload))
@@ -328,6 +338,9 @@ func (w *World) check() error {
 			}
 		}
 	}
+	if err := checkSubductionProxyAvailability(w.Attribute(AttrSubductionProxyAvailability)); err != nil {
+		return invalid("%s", err)
+	}
 	if len(w.PlateMotions) > 0 {
 		if len(w.PlateMotions) > n {
 			return invalid("%d plate motions for %d samples", len(w.PlateMotions), n)
@@ -372,6 +385,9 @@ func (w *World) check() error {
 		return invalid("%s", err)
 	}
 	if err := checkTectonicEventHistory(w.TectonicEventHistory, w.PlateLineage, w.CollisionHistory, w.Config); err != nil {
+		return invalid("%s", err)
+	}
+	if err := checkDeformationHistory(w.DeformationHistory, w.PlateLineage, w.CollisionHistory, w.TectonicEventHistory, w.Config); err != nil {
 		return invalid("%s", err)
 	}
 	if err := checkPaths(w.Junctions, w.Paths); err != nil {
@@ -1261,6 +1277,365 @@ func checkTectonicEventHistory(history []TectonicEventSnapshot, lineage *PlateLi
 	return nil
 }
 
+func encodeDeformationHistory(history *DeformationHistory) []byte {
+	le := binary.LittleEndian
+	payload := le.AppendUint32(nil, uint32(len(history.CollisionShortening)))
+	for _, proxy := range history.CollisionShortening {
+		payload = le.AppendUint64(payload, math.Float64bits(proxy.StartTime))
+		payload = le.AppendUint64(payload, math.Float64bits(proxy.EndTime))
+		payload = le.AppendUint64(payload, proxy.DonorIdentity)
+		payload = le.AppendUint64(payload, proxy.RecipientIdentity)
+		payload = le.AppendUint64(payload, math.Float64bits(proxy.ShorteningKm))
+		for _, v := range proxy.Centroid {
+			payload = le.AppendUint64(payload, math.Float64bits(v))
+		}
+		for _, v := range proxy.Direction {
+			payload = le.AppendUint64(payload, math.Float64bits(v))
+		}
+		payload = le.AppendUint32(payload, uint32(len(proxy.CollisionEvents)))
+		payload = le.AppendUint32(payload, uint32(len(proxy.LineageEvents)))
+		for _, id := range proxy.CollisionEvents {
+			payload = le.AppendUint32(payload, id)
+		}
+		for _, id := range proxy.LineageEvents {
+			payload = le.AppendUint32(payload, id)
+		}
+	}
+	payload = le.AppendUint32(payload, uint32(len(history.RiftOpening)))
+	for _, proxy := range history.RiftOpening {
+		payload = le.AppendUint32(payload, proxy.EventID)
+		payload = le.AppendUint64(payload, math.Float64bits(proxy.StartTime))
+		payload = le.AppendUint64(payload, math.Float64bits(proxy.EndTime))
+		payload = le.AppendUint32(payload, uint32(len(proxy.Vertices)))
+		for _, vertex := range proxy.Vertices {
+			payload = le.AppendUint32(payload, vertex.Component)
+			payload = le.AppendUint32(payload, vertex.Vertex)
+			payload = le.AppendUint64(payload, math.Float64bits(vertex.OpeningKm))
+			if vertex.Available {
+				payload = append(payload, 1, 0, 0, 0)
+			} else {
+				payload = append(payload, 0, 0, 0, 0)
+			}
+		}
+	}
+	return payload
+}
+
+func decodeDeformationHistory(payload []byte) (*DeformationHistory, error) {
+	le := binary.LittleEndian
+	readU32 := func(data *[]byte) (uint32, error) {
+		if len(*data) < 4 {
+			return 0, errors.New("payload is truncated")
+		}
+		value := le.Uint32(*data)
+		*data = (*data)[4:]
+		return value, nil
+	}
+	readU64 := func(data *[]byte) (uint64, error) {
+		if len(*data) < 8 {
+			return 0, errors.New("payload is truncated")
+		}
+		value := le.Uint64(*data)
+		*data = (*data)[8:]
+		return value, nil
+	}
+	count, err := readU32(&payload)
+	if err != nil {
+		return nil, errors.New("payload is too short for collision proxy count")
+	}
+	if uint64(count) > uint64(len(payload))/96 {
+		return nil, errors.New("payload is too short for collision proxy records")
+	}
+	history := &DeformationHistory{CollisionShortening: make([]CollisionShorteningProxy, count)}
+	for i := range history.CollisionShortening {
+		record := &history.CollisionShortening[i]
+		readFloat := func() (float64, error) {
+			value, err := readU64(&payload)
+			return math.Float64frombits(value), err
+		}
+		var err error
+		record.StartTime, err = readFloat()
+		if err != nil {
+			return nil, fmt.Errorf("collision proxy %d: %w", i, err)
+		}
+		record.EndTime, err = readFloat()
+		if err != nil {
+			return nil, fmt.Errorf("collision proxy %d: %w", i, err)
+		}
+		record.DonorIdentity, err = readU64(&payload)
+		if err != nil {
+			return nil, fmt.Errorf("collision proxy %d: %w", i, err)
+		}
+		record.RecipientIdentity, err = readU64(&payload)
+		if err != nil {
+			return nil, fmt.Errorf("collision proxy %d: %w", i, err)
+		}
+		record.ShorteningKm, err = readFloat()
+		if err != nil {
+			return nil, fmt.Errorf("collision proxy %d: %w", i, err)
+		}
+		for j := range 3 {
+			record.Centroid[j], err = readFloat()
+			if err != nil {
+				return nil, fmt.Errorf("collision proxy %d: %w", i, err)
+			}
+		}
+		for j := range 3 {
+			record.Direction[j], err = readFloat()
+			if err != nil {
+				return nil, fmt.Errorf("collision proxy %d: %w", i, err)
+			}
+		}
+		collisionCount, err := readU32(&payload)
+		if err != nil {
+			return nil, fmt.Errorf("collision proxy %d has no collision-link count", i)
+		}
+		lineageCount, err := readU32(&payload)
+		if err != nil {
+			return nil, fmt.Errorf("collision proxy %d has no lineage-link count", i)
+		}
+		if uint64(collisionCount) > uint64(len(payload))/4 {
+			return nil, fmt.Errorf("collision proxy %d is too short for collision links", i)
+		}
+		record.CollisionEvents = make([]uint32, collisionCount)
+		for j := range record.CollisionEvents {
+			record.CollisionEvents[j] = le.Uint32(payload)
+			payload = payload[4:]
+		}
+		if uint64(lineageCount) > uint64(len(payload))/4 {
+			return nil, fmt.Errorf("collision proxy %d is too short for lineage links", i)
+		}
+		record.LineageEvents = make([]uint32, lineageCount)
+		for j := range record.LineageEvents {
+			record.LineageEvents[j] = le.Uint32(payload)
+			payload = payload[4:]
+		}
+	}
+	riftCount, err := readU32(&payload)
+	if err != nil {
+		return nil, errors.New("payload is too short for rift proxy count")
+	}
+	if uint64(riftCount) > uint64(len(payload))/24 {
+		return nil, errors.New("payload is too short for rift proxy records")
+	}
+	history.RiftOpening = make([]RiftOpeningProxy, riftCount)
+	for i := range history.RiftOpening {
+		record := &history.RiftOpening[i]
+		var eventID, vertexCount uint32
+		eventID, err = readU32(&payload)
+		if err != nil {
+			return nil, fmt.Errorf("rift proxy %d header is truncated", i)
+		}
+		start, err := readU64(&payload)
+		if err != nil {
+			return nil, fmt.Errorf("rift proxy %d header is truncated", i)
+		}
+		end, err := readU64(&payload)
+		if err != nil {
+			return nil, fmt.Errorf("rift proxy %d header is truncated", i)
+		}
+		vertexCount, err = readU32(&payload)
+		if err != nil {
+			return nil, fmt.Errorf("rift proxy %d header is truncated", i)
+		}
+		record.EventID = eventID
+		record.StartTime, record.EndTime = math.Float64frombits(start), math.Float64frombits(end)
+		if uint64(vertexCount) > uint64(len(payload))/20 {
+			return nil, fmt.Errorf("rift proxy %d is too short for its vertex count", i)
+		}
+		if vertexCount > 0 {
+			record.Vertices = make([]RiftOpeningVertex, vertexCount)
+		}
+		for j := range record.Vertices {
+			data := payload[:20]
+			if data[17] != 0 || data[18] != 0 || data[19] != 0 || data[16] > 1 {
+				return nil, fmt.Errorf("rift proxy %d vertex %d has invalid flags or reserved bytes", i, j)
+			}
+			record.Vertices[j] = RiftOpeningVertex{
+				Component: le.Uint32(data),
+				Vertex:    le.Uint32(data[4:]),
+				OpeningKm: math.Float64frombits(le.Uint64(data[8:])),
+				Available: data[16] == 1,
+			}
+			payload = payload[20:]
+		}
+	}
+	if len(payload) != 0 {
+		return nil, fmt.Errorf("payload has %d trailing bytes", len(payload))
+	}
+	return history, nil
+}
+
+func checkDeformationHistory(history *DeformationHistory, lineage *PlateLineage, collisions []CollisionEvent,
+	events []TectonicEventSnapshot, cfg Config) error {
+	if history == nil {
+		return nil
+	}
+	if lineage == nil || events == nil {
+		return errors.New("DPRX requires PLIN and TEVT")
+	}
+	if uint64(len(history.CollisionShortening)) > math.MaxUint32 ||
+		uint64(len(history.RiftOpening)) > math.MaxUint32 {
+		return errors.New("proxy count exceeds u32")
+	}
+	finite := func(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
+	vector := func(v [3]float64) (float64, bool) {
+		length2 := 0.0
+		for _, x := range v {
+			if !finite(x) {
+				return 0, false
+			}
+			length2 += x * x
+		}
+		return math.Sqrt(length2), true
+	}
+	linkedCollisions := make([]bool, len(collisions))
+	linkedLineage := make([]bool, len(lineage.Events))
+	var previousCollisionEnd float64
+	for i, proxy := range history.CollisionShortening {
+		if i > 0 && proxy.EndTime < previousCollisionEnd {
+			return fmt.Errorf("collision proxy %d is out of event-time order", i)
+		}
+		previousCollisionEnd = proxy.EndTime
+		if !finite(proxy.StartTime) || !finite(proxy.EndTime) ||
+			proxy.StartTime < 0 || !(proxy.EndTime > proxy.StartTime) || proxy.EndTime > cfg.Duration {
+			return fmt.Errorf("collision proxy %d has invalid time bounds", i)
+		}
+		if !finite(proxy.ShorteningKm) || proxy.ShorteningKm < 0 ||
+			proxy.ShorteningKm > 2*cfg.MaxPlateSpeed*(proxy.EndTime-proxy.StartTime)*(1+1e-12) {
+			return fmt.Errorf("collision proxy %d has invalid shortening distance", i)
+		}
+		if proxy.DonorIdentity == proxy.RecipientIdentity ||
+			len(proxy.CollisionEvents) == 0 || len(proxy.CollisionEvents) != len(proxy.LineageEvents) ||
+			uint64(len(proxy.CollisionEvents)) > math.MaxUint32 || uint64(len(proxy.LineageEvents)) > math.MaxUint32 {
+			return fmt.Errorf("collision proxy %d has invalid participants or links", i)
+		}
+		centroidLength, ok := vector(proxy.Centroid)
+		if !ok || centroidLength != 0 && math.Abs(centroidLength-1) > 1e-12 {
+			return fmt.Errorf("collision proxy %d centroid is not zero or a unit vector", i)
+		}
+		directionLength, ok := vector(proxy.Direction)
+		if !ok || directionLength != 0 && math.Abs(directionLength-1) > 1e-12 {
+			return fmt.Errorf("collision proxy %d direction is not zero or a unit vector", i)
+		}
+		if directionLength > 0 && (centroidLength == 0 || math.Abs(dot(proxy.Centroid, proxy.Direction)) > 1e-10) {
+			return fmt.Errorf("collision proxy %d direction is not tangent at its centroid", i)
+		}
+		var previousCollisionID, previousLineageID uint32
+		for j, collisionID := range proxy.CollisionEvents {
+			lineageID := proxy.LineageEvents[j]
+			if uint64(collisionID) >= uint64(len(collisions)) || uint64(lineageID) >= uint64(len(lineage.Events)) ||
+				linkedCollisions[collisionID] || linkedLineage[lineageID] ||
+				j > 0 && (collisionID <= previousCollisionID || lineageID <= previousLineageID) {
+				return fmt.Errorf("collision proxy %d has an invalid or repeated event link", i)
+			}
+			previousCollisionID, previousLineageID = collisionID, lineageID
+			collision, lifecycle := collisions[collisionID], lineage.Events[lineageID]
+			if lifecycle.Type != PlateLineageAccreted || lifecycle.CollisionEvent != collisionID ||
+				lifecycle.Time != proxy.EndTime || collision.Time != proxy.EndTime ||
+				lifecycle.DonorIdentity != proxy.DonorIdentity || lifecycle.RecipientIdentity != proxy.RecipientIdentity {
+				return fmt.Errorf("collision proxy %d links inconsistent COLL and PLIN records", i)
+			}
+			if j == 0 && (proxy.Centroid != collision.Centroid || proxy.Direction != collision.ConvergenceDirection) {
+				return fmt.Errorf("collision proxy %d location or direction differs from its first COLL link", i)
+			}
+			linkedCollisions[collisionID], linkedLineage[lineageID] = true, true
+		}
+	}
+	for i, linked := range linkedCollisions {
+		if !linked {
+			return fmt.Errorf("COLL record %d has no collision-closure proxy", i)
+		}
+	}
+	for i, lifecycle := range lineage.Events {
+		if lifecycle.Type == PlateLineageAccreted && !linkedLineage[i] {
+			return fmt.Errorf("PLIN accretion %d has no collision-closure proxy", i)
+		}
+	}
+
+	byEvent := make(map[uint32]TectonicEventSnapshot)
+	for _, event := range events {
+		byEvent[event.ID] = event
+	}
+	linkedRifts := make(map[uint32]bool)
+	var previousRiftEvent uint32
+	for i, proxy := range history.RiftOpening {
+		if i > 0 && proxy.EventID <= previousRiftEvent {
+			return fmt.Errorf("rift proxy %d is not ordered by event ID", i)
+		}
+		previousRiftEvent = proxy.EventID
+		event, ok := byEvent[proxy.EventID]
+		if !ok || event.Type != TectonicEventRiftSplitSnapshot || linkedRifts[proxy.EventID] {
+			return fmt.Errorf("rift proxy %d does not reference one unique TEVT split", i)
+		}
+		linkedRifts[proxy.EventID] = true
+		if !finite(proxy.StartTime) || !finite(proxy.EndTime) ||
+			proxy.StartTime != event.Time || proxy.EndTime != min(event.Time+cfg.TimeStep, cfg.Duration) {
+			return fmt.Errorf("rift proxy %d has invalid one-step time bounds", i)
+		}
+		vertices := make([]struct {
+			component, vertex uint32
+			value             TectonicEventVertex
+		}, 0)
+		for c, component := range event.Components {
+			if component.Type != TectonicEventPolyline {
+				continue
+			}
+			for v, vertex := range component.Vertices {
+				vertices = append(vertices, struct {
+					component, vertex uint32
+					value             TectonicEventVertex
+				}{uint32(c), uint32(v), vertex})
+			}
+		}
+		if len(vertices) != len(proxy.Vertices) {
+			return fmt.Errorf("rift proxy %d has %d vertices; TEVT has %d", i, len(proxy.Vertices), len(vertices))
+		}
+		if uint64(len(proxy.Vertices)) > math.MaxUint32 {
+			return fmt.Errorf("rift proxy %d has more than u32 vertices", i)
+		}
+		step := proxy.EndTime - proxy.StartTime
+		for j, record := range proxy.Vertices {
+			want := vertices[j]
+			if record.Component != want.component || record.Vertex != want.vertex {
+				return fmt.Errorf("rift proxy %d vertex %d is not in TEVT order", i, j)
+			}
+			available := step > 0 && want.value.Flags&TectonicEventNormalAvailable != 0
+			if record.Available != available || !finite(record.OpeningKm) ||
+				!available && record.OpeningKm != 0 {
+				return fmt.Errorf("rift proxy %d vertex %d has invalid availability or value", i, j)
+			}
+			if available {
+				expected := max(0, want.value.NormalSpeed) * step
+				if math.Abs(record.OpeningKm-expected) > 1e-12*max(1, math.Abs(expected)) {
+					return fmt.Errorf("rift proxy %d vertex %d opening differs from its TEVT projection", i, j)
+				}
+			}
+		}
+	}
+	for _, event := range events {
+		if event.Type == TectonicEventRiftSplitSnapshot && !linkedRifts[event.ID] {
+			return fmt.Errorf("TEVT rift split %d has no opening proxy", event.ID)
+		}
+	}
+	return nil
+}
+
+func checkSubductionProxyAvailability(attribute *Attribute) error {
+	if attribute == nil {
+		return nil
+	}
+	if attribute.Type != Uint8 || attribute.Components != 1 {
+		return errors.New("subduction_proxy_availability must be uint8 with 1 component")
+	}
+	for i, value := range attribute.Uint8s {
+		if value&^uint8(3) != 0 {
+			return fmt.Errorf("subduction_proxy_availability sample %d has reserved bits set", i)
+		}
+	}
+	return nil
+}
+
 func vectorLength(v [3]float64) (float64, bool) {
 	length2 := 0.0
 	for _, x := range v {
@@ -1970,7 +2345,7 @@ func Read(r io.Reader) (*World, error) {
 	}
 
 	world := &World{}
-	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, haveMotionHistory, haveSubductionHistory, haveTectonicEvents, havePaths, haveBoundaryKinematics bool
+	var haveMeta, haveSamples, haveTris, havePlateMotions, haveCollisionHistory, haveLineage, haveMotionHistory, haveSubductionHistory, haveTectonicEvents, haveDeformationHistory, havePaths, haveBoundaryKinematics bool
 	names := map[string]bool{}
 	for index := 0; ; index++ {
 		what := fmt.Sprintf("section %d", index)
@@ -2147,6 +2522,19 @@ func Read(r io.Reader) (*World, error) {
 				return nil, corrupt("%s: %v", what, err)
 			}
 
+		case kindDeformation:
+			if haveDeformationHistory {
+				return nil, corrupt("%s: more than one DPRX section", what)
+			}
+			if !haveSamples {
+				return nil, corrupt("%s: DPRX comes before SMPL", what)
+			}
+			haveDeformationHistory = true
+			world.DeformationHistory, err = decodeDeformationHistory(payload)
+			if err != nil {
+				return nil, corrupt("%s: %v", what, err)
+			}
+
 		case kindPaths:
 			if havePaths {
 				return nil, corrupt("%s: more than one PATH section", what)
@@ -2211,6 +2599,9 @@ func Read(r io.Reader) (*World, error) {
 			if err := checkTectonicEventHistory(world.TectonicEventHistory, world.PlateLineage, world.CollisionHistory, world.Config); err != nil {
 				return nil, corrupt("TEVT: %v", err)
 			}
+			if err := checkDeformationHistory(world.DeformationHistory, world.PlateLineage, world.CollisionHistory, world.TectonicEventHistory, world.Config); err != nil {
+				return nil, corrupt("DPRX: %v", err)
+			}
 			if err := checkPaths(world.Junctions, world.Paths); err != nil {
 				return nil, corrupt("PATH: %v", err)
 			}
@@ -2219,6 +2610,9 @@ func Read(r io.Reader) (*World, error) {
 			}
 			if err := checkBoundaryKinematics(world.BoundaryKinematics, world.Paths, world.PlateMotions); err != nil {
 				return nil, corrupt("BKIN: %v", err)
+			}
+			if err := checkSubductionProxyAvailability(world.Attribute(AttrSubductionProxyAvailability)); err != nil {
+				return nil, corrupt("ATTR: %v", err)
 			}
 			return world, nil
 

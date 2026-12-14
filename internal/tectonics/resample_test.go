@@ -268,6 +268,66 @@ func TestResampleCarriesFields(t *testing.T) {
 	}
 }
 
+// Compact Y4 budgets follow the same material and interpolation rules as
+// the corresponding crust. Scalars are blended; displacement vectors are
+// rotated and projected into the tangent plane.
+func TestResampleCarriesY4BudgetsWithMaterial(t *testing.T) {
+	const (
+		n     = 8000
+		turns = 4
+		dt    = 2.0
+		angle = 0.8
+	)
+	axis := sphere.Vec{X: 1, Y: -2, Z: 0.5}.Normalize()
+	w := onePlate(t, n, axis, angle/turns/dt)
+	for i, p := range w.Mesh.Points {
+		w.CrustType[i] = model.Continental
+		w.Elevation[i], w.Thickness[i] = 1, 35
+		value := 2*p.X - p.Y*p.Z + 0.5*p.Z*p.Z
+		w.SubductionUpliftBudget[i] = value
+		w.CollisionUpliftBudget[i] = 2 * value
+		w.ErosionBudget[i] = -value
+		w.OceanDampeningBudget[i] = 3 * value
+		w.TrenchFormationBudget[i] = -2 * value
+		w.SedimentAccretionBudget[i] = 4 * value
+		w.SubductionShorteningProxy[i] = vectorField(p)
+		w.SubductionLateralProxy[i] = vectorField(p).Scale(-0.5)
+		w.SubductionProxyAvailability[i] = 3
+	}
+	for range turns {
+		Advance(w, dt)
+		resample(t, w, dt)
+	}
+	total := sphere.NewRotation(axis, angle)
+	for i, q := range w.Mesh.Points {
+		if w.SubductionProxyAvailability[i] != 3 {
+			t.Fatalf("sample %d proxy availability mask %#x, want both channels available", i, w.SubductionProxyAvailability[i])
+		}
+		from := total.Inverse().Apply(q)
+		value := 2*from.X - from.Y*from.Z + 0.5*from.Z*from.Z
+		for _, gotWant := range [][2]float64{
+			{w.SubductionUpliftBudget[i], value},
+			{w.CollisionUpliftBudget[i], 2 * value},
+			{w.ErosionBudget[i], -value},
+			{w.OceanDampeningBudget[i], 3 * value},
+			{w.TrenchFormationBudget[i], -2 * value},
+			{w.SedimentAccretionBudget[i], 4 * value},
+		} {
+			if math.Abs(gotWant[0]-gotWant[1]) > 0.05 {
+				t.Fatalf("sample %d scalar budget %v, want %v", i, gotWant[0], gotWant[1])
+			}
+		}
+		want := total.Apply(vectorField(from))
+		if got := w.SubductionShorteningProxy[i]; got.Sub(want).Len() > 0.03 || math.Abs(got.Dot(q)) > 1e-12 {
+			t.Fatalf("sample %d shortening proxy %v, want %v and tangent", i, got, want)
+		}
+		want = want.Scale(-0.5)
+		if got := w.SubductionLateralProxy[i]; got.Sub(want).Len() > 0.015 || math.Abs(got.Dot(q)) > 1e-12 {
+			t.Fatalf("sample %d lateral proxy %v, want %v and tangent", i, got, want)
+		}
+	}
+}
+
 // Ridge directions are carried as unit tangent vectors.
 func TestResampleRidgeDirection(t *testing.T) {
 	axis := sphere.Vec{X: -1, Y: 0.3, Z: 2}.Normalize()
@@ -309,6 +369,17 @@ func TestResampleMovingPlates(t *testing.T) {
 	for seed := range uint64(3) {
 		w := moving(t, 6000, seed, earth())
 		decorate(w)
+		for i := range w.Mesh.Points {
+			w.SubductionUpliftBudget[i] = 1
+			w.CollisionUpliftBudget[i] = 2
+			w.ErosionBudget[i] = 3
+			w.OceanDampeningBudget[i] = 4
+			w.TrenchFormationBudget[i] = 5
+			w.SedimentAccretionBudget[i] = 6
+			w.SubductionShorteningProxy[i] = sphere.Vec{X: 1}
+			w.SubductionLateralProxy[i] = sphere.Vec{Y: 1}
+			w.SubductionProxyAvailability[i] = 3
+		}
 		var gaps, overlaps int
 		for round := range 6 {
 			for range 3 {
@@ -332,6 +403,31 @@ func TestResampleMovingPlates(t *testing.T) {
 
 			resample(t, w, 6)
 			checkCrust(t, w)
+			if round == 0 {
+				newOcean := 0
+				for i, hits := range holders {
+					if len(hits) != 0 {
+						if math.Abs(w.SubductionUpliftBudget[i]-1) > 1e-12 || math.Abs(w.CollisionUpliftBudget[i]-2) > 1e-12 ||
+							math.Abs(w.ErosionBudget[i]-3) > 1e-12 || math.Abs(w.OceanDampeningBudget[i]-4) > 1e-12 ||
+							math.Abs(w.TrenchFormationBudget[i]-5) > 1e-12 || math.Abs(w.SedimentAccretionBudget[i]-6) > 1e-12 ||
+							w.SubductionProxyAvailability[i] != 3 {
+							t.Fatalf("surviving material at sample %d did not carry its Y4 budgets", i)
+						}
+						continue
+					}
+					newOcean++
+					if w.CrustType[i] != model.Oceanic || w.SubductionUpliftBudget[i] != 0 ||
+						w.CollisionUpliftBudget[i] != 0 || w.ErosionBudget[i] != 0 ||
+						w.OceanDampeningBudget[i] != 0 || w.TrenchFormationBudget[i] != 0 ||
+						w.SedimentAccretionBudget[i] != 0 || w.SubductionShorteningProxy[i] != (sphere.Vec{}) ||
+						w.SubductionLateralProxy[i] != (sphere.Vec{}) || w.SubductionProxyAvailability[i] != 0 {
+						t.Fatalf("new gap crust at sample %d inherited a deformation budget or proxy", i)
+					}
+				}
+				if newOcean == 0 {
+					t.Fatal("resampling fixture produced no new oceanic crust")
+				}
+			}
 			held := make([]bool, w.NumPlates) // plates that hold a sample's position
 			for _, hs := range holders {
 				for _, h := range hs {

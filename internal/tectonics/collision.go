@@ -182,6 +182,12 @@ func Raise(p model.Params, z, dz, peak float64) float64 {
 // distance CollisionPenetration beneath the continental crust of Over.
 type Collision struct {
 	Over, Under int32
+	// StartTime and EndTime bound the model's pair-level closure
+	// accumulation, in My since simulation start.
+	StartTime, EndTime float64
+	// ShorteningKm is the accumulated maximum closing speed integral,
+	// in km. It is a model-specific pair proxy, not strain.
+	ShorteningKm float64
 	// At are the unit positions, as the plates lay when the collision was
 	// found, of the front samples of Over that had continental crust of
 	// Under beneath them, in order of sample number.
@@ -228,12 +234,26 @@ type Collision struct {
 // Until a pair collides, the continental crust of the higher-numbered
 // plate goes beneath the other and is consumed (Overrides).
 func (s *Subduction) Converge(w *model.World, dt float64) {
+	s.ConvergeInterval(w, dt, 0, dt)
+}
+
+// ConvergeInterval is Converge with simulation time bounds for its
+// accumulated collision-closure proxy.
+func (s *Subduction) ConvergeInterval(w *model.World, dt, start, end float64) {
 	plates := w.NumPlates
 	if len(s.closed) != plates*plates {
 		s.closed = make([]float64, plates*plates)
 		s.closing = make([]float64, plates*plates)
 		s.apart = make([]float64, plates*plates)
+		s.closedStart = make([]float64, plates*plates)
+		s.hasClosedStart = make([]bool, plates*plates)
 		s.measured = make([]float64, plates*plates)
+	}
+	if len(s.closedStart) != plates*plates {
+		s.closedStart = make([]float64, plates*plates)
+	}
+	if len(s.hasClosedStart) != plates*plates {
+		s.hasClosedStart = make([]bool, plates*plates)
 	}
 	clear(s.measured)
 	for q := range plates {
@@ -248,19 +268,29 @@ func (s *Subduction) Converge(w *model.World, dt float64) {
 	s.pending = s.pending[:0]
 	for pair, c := range s.measured {
 		if c > 0 {
+			if !s.hasClosedStart[pair] {
+				s.closedStart[pair], s.hasClosedStart[pair] = start, true
+			}
 			s.closing[pair], s.apart[pair] = c, 0
 		} else if s.closing[pair] > 0 {
 			if s.apart[pair] += moved; s.apart[pair] >= resampleDistance {
 				s.closing[pair], s.closed[pair], s.apart[pair] = 0, 0, 0
+				s.closedStart[pair], s.hasClosedStart[pair] = 0, false
 			}
 		}
 		s.closed[pair] += s.closing[pair] * dt
 		if !(c > 0) || s.closed[pair] < w.CollisionPenetration {
 			continue
 		}
+		shortening := s.closed[pair]
+		closedStart := s.closedStart[pair]
 		s.closing[pair], s.closed[pair] = 0, 0
+		s.closedStart[pair], s.hasClosedStart[pair] = 0, false
 		q, p := pair/plates, pair%plates
-		ev := Collision{Over: int32(q), Under: int32(p)}
+		ev := Collision{
+			Over: int32(q), Under: int32(p),
+			StartTime: closedStart, EndTime: end, ShorteningKm: shortening,
+		}
 		for _, i := range s.front[q] {
 			if s.approach[i] > 0 && int(s.under[i]) == p {
 				ev.At = append(ev.At, w.PlateRotation[q].Apply(w.Mesh.Points[i]))
@@ -413,6 +443,9 @@ func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64)
 			from, to = ev.Over, ev.Under
 		}
 		donorIdentity, recipientIdentity := w.PlateIdentity[from], w.PlateIdentity[to]
+		collisionEventIDs := make([]uint32, 0)
+		lineageEventIDs := make([]uint32, 0)
+		var proxyCentroid, proxyDirection sphere.Vec
 		var moving []int32
 		var radius []float64
 		for t, in := range contact {
@@ -453,6 +486,10 @@ func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64)
 				ConvergenceDirection: convergence,
 				ConvergenceSpeed:     speed,
 			})
+			collisionEventIDs = append(collisionEventIDs, eventID)
+			if len(collisionEventIDs) == 1 {
+				proxyCentroid, proxyDirection = tr.Centroid, convergence
+			}
 			w.PlateLineage = append(w.PlateLineage, model.PlateLineageEvent{
 				Type:              model.PlateAccreted,
 				Time:              time,
@@ -460,6 +497,7 @@ func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64)
 				RecipientIdentity: recipientIdentity,
 				CollisionEvent:    eventID,
 			})
+			lineageEventIDs = append(lineageEventIDs, lineageEventID)
 			// Collision.At is the set of YAEE collision-front samples at the
 			// end of the detecting step. It precedes the forced resampling;
 			// retain it as an explicitly unordered point set rather than
@@ -509,7 +547,9 @@ func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64)
 				if !(dz > 0) {
 					return
 				}
-				w.Elevation[j] = Raise(w.Params, w.Elevation[j], dz, w.CollisionCoefficient*tr.Area)
+				before := w.Elevation[j]
+				w.Elevation[j] = Raise(w.Params, before, dz, w.CollisionCoefficient*tr.Area)
+				w.CollisionUpliftBudget[j] += w.Elevation[j] - before
 				w.OrogenyType[j], w.OrogenyAge[j] = model.OrogenyHimalayan, 0
 				w.FoldDirection[j] = fold
 			}
@@ -549,6 +589,19 @@ func (s *Subduction) CollideAt(w *model.World, events []Collision, time float64)
 				}
 			}
 			forget()
+		}
+		if len(collisionEventIDs) > 0 {
+			w.CollisionShorteningProxies = append(w.CollisionShorteningProxies, model.CollisionShorteningProxy{
+				StartTime:         ev.StartTime,
+				EndTime:           ev.EndTime,
+				DonorIdentity:     donorIdentity,
+				RecipientIdentity: recipientIdentity,
+				ShorteningKm:      ev.ShorteningKm,
+				Centroid:          proxyCentroid,
+				Direction:         proxyDirection,
+				CollisionEvents:   collisionEventIDs,
+				LineageEvents:     lineageEventIDs,
+			})
 		}
 	}
 	if moved > 0 {

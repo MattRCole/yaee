@@ -194,15 +194,17 @@ type Subduction struct {
 
 	// Continental collision (§4.2); see Converge and Collide. These are
 	// kept across resamplings.
-	areas    []float64   // per sample: sphere.Mesh.PointAreas
-	approach []float64   // per sample: the closing speed in km/My of a collision front sample, or 0
-	closed   []float64   // per pair of plates, [over · plates + under]: the interpenetration distance in km
-	closing  []float64   // per pair: the closing speed in km/My last measured
-	apart    []float64   // per pair: km the fastest sample has moved since the pair last had a collision front
-	measured []float64   // scratch of Converge
-	pending  []Collision // found by the latest call of Converge
-	surge2   []float64   // scratch of Collide, as dist2
-	surgeAt  []int32     // scratch of Collide, as site
+	areas          []float64 // per sample: sphere.Mesh.PointAreas
+	approach       []float64 // per sample: the closing speed in km/My of a collision front sample, or 0
+	closed         []float64 // per pair of plates, [over · plates + under]: the interpenetration distance in km
+	closing        []float64 // per pair: the closing speed in km/My last measured
+	apart          []float64 // per pair: km the fastest sample has moved since the pair last had a collision front
+	closedStart    []float64 // per pair: start time of the current detector accumulation
+	hasClosedStart []bool
+	measured       []float64   // scratch of Converge
+	pending        []Collision // found by the latest call of Converge
+	surge2         []float64   // scratch of Collide, as dist2
+	surgeAt        []int32     // scratch of Collide, as site
 }
 
 // nearPlate is, for each sample, one of the plates near it, and a
@@ -781,6 +783,7 @@ func (s *Subduction) Uplift(ctx context.Context, w *model.World, dt float64) err
 			u *= max(0, 1-max(z, 0)/w.MaxContinentalElevation)
 			rose := min(z+u*dt, max(z, w.MaxContinentalElevation))
 			w.Elevation[i] = rose
+			w.SubductionUpliftBudget[i] += rose - z
 			w.Uplift[i] = u
 			if u > 0 && rose > 0 && (z <= 0 || w.OrogenyType[i] == model.OrogenyNone) {
 				w.OrogenyType[i] = model.OrogenyAndean
@@ -887,6 +890,7 @@ func (s *Subduction) Trenches(ctx context.Context, w *model.World, dt float64) e
 			if t := w.Trench[i]; t > 0 {
 				f := min(t, fill)
 				w.Elevation[i] += f
+				w.SedimentAccretionBudget[i] += f
 				w.Trench[i] = t - f
 			}
 		}
@@ -924,8 +928,10 @@ func (s *Subduction) Trenches(ctx context.Context, w *model.World, dt float64) e
 				if share := 1 - d/trenchWidth; share > 0 {
 					whole := w.Elevation[i] + w.Trench[i]
 					if t := (whole - w.TrenchElevation) * share * share; t > w.Trench[i] {
+						before := w.Elevation[i]
 						w.Trench[i] = t
 						w.Elevation[i] = whole - t
+						w.TrenchFormationBudget[i] += w.Elevation[i] - before
 					}
 				}
 			}
@@ -958,7 +964,9 @@ func Erode(ctx context.Context, w *model.World, dt float64) error {
 	return model.ParallelRange(ctx, len(w.CrustType), func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			if w.CrustType[i] == model.Continental && w.Elevation[i] > 0 {
+				before := w.Elevation[i]
 				w.Elevation[i] *= keep
+				w.ErosionBudget[i] += w.Elevation[i] - before
 			}
 		}
 	})

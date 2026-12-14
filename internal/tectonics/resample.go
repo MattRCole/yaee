@@ -164,18 +164,27 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 	}
 
 	next := model.World{
-		Plate:          make([]int32, n),
-		CrustType:      make([]uint8, n),
-		Thickness:      make([]float64, n),
-		Elevation:      make([]float64, n),
-		OceanicAge:     make([]float64, n),
-		RidgeDirection: make([]sphere.Vec, n),
-		OrogenyAge:     make([]float64, n),
-		OrogenyType:    make([]uint8, n),
-		FoldDirection:  make([]sphere.Vec, n),
-		Uplift:         make([]float64, n),
-		Trench:         make([]float64, n),
-		CollisionTrace: make([][]model.CollisionTrace, n),
+		Plate:                       make([]int32, n),
+		CrustType:                   make([]uint8, n),
+		Thickness:                   make([]float64, n),
+		Elevation:                   make([]float64, n),
+		OceanicAge:                  make([]float64, n),
+		RidgeDirection:              make([]sphere.Vec, n),
+		OrogenyAge:                  make([]float64, n),
+		OrogenyType:                 make([]uint8, n),
+		FoldDirection:               make([]sphere.Vec, n),
+		Uplift:                      make([]float64, n),
+		SubductionUpliftBudget:      make([]float64, n),
+		CollisionUpliftBudget:       make([]float64, n),
+		ErosionBudget:               make([]float64, n),
+		OceanDampeningBudget:        make([]float64, n),
+		TrenchFormationBudget:       make([]float64, n),
+		SedimentAccretionBudget:     make([]float64, n),
+		SubductionShorteningProxy:   make([]sphere.Vec, n),
+		SubductionLateralProxy:      make([]sphere.Vec, n),
+		SubductionProxyAvailability: make([]uint8, n),
+		Trench:                      make([]float64, n),
+		CollisionTrace:              make([][]model.CollisionTrace, n),
 	}
 	err := model.ParallelRange(ctx, n, func(lo, hi int) {
 		for i := lo; i < hi; i++ {
@@ -226,6 +235,15 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 				next.FoldDirection[i] = w.FoldDirection[s]
 				next.Uplift[i] = w.Uplift[s]
 				next.Trench[i] = w.Trench[s]
+				next.SubductionUpliftBudget[i] = w.SubductionUpliftBudget[s]
+				next.CollisionUpliftBudget[i] = w.CollisionUpliftBudget[s]
+				next.ErosionBudget[i] = w.ErosionBudget[s]
+				next.OceanDampeningBudget[i] = w.OceanDampeningBudget[s]
+				next.TrenchFormationBudget[i] = w.TrenchFormationBudget[s]
+				next.SedimentAccretionBudget[i] = w.SedimentAccretionBudget[s]
+				next.SubductionShorteningProxy[i] = w.SubductionShorteningProxy[s]
+				next.SubductionLateralProxy[i] = w.SubductionLateralProxy[s]
+				next.SubductionProxyAvailability[i] = w.SubductionProxyAvailability[s]
 				next.CollisionTrace[i] = append(next.CollisionTrace[i], w.CollisionTrace[s]...)
 				continue
 			}
@@ -263,6 +281,19 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 				}
 			}
 			next.Uplift[i] = blend(w.Uplift)
+			next.SubductionUpliftBudget[i] = blend(w.SubductionUpliftBudget)
+			next.CollisionUpliftBudget[i] = blend(w.CollisionUpliftBudget)
+			next.ErosionBudget[i] = blend(w.ErosionBudget)
+			next.OceanDampeningBudget[i] = blend(w.OceanDampeningBudget)
+			next.TrenchFormationBudget[i] = blend(w.TrenchFormationBudget)
+			next.SedimentAccretionBudget[i] = blend(w.SedimentAccretionBudget)
+			next.SubductionShorteningProxy[i] = direction(w.SubductionShorteningProxy)
+			next.SubductionLateralProxy[i] = direction(w.SubductionLateralProxy)
+			for j, corner := range corners {
+				if weights[j] > 0 {
+					next.SubductionProxyAvailability[i] |= w.SubductionProxyAvailability[corner]
+				}
+			}
 			next.Trench[i] = blend(w.Trench)
 			if next.OrogenyType[i] != model.OrogenyNone {
 				// Among the corners that have an orogeny.
@@ -300,6 +331,15 @@ func Resample(ctx context.Context, w *model.World, elapsed float64) error {
 	w.OrogenyType = next.OrogenyType
 	w.FoldDirection = next.FoldDirection
 	w.Uplift = next.Uplift
+	w.SubductionUpliftBudget = next.SubductionUpliftBudget
+	w.CollisionUpliftBudget = next.CollisionUpliftBudget
+	w.ErosionBudget = next.ErosionBudget
+	w.OceanDampeningBudget = next.OceanDampeningBudget
+	w.TrenchFormationBudget = next.TrenchFormationBudget
+	w.SedimentAccretionBudget = next.SedimentAccretionBudget
+	w.SubductionShorteningProxy = next.SubductionShorteningProxy
+	w.SubductionLateralProxy = next.SubductionLateralProxy
+	w.SubductionProxyAvailability = next.SubductionProxyAvailability
 	w.Trench = next.Trench
 	w.CollisionTrace = next.CollisionTrace
 	clear(w.Subducted)

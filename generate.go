@@ -249,9 +249,24 @@ func cloneModelWorld(w *model.World) *model.World {
 	c.FoldDirection = slices.Clone(w.FoldDirection)
 	c.Subducted = slices.Clone(w.Subducted)
 	c.Uplift = slices.Clone(w.Uplift)
+	c.SubductionUpliftBudget = slices.Clone(w.SubductionUpliftBudget)
+	c.CollisionUpliftBudget = slices.Clone(w.CollisionUpliftBudget)
+	c.ErosionBudget = slices.Clone(w.ErosionBudget)
+	c.OceanDampeningBudget = slices.Clone(w.OceanDampeningBudget)
+	c.TrenchFormationBudget = slices.Clone(w.TrenchFormationBudget)
+	c.SedimentAccretionBudget = slices.Clone(w.SedimentAccretionBudget)
+	c.SubductionShorteningProxy = slices.Clone(w.SubductionShorteningProxy)
+	c.SubductionLateralProxy = slices.Clone(w.SubductionLateralProxy)
+	c.SubductionProxyAvailability = slices.Clone(w.SubductionProxyAvailability)
 	c.Trench = slices.Clone(w.Trench)
 	c.RockType = slices.Clone(w.RockType)
 	c.CollisionEvents = slices.Clone(w.CollisionEvents)
+	c.CollisionShorteningProxies = make([]model.CollisionShorteningProxy, len(w.CollisionShorteningProxies))
+	for i, proxy := range w.CollisionShorteningProxies {
+		c.CollisionShorteningProxies[i] = proxy
+		c.CollisionShorteningProxies[i].CollisionEvents = slices.Clone(proxy.CollisionEvents)
+		c.CollisionShorteningProxies[i].LineageEvents = slices.Clone(proxy.LineageEvents)
+	}
 	c.CollisionTrace = make([][]model.CollisionTrace, len(w.CollisionTrace))
 	for i := range w.CollisionTrace {
 		c.CollisionTrace[i] = slices.Clone(w.CollisionTrace[i])
@@ -314,6 +329,15 @@ func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 		{Name: AttrFoldDirection, Unit: "", Type: Float64, Components: 3, Float64s: flatten(mw.FoldDirection)},
 		{Name: AttrUplift, Unit: "km/My", Type: Float64, Components: 1, Float64s: mw.Uplift},
 		{Name: AttrRockType, Unit: "", Type: Uint8, Components: 1, Uint8s: mw.RockType},
+		{Name: AttrSubductionUpliftBudget, Unit: "km", Type: Float64, Components: 1, Float64s: mw.SubductionUpliftBudget},
+		{Name: AttrCollisionUpliftBudget, Unit: "km", Type: Float64, Components: 1, Float64s: mw.CollisionUpliftBudget},
+		{Name: AttrErosionBudget, Unit: "km", Type: Float64, Components: 1, Float64s: mw.ErosionBudget},
+		{Name: AttrOceanDampeningBudget, Unit: "km", Type: Float64, Components: 1, Float64s: mw.OceanDampeningBudget},
+		{Name: AttrTrenchFormationBudget, Unit: "km", Type: Float64, Components: 1, Float64s: mw.TrenchFormationBudget},
+		{Name: AttrSedimentAccretionBudget, Unit: "km", Type: Float64, Components: 1, Float64s: mw.SedimentAccretionBudget},
+		{Name: AttrSubductionShorteningProxy, Unit: "km", Type: Float64, Components: 3, Float64s: flatten(mw.SubductionShorteningProxy)},
+		{Name: AttrSubductionLateralProxy, Unit: "km", Type: Float64, Components: 3, Float64s: flatten(mw.SubductionLateralProxy)},
+		{Name: AttrSubductionProxyAvailability, Unit: "", Type: Uint8, Components: 1, Uint8s: mw.SubductionProxyAvailability},
 	}
 	w.PlateMotions = make([]PlateMotion, mw.NumPlates)
 	for k := range w.PlateMotions {
@@ -451,6 +475,7 @@ func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 			Components:        components,
 		}
 	}
+	w.DeformationHistory = exportDeformationHistory(cfg, mw)
 	var err error
 	var meshNormals [][][3]float64
 	w.Junctions, w.Paths, meshNormals, err = derivePathsWithNormals(ctx, w.Positions, w.Triangles, mw.Plate, mw.Elevation)
@@ -459,6 +484,55 @@ func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 	}
 	w.BoundaryKinematics = deriveBoundaryKinematics(w.Paths, meshNormals, w.PlateMotions, cfg.Radius)
 	return w, nil
+}
+
+func exportDeformationHistory(cfg Config, mw *model.World) *DeformationHistory {
+	history := &DeformationHistory{
+		CollisionShortening: make([]CollisionShorteningProxy, len(mw.CollisionShorteningProxies)),
+		RiftOpening:         make([]RiftOpeningProxy, 0),
+	}
+	for i, proxy := range mw.CollisionShorteningProxies {
+		history.CollisionShortening[i] = CollisionShorteningProxy{
+			StartTime:         proxy.StartTime,
+			EndTime:           proxy.EndTime,
+			DonorIdentity:     proxy.DonorIdentity,
+			RecipientIdentity: proxy.RecipientIdentity,
+			ShorteningKm:      proxy.ShorteningKm,
+			Centroid:          [3]float64{proxy.Centroid.X, proxy.Centroid.Y, proxy.Centroid.Z},
+			Direction:         [3]float64{proxy.Direction.X, proxy.Direction.Y, proxy.Direction.Z},
+			CollisionEvents:   slices.Clone(proxy.CollisionEvents),
+			LineageEvents:     slices.Clone(proxy.LineageEvents),
+		}
+	}
+	for _, event := range mw.TectonicEventHistory {
+		if event.Type != model.TectonicEventRiftSplit {
+			continue
+		}
+		proxy := RiftOpeningProxy{
+			EventID:   event.ID,
+			StartTime: event.Time,
+			EndTime:   min(event.Time+cfg.TimeStep, cfg.Duration),
+		}
+		step := proxy.EndTime - proxy.StartTime
+		for componentIndex, component := range event.Components {
+			if component.Type != model.TectonicEventPolyline {
+				continue
+			}
+			for vertexIndex, vertex := range component.Vertices {
+				record := RiftOpeningVertex{
+					Component: uint32(componentIndex),
+					Vertex:    uint32(vertexIndex),
+				}
+				if step > 0 && vertex.Flags&model.TectonicEventNormalAvailable != 0 {
+					record.Available = true
+					record.OpeningKm = max(0, vertex.NormalSpeed) * step
+				}
+				proxy.Vertices = append(proxy.Vertices, record)
+			}
+		}
+		history.RiftOpening = append(history.RiftOpening, proxy)
+	}
+	return history
 }
 
 // flatten returns the vectors' components: x, y, z of each in turn.

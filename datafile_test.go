@@ -128,6 +128,9 @@ func TestRoundTripGenerated(t *testing.T) {
 	if w.TectonicEventHistory == nil {
 		t.Fatal("Generate did not provide tectonic-event snapshots")
 	}
+	if w.DeformationHistory == nil {
+		t.Fatal("Generate did not provide deformation budgets")
+	}
 	plate := w.Attribute(yaee.AttrPlate)
 	if len(w.PlateLineage.FinalPlates) != len(w.PlateMotions) {
 		t.Fatalf("final identity map has %d entries for %d motions", len(w.PlateLineage.FinalPlates), len(w.PlateMotions))
@@ -151,6 +154,14 @@ func TestRoundTripGenerated(t *testing.T) {
 	// DeepEqual treats 0 and -0 as equal; the bytes do not.
 	if !bytes.Equal(encode(t, got), data) {
 		t.Fatal("writing the world read back gives different bytes")
+	}
+	bad := *w
+	bad.Attributes = slices.Clone(w.Attributes)
+	availability := bad.Attribute(yaee.AttrSubductionProxyAvailability)
+	availability.Uint8s = slices.Clone(availability.Uint8s)
+	availability.Uint8s[0] |= 0x80
+	if err := yaee.Write(io.Discard, &bad); !errors.Is(err, yaee.ErrInvalidWorld) {
+		t.Fatalf("Write with reserved Y4 availability bits: got %v, want ErrInvalidWorld", err)
 	}
 	foundAccretion := false
 	for i, event := range w.TectonicEventHistory {
@@ -230,6 +241,17 @@ func TestRoundTripGenerated(t *testing.T) {
 			for _, component := range event.Components {
 				payload += 24 + 89*len(component.Vertices)
 			}
+		}
+		want += 16 + payload
+	}
+	if w.DeformationHistory != nil {
+		payload := 4
+		for _, proxy := range w.DeformationHistory.CollisionShortening {
+			payload += 96 + 4*(len(proxy.CollisionEvents)+len(proxy.LineageEvents))
+		}
+		payload += 4
+		for _, proxy := range w.DeformationHistory.RiftOpening {
+			payload += 24 + 20*len(proxy.Vertices)
 		}
 		want += 16 + payload
 	}
@@ -333,6 +355,18 @@ func TestRoundTripTectonicEventHistory(t *testing.T) {
 		len(event.Components) == 0 {
 		t.Fatalf("forced rift snapshot has invalid timing, linkage, or geometry: %+v", event)
 	}
+	if len(w.DeformationHistory.RiftOpening) != 1 {
+		t.Fatalf("rift opening proxies = %d, want one", len(w.DeformationHistory.RiftOpening))
+	}
+	opening := w.DeformationHistory.RiftOpening[0]
+	if opening.EventID != event.ID || opening.StartTime != cfg.Duration || opening.EndTime != cfg.Duration {
+		t.Fatalf("split at run end has invalid zero-duration opening support: %+v", opening)
+	}
+	for _, vertex := range opening.Vertices {
+		if vertex.Available || vertex.OpeningKm != 0 {
+			t.Fatalf("run-end split has an available following-step proxy: %+v", vertex)
+		}
+	}
 	for i, anchor := range event.Anchors {
 		if anchor.ChildIdentity != event.Children[i] {
 			t.Fatalf("anchor %d identifies child %d, want %d", i, anchor.ChildIdentity, event.Children[i])
@@ -358,6 +392,75 @@ func TestRoundTripTectonicEventHistory(t *testing.T) {
 	}
 }
 
+func TestY4ZeroDurationHasAvailableZeroBudgets(t *testing.T) {
+	cfg := smallConfig(24)
+	cfg.Duration = 0
+	w := mustGenerate(t, cfg)
+	if w.DeformationHistory == nil || len(w.DeformationHistory.CollisionShortening) != 0 ||
+		len(w.DeformationHistory.RiftOpening) != 0 {
+		t.Fatalf("zero-duration deformation history = %+v, want present and empty", w.DeformationHistory)
+	}
+	for _, name := range []string{
+		yaee.AttrSubductionUpliftBudget,
+		yaee.AttrCollisionUpliftBudget,
+		yaee.AttrErosionBudget,
+		yaee.AttrOceanDampeningBudget,
+		yaee.AttrTrenchFormationBudget,
+		yaee.AttrSedimentAccretionBudget,
+		yaee.AttrSubductionShorteningProxy,
+		yaee.AttrSubductionLateralProxy,
+		yaee.AttrSubductionProxyAvailability,
+	} {
+		a := w.Attribute(name)
+		if a == nil {
+			t.Fatalf("missing zero-duration budget attribute %q", name)
+		}
+		if a.Type == yaee.Uint8 {
+			for i, value := range a.Uint8s {
+				if value != 0 {
+					t.Fatalf("attribute %q element %d = %v, want unavailable", name, i, value)
+				}
+			}
+			continue
+		}
+		for i, value := range a.Float64s {
+			if value != 0 {
+				t.Fatalf("attribute %q element %d = %v, want a valid zero", name, i, value)
+			}
+		}
+	}
+}
+
+func TestRiftOpeningProxyUsesFollowingStepInterval(t *testing.T) {
+	cfg := riftingEventConfig()
+	cfg.Duration = 4
+	w := mustGenerate(t, cfg)
+	if len(w.TectonicEventHistory) == 0 || len(w.DeformationHistory.RiftOpening) == 0 {
+		t.Fatal("forced rifting produced no event or opening proxy")
+	}
+	event := w.TectonicEventHistory[0]
+	proxy := w.DeformationHistory.RiftOpening[0]
+	if proxy.EventID != event.ID || proxy.StartTime != event.Time || proxy.EndTime != min(event.Time+cfg.TimeStep, cfg.Duration) ||
+		proxy.EndTime <= proxy.StartTime {
+		t.Fatalf("opening proxy interval/link = %+v for event %+v", proxy, event)
+	}
+	available := 0
+	for _, vertex := range proxy.Vertices {
+		source := event.Components[vertex.Component].Vertices[vertex.Vertex]
+		if source.Flags&yaee.TectonicEventNormalAvailable == 0 {
+			t.Fatalf("proxy includes a vertex without a TEVT normal: %+v", vertex)
+		}
+		want := math.Max(0, source.NormalSpeed) * (proxy.EndTime - proxy.StartTime)
+		if !vertex.Available || math.Abs(vertex.OpeningKm-want) > 1e-12*math.Max(1, want) {
+			t.Fatalf("opening proxy vertex %+v, want available %v km", vertex, want)
+		}
+		available++
+	}
+	if available == 0 {
+		t.Fatal("rift event has no locally available opening proxy vertices")
+	}
+}
+
 func TestTectonicEventHistoryZeroComponentRiftRoundTrip(t *testing.T) {
 	w := mustGenerate(t, riftingEventConfig())
 	if len(w.TectonicEventHistory) != 1 ||
@@ -366,6 +469,10 @@ func TestTectonicEventHistoryZeroComponentRiftRoundTrip(t *testing.T) {
 	}
 	zero := *w
 	zero.TectonicEventHistory = cloneTectonicEvents(w.TectonicEventHistory)
+	deformation := *w.DeformationHistory
+	deformation.RiftOpening = slices.Clone(w.DeformationHistory.RiftOpening)
+	deformation.RiftOpening[0].Vertices = nil
+	zero.DeformationHistory = &deformation
 	event := &zero.TectonicEventHistory[0]
 	event.Components = nil
 	id, parent, children, anchors, time := event.ID, event.ParentIdentity,
@@ -464,6 +571,19 @@ func TestTectonicEventHistoryMalformedPayloads(t *testing.T) {
 				t.Fatalf("Read: got %v, want ErrCorrupt", err)
 			}
 		})
+	}
+}
+
+func TestDeformationHistoryMalformedPayload(t *testing.T) {
+	w := mustGenerate(t, smallConfig(2000))
+	data := encode(t, w)
+	payload := sectionPayload(data, "DPRX")
+	if len(payload) < 8 {
+		t.Fatalf("DPRX payload has %d bytes, want two counts", len(payload))
+	}
+	corrupt := replaceSection(data, "DPRX", payload[:len(payload)-1])
+	if _, err := yaee.Read(bytes.NewReader(corrupt)); !errors.Is(err, yaee.ErrCorrupt) {
+		t.Fatalf("Read truncated DPRX payload: got %v, want ErrCorrupt", err)
 	}
 }
 
@@ -763,11 +883,42 @@ func TestSubductionFrontRejectsNearlyRadialFrameResidual(t *testing.T) {
 	}
 }
 
+func TestReadLegacyVersion110WithoutY4(t *testing.T) {
+	w := mustGenerate(t, smallConfig(2000))
+	legacy := *w
+	legacy.Version = "1.10.0"
+	legacy.Attributes = slices.Clone(w.Attributes[:11])
+	legacy.DeformationHistory = nil
+	data := encode(t, &legacy)
+	got, err := yaee.Read(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("Read v1.10.0-compatible file: %v", err)
+	}
+	if got.DeformationHistory != nil {
+		t.Fatalf("legacy file has DPRX data %#v; want nil", got.DeformationHistory)
+	}
+	for _, name := range []string{
+		yaee.AttrSubductionUpliftBudget,
+		yaee.AttrCollisionUpliftBudget,
+		yaee.AttrErosionBudget,
+		yaee.AttrOceanDampeningBudget,
+		yaee.AttrTrenchFormationBudget,
+		yaee.AttrSedimentAccretionBudget,
+		yaee.AttrSubductionShorteningProxy,
+		yaee.AttrSubductionLateralProxy,
+		yaee.AttrSubductionProxyAvailability,
+	} {
+		if got.Attribute(name) != nil {
+			t.Fatalf("legacy file unexpectedly has Y4 attribute %q", name)
+		}
+	}
+}
+
 func TestReadLegacyWithoutMotionHistory(t *testing.T) {
 	w := mustGenerate(t, smallConfig(24))
 	data := encode(t, w)
-	legacy := removeSection(removeSection(removeSection(data, "PMOT"), "SFRN"), "TEVT")
-	meta := bytes.Replace(sectionPayload(legacy, "META"), []byte(`"library_version":"1.10.0"`), []byte(`"library_version":"1.7.0"`), 1)
+	legacy := removeSection(removeSection(removeSection(removeSection(data, "PMOT"), "SFRN"), "TEVT"), "DPRX")
+	meta := bytes.Replace(sectionPayload(legacy, "META"), []byte(`"library_version":"1.11.0"`), []byte(`"library_version":"1.7.0"`), 1)
 	legacy = replaceSection(legacy, "META", meta)
 	got, err := yaee.Read(bytes.NewReader(legacy))
 	if err != nil {
@@ -1244,9 +1395,9 @@ func TestReadReturnsReaderError(t *testing.T) {
 	}
 }
 
-// exampleWorld is the world of the example in docs/datafile.md. Its
-// recorded library version is fixed, so that the example does not change
-// with every release.
+// exampleWorld is the zero-duration world of the example in docs/datafile.md.
+// Its recorded library version is fixed so the example only changes when
+// the documented file contract changes.
 func exampleWorld(t testing.TB) *yaee.World {
 	cfg := yaee.DefaultConfig()
 	cfg.Seed = 42
@@ -1254,9 +1405,9 @@ func exampleWorld(t testing.TB) *yaee.World {
 	cfg.Plates = 2
 	cfg.Duration = 0 // the initial world, which later versions change least
 	w := mustGenerate(t, cfg)
-	w.Version = "1.8.0"
-	// Keep this compact example focused on required sections plus PLIN and
-	// PMOT; paths and boundary kinematics are optional.
+	w.Version = "1.11.0"
+	// Keep this compact example focused on the generated Y4 contract and
+	// lifecycle/motion history; paths and boundary kinematics are optional.
 	w.Junctions, w.Paths, w.BoundaryKinematics = nil, nil, nil
 	return w
 }
@@ -1268,7 +1419,7 @@ const (
 	exampleEnd   = "<!-- example:end -->\n"
 )
 
-// The committed example is a fixed version 1.8.0 world. Its annotated
+// The committed example is a fixed version 1.11.0 world. Its annotated
 // listing is exact; its plate motions may differ from a local Generate
 // because floating-point math can vary by CPU architecture.
 //
@@ -1324,8 +1475,11 @@ func TestExampleFile(t *testing.T) {
 		!reflect.DeepEqual(got.Positions, want.Positions) || !reflect.DeepEqual(got.Triangles, want.Triangles) ||
 		!reflect.DeepEqual(got.Attributes, want.Attributes) ||
 		!reflect.DeepEqual(got.PlateLineage, want.PlateLineage) ||
-		!reflect.DeepEqual(got.PlateMotionHistory, want.PlateMotionHistory) {
-		t.Errorf("%s does not contain the example config, samples, triangles, attributes, plate lineage, and motion history", examplePath)
+		!reflect.DeepEqual(got.PlateMotionHistory, want.PlateMotionHistory) ||
+		!reflect.DeepEqual(got.SubductionFrontHistory, want.SubductionFrontHistory) ||
+		!reflect.DeepEqual(got.TectonicEventHistory, want.TectonicEventHistory) ||
+		!reflect.DeepEqual(got.DeformationHistory, want.DeformationHistory) {
+		t.Errorf("%s does not contain the example config, samples, triangles, Y4 attributes, and histories", examplePath)
 	}
 }
 
@@ -1482,6 +1636,33 @@ func annotate(t testing.TB, data []byte) string {
 						return fmt.Sprintf("interval %d rotation %s = %s", i, component, float(math.Float64frombits(le.Uint64(b))))
 					})
 				}
+			}
+		case "SFRN":
+			count := int(le.Uint32(lazy(4, func(b []byte) string {
+				return fmt.Sprintf("R = %d subduction-front snapshots", le.Uint32(b))
+			})))
+			if count != 0 {
+				t.Fatalf("annotate: example SFRN has %d records; add a record annotation", count)
+			}
+		case "TEVT":
+			count := int(le.Uint32(lazy(4, func(b []byte) string {
+				return fmt.Sprintf("R = %d tectonic-event snapshots", le.Uint32(b))
+			})))
+			if count != 0 {
+				t.Fatalf("annotate: example TEVT has %d records; add a record annotation", count)
+			}
+		case "DPRX":
+			collisions := int(le.Uint32(lazy(4, func(b []byte) string {
+				return fmt.Sprintf("C = %d collision-closure proxies", le.Uint32(b))
+			})))
+			if collisions != 0 {
+				t.Fatalf("annotate: example DPRX has %d collision records; add a record annotation", collisions)
+			}
+			rifts := int(le.Uint32(lazy(4, func(b []byte) string {
+				return fmt.Sprintf("R = %d rift-opening proxies", le.Uint32(b))
+			})))
+			if rifts != 0 {
+				t.Fatalf("annotate: example DPRX has %d rift records; add a record annotation", rifts)
 			}
 		case "BKIN":
 			records := int(le.Uint32(lazy(4, func(b []byte) string {

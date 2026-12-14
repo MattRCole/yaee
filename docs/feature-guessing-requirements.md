@@ -38,8 +38,8 @@ triangulation.
 | Geometry | Spherical/world coordinates, a declared reference frame and units, and a geometry representation with a stated resolution/tolerance. Feature geometry is generated independently of YAEE sample or triangle edges. |
 | Event identity and time | Stable event ID; start/end time and time span in My; event order; whether the record is an instant, interval, or inferred/assumed event. |
 | Participants and roles | Stable plate/domain IDs through time, with roles such as overriding, downgoing, colliding, extending, or accreted. Final YAEE plate numbers are not persistent IDs. |
-| Kinematics and deformation | Spatially varying signed boundary-normal and boundary-tangential velocity, with a stated sign convention; accumulated displacement and strain through the event, not only endpoint velocity. Include uncertainty and unavailable-data flags. |
-| Vertical response | Process-attributed vertical displacement/rate through time, with datum, footprint, mechanism, and uncertainty. Separate uplift/subsidence mechanisms rather than storing only final height. |
+| Kinematics and deformation | Spatially varying signed boundary-normal and boundary-tangential velocity, with a stated sign convention. If accumulated horizontal values are estimates from YAEE's simplified rules, label them as process-specific displacement proxies, not physical strain. Include equation, time support, spatial support, provenance, uncertainty, and unavailable-data flags. |
+| Vertical response | Process-attributed vertical increments/rates through time, with datum, footprint, mechanism, and uncertainty. Keep actual YAEE elevation changes separate by process rather than substituting final height. |
 | Material and domain context | Crust/lithosphere type, thickness, age, strength/rheology, thermal state, layering, inherited structures, and sediment/magma context as available. Mark unknown values explicitly; do not substitute a coarse rock category for these properties. |
 | Provenance and confidence | Source or scenario assumption for each event/domain/field, native resolution, interpolation method, uncertainty/confidence, and whether a value is YAEE output, a downstream model result, or independent input. |
 
@@ -54,6 +54,7 @@ triangulation.
 | `BKIN` | Signed final boundary-normal and boundary-tangential relative speeds at the controls of kind-1 `PATH` paths, with local frame availability flags. | Endpoint snapshot only: no accumulated strain/displacement, past kinematics, or validated fault/process classification. |
 | `SFRN` | Ordered unit-vector snapshots of YAEE-detected subduction-front components at each step end; stable overriding/downgoing `PLIN` identities; step interval; signed local normal/tangential relative speeds using step-start motion; explicit frame availability. | Independent snapshots, not episodes or tracks. Native sample-scale geometry only; no sub-grid detail, material trajectories, slab geometry, trench, fault, suture, or geological validation. |
 | `TEVT` / `TectonicEventHistory` | Stable event ID equal to its `PLIN` event index; exact instant; collision/accretion links to `COLL` and `PLIN`; deterministic point sets for successful collision transfers; one actual `RiftAt` seed-sample anchor per split child; mesh-derived ordered child-boundary components when resolvable; local signed rift motion where the frame is available. | Collision points are pair-wide YAEE collision-front samples at the detecting step end before forced resampling; if one plate-pair event transfers several terranes, the same point set is repeated for each accretion record. They are not an ordered line, terrane outline, or proven suture. A rift anchor is a split-generator placement cue, not a boundary vertex, rift axis, fault, or geological observation. A rift event may have zero boundary components at native sample scale. No collision local signed frame is stored. |
+| Y4 `ATTR` budgets/proxies and `DPRX` | Six exact per-sample vertical increments; per-sample subduction shortening/lateral displacement proxies with an availability mask; pair-level collision-closure proxies; and one-following-step rift-opening projections linked to `TEVT`. | Horizontal values are YAEE-model proxies, not physical strain. Subduction vectors are accumulated front-rate projections, collision closure is pair-level, and rift opening projects split-time speed over one step only. Use each field's units, equation, time/spatial support, process channel, and availability; do not infer missing history. |
 | `COLL` / `CollisionHistory` | For each recorded accreted-terrane collision: event time, aggregate area, centroid, convergence direction/speed, influence radius and peak surge; surviving sample-indexed influence/fold footprint. | Not every collision attempt; no event duration or terrane outline. Footprints follow surviving material and can be diffuse or empty. `TEVT` adds a collision-front point set, not a connected contact/suture line. |
 | Per-sample `ATTR`s | `plate`, `crust_type`, `thickness`, `elevation`, `oceanic_age`, `ridge_direction`, `orogeny_age`, `orogeny_type`, `fold_direction`, `uplift`, `rock_type`. Useful as provisional spatial/context cues. | Not process histories or independent geological observations. `uplift` is subduction uplift in the last step; `orogeny_*` are YAEE model classifications; `fold_direction` is a model-specific convergence cue; `rock_type` is only igneous/metamorphic/sedimentary. |
 
@@ -73,6 +74,42 @@ post-split labels and the newly assigned child motion. `PLAT` and `BKIN`
 describe the final state, not the route taken to reach it. Never fill a history
 by extrapolating the endpoint snapshot.
 
+### Using horizontal change proxies
+
+Y4 horizontal values help a downstream system **rank, locate, and orient
+candidate features**, not recover physical strain or deformation mechanics.
+Keep each process channel separate and compare values only within that channel
+and compatible run/resolution settings.
+
+- `subduction_shortening_proxy_km` is a net vector in km attached to surviving
+  overriding-side samples. Its direction is a convergence cue; its magnitude
+  can cancel across changes in direction. Use its mask
+  `subduction_proxy_availability` to distinguish no support from a valid zero.
+  It covers only YAEE-detected subduction fronts.
+- `subduction_lateral_proxy_km` is the corresponding signed, net tangential
+  displacement cue. Use it to rank/characterize obliquity, not infer fault
+  slip.
+- `DPRX` collision shortening is one accumulated scalar for a plate-pair
+  detector interval, linked to one or more successful terrane transfers. Its
+  centroid/direction come from the first linked `COLL` event. Use it to rank
+  that pair-level collision tendency; **do not distribute it over collision
+  points as a local strain field**.
+- `DPRX` rift opening is a projection of split-time boundary speed over only
+  the following simulation step. Use it as a near-event opening tendency with
+  the matching `TEVT` anchor/trace, not as run-long extension.
+- For a simple shortening heuristic, fold crests trend approximately
+  perpendicular to shortening. This is only an orientation rule; do not use a
+  displacement proxy as fold amplitude, wavelength, belt width, or fault slip.
+- Exact vertical-budget attributes are actual elevation increments made by
+  their named YAEE process. They can be inputs to a downstream response model,
+  but do not by themselves prove a basin or landform.
+
+An unavailable proxy is not zero. Every proxy must retain its process,
+equation, sign convention, time support, spatial support, material-following
+rules, and uncertainty/provenance when copied, accumulated, filtered, or
+resampled by a downstream system. If those semantics are not present in the
+file specification, do not infer them from the field name.
+
 ## Feature requirements
 
 For each entry, **Guess cue** is the minimum for proposing placement;
@@ -85,8 +122,8 @@ assumption independent of YAEE evidence.
 
 | Candidate | Guess cue | Geometry inputs | YAEE cues | Limit |
 |---|---|---|---|---|
-| Mountain belt / orogen | Spatially coherent shortening/uplift process over an interval, or a dated collision event with a location and orientation. | Convergence duration/migration, accumulated strain, crustal thickness and strength, thermal/loading history, deformation width, magmatic/metamorphic history, erosion and burial. | `BKIN` gives only final boundary motion; `COLL` gives an aggregate accreted-terrane event; `orogeny_type/age`, `fold_direction`, `thickness`, and `uplift` are provisional model cues. | Do not infer a range outline, height, plateau, or even a preserved orogen from convergence, `COLL` radius, `orogeny_type`, or high `elevation`. |
-| Shortening / buckling | A spatial shortening axis and accumulated shortening over a time interval. | Strain history/distribution; layer thickness, competence contrast, detachment, rheology, temperature, pressure, fluids, and inherited weaknesses. | Final `BKIN` can suggest current shortening; `COLL` has event-centroid convergence; `fold_direction` is a model cue. | Do not infer buckling from convergence alone. Shortening direction is not fold-axis trend; simple orthogonal folds trend roughly perpendicular. |
+| Mountain belt / orogen | Spatially coherent shortening/uplift process over an interval, or a dated collision event with a location and orientation. | Convergence duration/migration, accumulated physical strain, crustal thickness and strength, thermal/loading history, deformation width, magmatic/metamorphic history, erosion and burial. | `BKIN` is endpoint motion; `SFRN` is step-snapshot motion; Y4 subduction-shortening and vertical-budget attributes add process-specific cues; `DPRX` adds pair-level collision closure. `COLL`, `orogeny_type/age`, `fold_direction`, and `thickness` remain provisional. | Do not infer a range outline, height, plateau, or preserved orogen from a proxy, `COLL` radius, `orogeny_type`, or high `elevation`. |
+| Shortening / buckling | A spatial shortening axis and accumulated shortening over a time interval. | Physical strain history/distribution; layer thickness, competence contrast, detachment, rheology, temperature, pressure, fluids, and inherited weaknesses. | `SFRN` gives step-local shortening direction; `subduction_shortening_proxy_km` approximates accumulated overriding-side front displacement; `DPRX` gives pair-level collision closure; `fold_direction` is another model cue. | Do not infer physical strain or buckling from a proxy alone. Shortening direction is not fold-axis trend; simple orthogonal folds trend roughly perpendicular. |
 | Folds | Localized or distributed shortening plus a deformation interval. | Mechanical layering, accumulated strain, wavelength/amplitude, fold shape, vergence, and fault interaction. | `fold_direction`, `COLL` fold vectors, `orogeny_*`, and convergent `BKIN` are orientation/setting clues only. | Do not treat `fold_direction` as an observed fold axis, fold surface, wavelength, or amplitude. |
 | Fold-thrust belt | Sustained shortening across a spatial belt, with deformation direction and domain context. | Fault/fold sequence, detachments, stratigraphy, thrust dips/vergence, displacement, mechanical stratigraphy, and shortening history. | Collision and convergence cues above may motivate a candidate belt. | Do not infer thrust sheets, fold spacing, or belt boundaries from a boundary line or sample topology. |
 
@@ -130,7 +167,7 @@ sediment and material context. YAEE's `SFRN` step snapshots, convergent `BKIN`, 
 
 | Candidate | Guess cue | Geometry inputs | YAEE cues | Limit |
 |---|---|---|---|---|
-| Continent-continent collision | Located convergence between continental domains through time, or a YAEE `COLL` record for a collision with accretion. | Pre-collision ocean history, persistent participants, contact evolution, underthrusting, strain, crustal architecture and rheology. | `COLL` aggregates; current `crust_type`, `plate`, `orogeny_type/age`, `fold_direction`, and `BKIN`. | Do not infer an intervening ocean, full collision sequence, or contact line from a `COLL` centroid or endpoint convergence. |
+| Continent-continent collision | Located convergence between continental domains through time, or a YAEE `COLL` record for a collision with accretion. | Pre-collision ocean history, persistent participants, contact evolution, underthrusting, physical strain, crustal architecture and rheology. | `COLL` aggregates; `TEVT` collision-front point sets; `DPRX` pair-level collision closure; crust and orogeny cues. | Do not infer an intervening ocean, full collision sequence, local strain field, or contact line from a centroid, point set, or proxy. |
 | Suture | Event-time connected contact geometry where an ocean closed, with the participating domains identified. | Contact segments/topology, oceanic remnants if modeled, offsets, width, and later reworking. | `TEVT` supplies a YAEE collision-front point set linked to each recorded accretion, but not a connected contact line; final `PATH` is not a suture. | Do not infer a suture from collision points, `PATH`, a final plate boundary, or the `COLL` footprint. |
 | Accreted terrane | A dated accretion event and a candidate participating block. | Independent block outline, provenance, crustal type/composition/age, pre-accretion trajectory, stratigraphy, and boundary history. | `COLL` gives event time and aggregate area/centroid/direction/speed/radius; surviving sample footprint is current sample-space only. | Do not treat the centroid, influence radius, or surviving footprint as a terrane outline or provenance record. |
 | Foreland basin | A located orogenic load adjacent to a candidate basin area, with a subsidence/accommodation hypothesis. | Load magnitude/migration, flexural rigidity, subsidence/forebulge response, sediment supply/transport/fill, water level and preservation. | `COLL` and orogeny cues can motivate a hypothesis; YAEE `elevation` may be examined only as a numerical model cue. | Do not infer a basin from low YAEE elevation, or derive basin geometry/fill from convergence or collision influence radius. |
@@ -139,7 +176,7 @@ sediment and material context. YAEE's `SFRN` step snapshots, convergent `BKIN`, 
 
 | Candidate | Guess cue | Geometry inputs | YAEE cues | Limit |
 |---|---|---|---|---|
-| Continental rift | Located extension through time in a continental domain. | Extension magnitude/history, lithospheric thinning/rheology, fault architecture and polarity, segment/branch evolution, thermal response, magma supply, and oceanization outcome. | `TEVT` records actual YAEE split instants and post-split child-boundary traces; final divergent `BKIN`, final `PATH`, `PLAT`, and crust context are additional model cues. | A split trace is not a fault system, graben, or proof of geologic rifting; `rifting_rate_per_my` alone remains only a model rate parameter. |
+| Continental rift | Located extension through time in a continental domain. | Extension magnitude/history, lithospheric thinning/rheology, fault architecture and polarity, segment/branch evolution, thermal response, magma supply, and oceanization outcome. | `TEVT` records split anchors/traces; `DPRX` projects split-time opening speed over the following step; `BKIN` is final motion only. | A split anchor/trace/proxy is not a fault system, graben, or proof of geologic rifting; `rifting_rate_per_my` alone remains only a model rate parameter. |
 | Graben | A candidate rift/extension zone plus down-dropped fault-bounded block geometry. | Normal faults, polarity, block displacement/tilt, subsidence and material response. | At most candidate extension cues; `elevation` is not terrain truth. | Do not infer a graben from a sampled low, mesh-connected low region, or divergent boundary alone. |
 | Horst | Candidate extension zone and relatively uplifted fault-bounded block geometry. | Bounding fault surfaces, displacement, block tilt and regional datum/response. | At most candidate extension cues. | Do not infer a horst from high samples or mesh topology. |
 | Rift shoulder | Candidate rift with a flank-uplift mechanism. | Flexural/isostatic response, faulting, thermal history, lithospheric properties and erosion. | Candidate extension and model elevation only. | Do not infer a shoulder from a nearby rift cue or high YAEE elevation. |
@@ -182,8 +219,8 @@ eruption timing/style, and the relevant crustal context.
 
 | Candidate | Guess cue | Geometry inputs | YAEE cues | Limit |
 |---|---|---|---|---|
-| Broad tectonic uplift | A spatially coherent, process-attributed vertical displacement/rate over a specified interval and datum. | Mechanism (flexure, thickening, loading, thermal/dynamic/isostatic response, etc.), amplitude, wavelength, duration, material state and erosion/sedimentation. | `uplift` is last-step subduction uplift only; `COLL` has event surge/footprint; elevation/thickness are model state. | Do not infer broad uplift or its mechanism from high `elevation`, `uplift` alone, or proximity to a boundary. |
-| Broad tectonic subsidence | A spatially coherent, process-attributed downward displacement/rate over an interval and datum. | Mechanism, load/thermal/dynamic history, wavelength, duration, lithosphere response, sediment/water loading and infill. | Oceanic aging/dampening and collision context are YAEE model processes, not a general subsidence history. | Do not infer subsidence or a basin from low `elevation`, oceanic age, or a final contour. |
+| Broad tectonic uplift | A spatially coherent, process-attributed vertical displacement/rate over a specified interval and datum. | Mechanism (flexure, thickening, loading, thermal/dynamic/isostatic response, etc.), amplitude, wavelength, duration, material state and erosion/sedimentation. | Y4 budget attributes report YAEE-applied vertical changes by process; current `uplift` remains last-step subduction rate; `COLL` has event surge/footprint. | Do not infer broad uplift mechanism or actual topographic response from a process increment alone. |
+| Broad tectonic subsidence | A spatially coherent, process-attributed downward displacement/rate over an interval and datum. | Mechanism, load/thermal/dynamic history, wavelength, duration, lithosphere response, sediment/water loading and infill. | Y4 attributes separate dampening, trench formation, sediment filling, and erosion changes; they are YAEE-applied changes, not a general subsidence field. | Do not infer subsidence cause or a basin from low `elevation`, a proxy, oceanic age, or a final contour. |
 | Craton | An independently defined long-lived continental domain with evidence/assumption of persistent stability. | Domain identity/history, basement age/composition, lithospheric thickness/strength/thermal state, reactivation and disruption history. | `crust_type`, `thickness`, and low YAEE `orogeny_type` activity are coarse model context only. | Do not infer a craton from a current plate, a low-strain-looking region, age-free continental crust, or elevation. |
 | Shield | A cratonic domain plus an independently established exposed ancient basement region. | Basement provenance/age, exposure versus cover, exhumation/erosion and later overprinting. | No basement age or exposure record; `rock_type` is not lithology. | Do not infer a shield from continental crust, high ground, or a craton candidate alone. |
 | Platform | A cratonic/basement domain with a relatively undeformed sedimentary cover relationship. | Basement-cover contact, cover age/thickness/stratigraphy, deformation and burial history. | No cover or stratigraphy attribute. | Do not infer a platform from low relief, `rock_type == sedimentary`, or stable plate motion. |

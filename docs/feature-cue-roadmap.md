@@ -150,38 +150,58 @@ remain deferred.
 
 ### Y4. Process-attributed deformation and vertical budgets
 
+**Status:** implemented in library version 1.11.0. The output contains exact
+process-attributed vertical increments, plus explicitly named,
+model-specific horizontal displacement proxies. Horizontal proxies are not
+physical strain or geological measurements.
+
 **Requirements**
 
-- Record accumulated shortening, extension, and lateral displacement by
-  location or event, with direction, units, interval, and process attribution.
-- Keep collision, subduction, rifting, and other contributions separate where
-  the simulation distinguishes them.
-- Record uplift/subsidence increments or rates by cause and over time; do not
-  substitute final elevation or last-step `uplift`.
+- Record accumulated horizontal shortening, extension, or lateral-motion
+  proxies only where YAEE has a spatially associated source signal. Give each
+  proxy a distinct name, sign convention, unit, time support, and process
+  attribution. Never label a proxy physical strain.
+- Keep subduction, collision, and rift proxy channels separate. Do not assign
+  pair-level collision closure to a local point unless its spatial distribution
+  rule is explicitly defined as a model approximation.
+- Record actual vertical elevation increments by process and over time:
+  subduction uplift, collision uplift, erosion, oceanic dampening, trench
+  formation, and sediment accretion where those increments are separately
+  available. Do not substitute final elevation or last-step `uplift`.
 - Specify how values follow material through resampling and how replaced or
   subducted material is handled.
-- Mark model-specific approximations and unavailable mechanisms.
+- Record unavailable values explicitly and document approximations, filters,
+  spatial support, and interpolation.
 
 **Enables downstream**
 
-- Ranking candidate orogens and buckling zones by accumulated shortening.
-- Estimating fold orientation from shortening direction; simple orthogonal fold
-  axes trend approximately perpendicular to shortening.
-- Candidate rift intensity from accumulated extension.
-- Candidate broad uplift/subsidence or foreland response when paired with an
-  explicit response model.
+- Ranking and orienting candidate shortening/fold-belt zones from the
+  shortening proxy. In a simple orthogonal-fold heuristic, fold axes trend
+  approximately perpendicular to shortening; the proxy does not predict fold
+  geometry, wavelength, or amplitude.
+- Ranking candidate rifts from the opening proxy; a proxy is not a fault trace,
+  graben, or geological extension measurement.
+- Supplying process-specific vertical increments as inputs to a downstream
+  relief, basin, or erosion model without copying YAEE final elevation.
+- Distinguishing actual modeled vertical change from horizontal estimates that
+  depend on YAEE's simplified tectonic rules.
 
 **Does not establish**
 
-- Fold wavelength/amplitude, fault geometry, lithospheric flexure, or real
-  topography. Those need material/process models or explicit procedural rules.
+- Physical strain, stress, fold wavelength/amplitude, fault geometry,
+  lithospheric flexure, or real topography. Those need material/process models
+  or explicit procedural rules.
 
 **Acceptance**
 
-- Controlled tests conserve the integrated displacement budget across time
-  steps and resampling within documented tolerances.
-- Zero motion produces zero accumulated displacement; reversing motion changes
-  the signed direction as specified.
+- Controlled tests verify each vertical process increment against the actual
+  elevation update that process applies; independent process channels sum to
+  their defined contribution.
+- Proxy tests verify the stated sign/direction and temporal accumulation for
+  analytic motions. A test and documentation must show a proxy is not labeled
+  or interpreted as physical strain.
+- Resampling tests define interpolation and replacement behavior; zero motion
+  gives zero proxy increment and reversing motion reverses the signed proxy.
 
 ### Y5. Persistent crustal-domain context
 
@@ -255,6 +275,11 @@ evidence references and confidence/unknown status.
 **Enables:** D2–D5 and D7. It must not label a motion segment as a confirmed
 fault, volcano, trench, or basin.
 
+Use horizontal proxy magnitude to rank candidate intensity only within the
+same YAEE process channel and documented run configuration. Do not compare
+proxies as if they were measured strain across different processes. Treat a
+valid zero as no modeled increment and an unavailable proxy as no evidence.
+
 ### D2. Orogen, shortening, buckle, and fold candidate generator
 
 **Requires:** `Y1`–`Y4`; `Y5` improves domain/material context. Buckle geometry
@@ -269,6 +294,10 @@ shortening.
 **Must not:** equate `fold_direction` with a fold crest, or copy YAEE elevation
 as mountain geometry.
 
+Use the Y4 subduction/collision shortening proxies to rank candidate zones and
+orient a simple shortening heuristic. Do not use proxy magnitude as fold
+amplitude, belt width, or physical strain.
+
 ### D3. Fault candidate and geometry generator
 
 **Requires:** `Y1`–`Y4` plus downstream assumptions for localization, slip,
@@ -280,6 +309,9 @@ spreading-system context from D7.
 
 **Must not:** infer a mapped fault or fault plane from plate-boundary motion
 alone.
+
+Y4 deformation proxies may prioritize candidate areas, but do not establish a
+fault trace, slip, rake, or displacement.
 
 ### D4. Subduction-system candidate generator
 
@@ -303,6 +335,10 @@ terrane outlines, and accretion relationships.
 **Must not:** treat a `COLL` centroid, influence radius, surviving footprint, or
 final `PATH` as a suture or terrane boundary.
 
+Use a collision closure proxy only as an event-level tendency unless its
+documented spatial support says otherwise; the current TEVT collision geometry
+is a pair-wide point set, not a local strain field.
+
 ### D6. Basin and vertical-response generator
 
 **Requires:** `Y3`–`Y4` plus a selected mechanism: flexure/loading for a
@@ -313,6 +349,10 @@ models for intracratonic basins; sediment and water assumptions for basin fill.
 basins and process-attributed uplift/subsidence fields.
 
 **Must not:** infer basin identity, cause, or geometry from YAEE lows alone.
+
+Use exact Y4 vertical increments as candidate-model forcing only when the
+downstream mechanism and datum are specified. The increments do not supply a
+flexural/basin response.
 
 ### D7. Rift and oceanic-spreading generator
 
@@ -325,6 +365,10 @@ requires explicit fault/block and vertical-response rules.
 
 **Must not:** infer a realized rift from `rifting_rate_per_my`, or a ridge from
 `ridge_elevation_km` or `ridge_direction` alone.
+
+Use Y4 rift-opening proxies to rank/size only procedural candidate settings
+within their stated interval; combine them with TEVT split anchors/traces, and
+do not interpret them as geological extension or fault displacement.
 
 ### D8. Independent magmatic-source and event generator
 

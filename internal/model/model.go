@@ -203,6 +203,22 @@ type World struct {
 	// latest time step, in km/My (ũ). It is 0 where nothing was raised.
 	Uplift []float64
 
+	// Vertical budgets are signed elevation increments in km and follow
+	// surviving crust through resampling.
+	SubductionUpliftBudget  []float64
+	CollisionUpliftBudget   []float64
+	ErosionBudget           []float64
+	OceanDampeningBudget    []float64
+	TrenchFormationBudget   []float64
+	SedimentAccretionBudget []float64
+
+	// Subduction deformation proxies accumulate step-end front-relative
+	// kinematics on the overriding-side front samples, in their material
+	// frame. They are not strain.
+	SubductionShorteningProxy   []sphere.Vec
+	SubductionLateralProxy      []sphere.Vec
+	SubductionProxyAvailability []uint8
+
 	// Trench is how far each sample has been lowered into an oceanic
 	// trench, in km. It is at least 0, and 0 outside a trench. The
 	// sample's elevation without the trench is Elevation + Trench.
@@ -220,6 +236,22 @@ type World struct {
 	// CollisionTrace holds the collision influence carried by each
 	// sample's crust. Resample interpolates and rotates it with that crust.
 	CollisionTrace [][]CollisionTrace
+
+	// CollisionShorteningProxies records pair-level accumulated closure
+	// for collisions that result in one or more terrane transfers.
+	CollisionShorteningProxies []CollisionShorteningProxy
+}
+
+// CollisionShorteningProxy is the collision detector's pair-level
+// accumulated maximum closing speed integral, joined to successful
+// accretion and collision records.
+type CollisionShorteningProxy struct {
+	StartTime, EndTime               float64
+	DonorIdentity, RecipientIdentity uint64
+	ShorteningKm                     float64
+	Centroid, Direction              sphere.Vec
+	CollisionEvents                  []uint32
+	LineageEvents                    []uint32
 }
 
 // CollisionEvent records a terrane accretion at one collision (§4.2).
@@ -291,6 +323,7 @@ type SubductionFrontSnapshot struct {
 // SubductionFrontVertex is a step-end position and optional local frame
 // and kinematics, in the fixed global sphere axes.
 type SubductionFrontVertex struct {
+	Sample          int32
 	Position        sphere.Vec
 	Normal          sphere.Vec
 	Tangent         sphere.Vec
@@ -373,6 +406,11 @@ const (
 	SubductionFrontTangentAvailable uint8 = 1 << 1
 )
 
+const (
+	SubductionShorteningProxyAvailable uint8 = 1 << 0
+	SubductionLateralProxyAvailable    uint8 = 1 << 1
+)
+
 // CollisionTrace records the local profile and fold direction for one
 // event at one sample.
 type CollisionTrace struct {
@@ -387,23 +425,32 @@ type CollisionTrace struct {
 func NewWorld(mesh *sphere.Mesh, params Params) *World {
 	n := len(mesh.Points)
 	return &World{
-		Params:         params,
-		Mesh:           mesh,
-		Locator:        sphere.NewLocator(mesh),
-		Plate:          make([]int32, n),
-		CrustType:      make([]uint8, n),
-		Thickness:      make([]float64, n),
-		Elevation:      make([]float64, n),
-		OceanicAge:     make([]float64, n),
-		RidgeDirection: make([]sphere.Vec, n),
-		OrogenyAge:     make([]float64, n),
-		OrogenyType:    make([]uint8, n),
-		FoldDirection:  make([]sphere.Vec, n),
-		Subducted:      make([]bool, n),
-		Uplift:         make([]float64, n),
-		Trench:         make([]float64, n),
-		RockType:       make([]uint8, n),
-		CollisionTrace: make([][]CollisionTrace, n),
+		Params:                      params,
+		Mesh:                        mesh,
+		Locator:                     sphere.NewLocator(mesh),
+		Plate:                       make([]int32, n),
+		CrustType:                   make([]uint8, n),
+		Thickness:                   make([]float64, n),
+		Elevation:                   make([]float64, n),
+		OceanicAge:                  make([]float64, n),
+		RidgeDirection:              make([]sphere.Vec, n),
+		OrogenyAge:                  make([]float64, n),
+		OrogenyType:                 make([]uint8, n),
+		FoldDirection:               make([]sphere.Vec, n),
+		Subducted:                   make([]bool, n),
+		Uplift:                      make([]float64, n),
+		SubductionUpliftBudget:      make([]float64, n),
+		CollisionUpliftBudget:       make([]float64, n),
+		ErosionBudget:               make([]float64, n),
+		OceanDampeningBudget:        make([]float64, n),
+		TrenchFormationBudget:       make([]float64, n),
+		SedimentAccretionBudget:     make([]float64, n),
+		SubductionShorteningProxy:   make([]sphere.Vec, n),
+		SubductionLateralProxy:      make([]sphere.Vec, n),
+		SubductionProxyAvailability: make([]uint8, n),
+		Trench:                      make([]float64, n),
+		RockType:                    make([]uint8, n),
+		CollisionTrace:              make([][]CollisionTrace, n),
 	}
 }
 

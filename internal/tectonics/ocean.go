@@ -51,7 +51,9 @@ func AgeOcean(ctx context.Context, w *model.World, dt float64) error {
 			if w.CrustType[i] == model.Oceanic {
 				w.OceanicAge[i] += dt
 				if whole := w.Elevation[i] + w.Trench[i]; whole > w.AbyssalElevation {
-					w.Elevation[i] -= (whole - w.AbyssalElevation) * (1 - keep)
+					dz := (whole - w.AbyssalElevation) * (1 - keep)
+					w.Elevation[i] -= dz
+					w.OceanDampeningBudget[i] -= dz
 				}
 			}
 		}

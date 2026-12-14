@@ -256,10 +256,11 @@ func (s *Subduction) step(ctx context.Context, w *model.World, dt, start, end fl
 		return err
 	}
 	if motion != nil {
-		w.SubductionFrontHistory = append(w.SubductionFrontHistory,
-			snapshotSubductionFronts(w, s, motion, start, end)...)
+		fronts := snapshotSubductionFronts(w, s, motion, start, end)
+		w.SubductionFrontHistory = append(w.SubductionFrontHistory, fronts...)
+		accumulateSubductionProxies(w, fronts, dt)
 	}
-	s.Converge(w, dt)
+	s.ConvergeInterval(w, dt, start, end)
 	if err := s.Uplift(ctx, w, dt); err != nil {
 		return err
 	}
@@ -271,4 +272,57 @@ func (s *Subduction) step(ctx context.Context, w *model.World, dt, start, end fl
 	}
 	s.SlabPull(w, dt)
 	return nil
+}
+
+// accumulateSubductionProxies integrates the step-end, local front speeds
+// over dt and attributes the resulting kinematic proxies to the
+// overriding-side front sample. The direction is pulled back into that
+// sample's material frame so it can follow the crust through resampling.
+// This is an endpoint-rate projection, not physical strain or an exact
+// path integral.
+func accumulateSubductionProxies(w *model.World, fronts []model.SubductionFrontSnapshot, dt float64) {
+	n := len(w.Mesh.Points)
+	if len(w.SubductionShorteningProxy) != n {
+		w.SubductionShorteningProxy = make([]sphere.Vec, n)
+	}
+	if len(w.SubductionLateralProxy) != n {
+		w.SubductionLateralProxy = make([]sphere.Vec, n)
+	}
+	if len(w.SubductionProxyAvailability) != n {
+		w.SubductionProxyAvailability = make([]uint8, n)
+	}
+	inverse := make([]sphere.Rotation, w.NumPlates)
+	for k, rotation := range w.PlateRotation {
+		inverse[k] = rotation.Inverse()
+	}
+	for _, front := range fronts {
+		for _, vertex := range front.Vertices {
+			i := int(vertex.Sample)
+			if i < 0 || i >= n {
+				continue
+			}
+			plate := w.Plate[i]
+			if plate < 0 || int(plate) >= len(inverse) {
+				continue
+			}
+			if vertex.Flags&model.SubductionFrontNormalAvailable != 0 {
+				w.SubductionProxyAvailability[i] |= model.SubductionShorteningProxyAvailable
+				if vertex.NormalSpeed > 0 {
+					distance := vertex.NormalSpeed * dt
+					w.SubductionShorteningProxy[i] = w.SubductionShorteningProxy[i].Add(
+						inverse[plate].Apply(vertex.Normal.Scale(distance)),
+					)
+				}
+			}
+			if vertex.Flags&model.SubductionFrontTangentAvailable != 0 {
+				w.SubductionProxyAvailability[i] |= model.SubductionLateralProxyAvailable
+				if vertex.TangentialSpeed != 0 {
+					distance := vertex.TangentialSpeed * dt
+					w.SubductionLateralProxy[i] = w.SubductionLateralProxy[i].Add(
+						inverse[plate].Apply(vertex.Tangent.Scale(distance)),
+					)
+				}
+			}
+		}
+	}
 }

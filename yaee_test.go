@@ -340,6 +340,15 @@ func TestGenerateShape(t *testing.T) {
 		{yaee.AttrFoldDirection, "", yaee.Float64, 3},
 		{yaee.AttrUplift, "km/My", yaee.Float64, 1},
 		{yaee.AttrRockType, "", yaee.Uint8, 1},
+		{yaee.AttrSubductionUpliftBudget, "km", yaee.Float64, 1},
+		{yaee.AttrCollisionUpliftBudget, "km", yaee.Float64, 1},
+		{yaee.AttrErosionBudget, "km", yaee.Float64, 1},
+		{yaee.AttrOceanDampeningBudget, "km", yaee.Float64, 1},
+		{yaee.AttrTrenchFormationBudget, "km", yaee.Float64, 1},
+		{yaee.AttrSedimentAccretionBudget, "km", yaee.Float64, 1},
+		{yaee.AttrSubductionShorteningProxy, "km", yaee.Float64, 3},
+		{yaee.AttrSubductionLateralProxy, "km", yaee.Float64, 3},
+		{yaee.AttrSubductionProxyAvailability, "", yaee.Uint8, 1},
 	}
 	if len(w.Attributes) != len(want) {
 		t.Fatalf("%d attributes, want %d", len(w.Attributes), len(want))

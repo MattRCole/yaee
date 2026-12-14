@@ -495,19 +495,35 @@ func (s *Subduction) Renumber(w *model.World, remap []int32) {
 	s.scratch = make([][]int32, plates)
 	s.heaps = make([]spreadHeap, plates)
 	if len(s.closed) != old*old {
+		s.closed = make([]float64, plates*plates)
+		s.closing = make([]float64, plates*plates)
+		s.apart = make([]float64, plates*plates)
+		s.closedStart = make([]float64, plates*plates)
+		s.hasClosedStart = make([]bool, plates*plates)
+		s.measured = make([]float64, plates*plates)
 		return
+	}
+	if len(s.closedStart) != old*old {
+		s.closedStart = make([]float64, old*old)
+	}
+	if len(s.hasClosedStart) != old*old {
+		s.hasClosedStart = make([]bool, old*old)
 	}
 	closed := make([]float64, plates*plates)
 	closing := make([]float64, plates*plates)
 	apart := make([]float64, plates*plates)
+	closedStart := make([]float64, plates*plates)
+	hasClosedStart := make([]bool, plates*plates)
 	for a := range old {
 		for b := range old {
 			if na, nb := remap[a], remap[b]; na >= 0 && nb >= 0 {
 				from, to := a*old+b, int(na)*plates+int(nb)
 				closed[to], closing[to], apart[to] = s.closed[from], s.closing[from], s.apart[from]
+				closedStart[to], hasClosedStart[to] = s.closedStart[from], s.hasClosedStart[from]
 			}
 		}
 	}
 	s.closed, s.closing, s.apart = closed, closing, apart
+	s.closedStart, s.hasClosedStart = closedStart, hasClosedStart
 	s.measured = make([]float64, plates*plates)
 }

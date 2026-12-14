@@ -95,7 +95,7 @@ func snapshotSubductionFronts(w *model.World, s *Subduction, motion []plateMotio
 			}
 			for i, sample := range path.samples {
 				position := positions[i]
-				vertex := model.SubductionFrontVertex{Position: position}
+				vertex := model.SubductionFrontVertex{Sample: sample, Position: position}
 				vertex.Tangent, vertex.Flags = frontPathTangent(path, positions, i, vertex.Flags)
 				if vertex.Flags&model.SubductionFrontTangentAvailable != 0 && s.outward[sample].Len() > 0 {
 					// Fronts' outward vector points from overriding crust

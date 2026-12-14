@@ -84,6 +84,11 @@ type World struct {
 	// Generate supplies it, including an empty history.
 	TectonicEventHistory []TectonicEventSnapshot
 
+	// DeformationHistory contains model-specific horizontal displacement
+	// proxies. It is nil when the optional DPRX section is absent;
+	// Generate supplies it, including empty proxy lists.
+	DeformationHistory *DeformationHistory
+
 	// Junctions holds shared endpoints for Paths, as unit vectors. It is
 	// nil when the world has no PATH section, and non-nil (possibly empty)
 	// when Paths is present.
@@ -99,6 +104,73 @@ type World struct {
 	// datafile has no BKIN section. Generate supplies a non-nil slice,
 	// including an empty slice when there are no boundary paths.
 	BoundaryKinematics []BoundaryPathKinematics
+}
+
+// DeformationHistory contains compact, process-attributed horizontal
+// displacement proxies. None of its quantities is physical strain.
+type DeformationHistory struct {
+	// CollisionShortening contains one pair-level closure proxy for each
+	// successful collision/accretion detector event.
+	CollisionShortening []CollisionShorteningProxy
+	// RiftOpening contains the one-step opening proxy after each rift split.
+	RiftOpening []RiftOpeningProxy
+}
+
+// CollisionShorteningProxy is the collision detector's accumulated
+// pair-level closing distance, linked to all successful terrane transfers
+// recorded for that detected plate-pair event. It is not a local strain.
+type CollisionShorteningProxy struct {
+	// StartTime and EndTime bound the detector accumulation in My since
+	// simulation start. EndTime is the detection/collision step end.
+	StartTime, EndTime float64
+	// DonorIdentity and RecipientIdentity are stable PLIN identities for
+	// the transferred terrane(s), not mutable plate labels.
+	DonorIdentity, RecipientIdentity uint64
+	// ShorteningKm is the detector's sum of the greatest local continental
+	// closing speed per plate pair per simulation step, times step length.
+	// It is non-negative and may exceed Config.CollisionPenetration because
+	// detection is performed at step ends.
+	ShorteningKm float64
+	// Centroid is the centroid of the first linked COLL record, or zero
+	// if that terrane centroid is undefined.
+	Centroid [3]float64
+	// Direction is the convergence direction from the first linked COLL
+	// event, tangent at its centroid; it is zero when undefined.
+	Direction [3]float64
+	// CollisionEvents are linked COLL record indexes, in occurrence order.
+	CollisionEvents []uint32
+	// LineageEvents are corresponding PLIN event indexes, in occurrence
+	// order, paired by list position with CollisionEvents.
+	LineageEvents []uint32
+}
+
+// RiftOpeningProxy is a first-step kinematic projection at one YAEE-model
+// split. Its geometry is joined to TectonicEventHistory by EventID and the
+// component/vertex indexes below; it is not accumulated extension or strain.
+type RiftOpeningProxy struct {
+	// EventID is the corresponding PLIN split event and TEVT event ID.
+	EventID uint32
+	// StartTime and EndTime are the one simulation step immediately after
+	// the split, clipped to Config.Duration. At a split at the end of the
+	// run they are equal and no opening interval is available.
+	StartTime, EndTime float64
+	// Vertices contains one record for each event-geometry vertex.
+	Vertices []RiftOpeningVertex
+}
+
+// RiftOpeningVertex is the normal opening-speed projection for one TEVT
+// polyline vertex over the following step.
+type RiftOpeningVertex struct {
+	// Component and Vertex index TectonicEventHistory[EventID]'s
+	// component and vertex.
+	Component, Vertex uint32
+	// OpeningKm is max(0, TEVT normal speed) times the following-step
+	// duration, in km. Zero is a valid available result.
+	OpeningKm float64
+	// Available is false when the TEVT normal frame is unavailable or the
+	// split has no positive-duration following step. Unavailable values
+	// have OpeningKm exactly zero.
+	Available bool
 }
 
 // PlateLineage maps stable plate identities to final plate labels and
@@ -674,6 +746,55 @@ const (
 	// Config.RockNoiseAmplitude 0 the rock type is the base rock type, a
 	// function of the crust type, uplift, orogeny type, and orogeny age.
 	AttrRockType = "rock_type"
+
+	// AttrSubductionUpliftBudget is the cumulative actual elevation change
+	// caused by subduction uplift, after the elevation cap. Type Float64,
+	// 1 component, unit "km"; positive is up.
+	AttrSubductionUpliftBudget = "subduction_uplift_budget_km"
+
+	// AttrCollisionUpliftBudget is the cumulative actual elevation change
+	// caused by collision surges. Type Float64, 1 component, unit "km";
+	// positive is up.
+	AttrCollisionUpliftBudget = "collision_uplift_budget_km"
+
+	// AttrErosionBudget is the cumulative elevation change caused by
+	// continental erosion. Type Float64, 1 component, unit "km"; negative
+	// is down.
+	AttrErosionBudget = "erosion_budget_km"
+
+	// AttrOceanDampeningBudget is the cumulative elevation change caused
+	// by oceanic dampening. Type Float64, 1 component, unit "km".
+	AttrOceanDampeningBudget = "ocean_dampening_budget_km"
+
+	// AttrTrenchFormationBudget is the cumulative elevation change caused
+	// by YAEE trench formation, excluding sediment filling. Type Float64,
+	// 1 component, unit "km"; negative is down.
+	AttrTrenchFormationBudget = "trench_formation_budget_km"
+
+	// AttrSedimentAccretionBudget is the cumulative elevation change
+	// caused by filling an existing trench. Type Float64, 1 component,
+	// unit "km"; positive is up.
+	AttrSedimentAccretionBudget = "sediment_accretion_budget_km"
+
+	// AttrSubductionShorteningProxy is the cumulative YAEE-model
+	// subduction-front normal displacement proxy in the overriding-side
+	// sample's material frame. Type Float64, 3 components (x, y, z), unit
+	// "km". It is tangent to the sample position and is not strain.
+	AttrSubductionShorteningProxy = "subduction_shortening_proxy_km"
+
+	// AttrSubductionLateralProxy is the cumulative YAEE-model subduction-
+	// front tangential displacement proxy in the overriding-side sample's
+	// material frame. Type Float64, 3 components (x, y, z), unit "km". It
+	// is tangent to the sample position and is not strain.
+	AttrSubductionLateralProxy = "subduction_lateral_proxy_km"
+
+	// AttrSubductionProxyAvailability states which cumulative subduction
+	// proxy channels had a usable local frame at least once on the sample's
+	// surviving material. Type Uint8, 1 component, no unit. Bit 0 marks a
+	// normal/shortening frame; bit 1 marks a tangent/lateral frame; bits
+	// 2–7 are zero. A set bit with a zero vector is a valid zero/net-cancelled
+	// proxy; clear bits mean unavailable support, not zero motion.
+	AttrSubductionProxyAvailability = "subduction_proxy_availability"
 )
 
 // Values of the AttrCrustType attribute.
