@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package fengine composes procedural geological feature layers over a
+// generated yaee world.
+//
+// Every feature has the same interface: it takes a point on or below the
+// sphere and the world context, and returns a signed height modifier. A
+// Composer sums the modifiers of a stack of features, so detail grows by
+// adding layers rather than by changing the world. Features are pure and
+// deterministic: the same point, parameters, and world give the same result.
+//
+// The model is a height field, so there are no overhangs. Subsurface features
+// such as caves or ore veins are represented as separate volume records, not
+// as folds of the surface.
+package fengine
+
+import "github.com/maloquacious/yaee"
+
+// Point is a location in a world.
+type Point struct {
+	// P is a unit direction from the centre of the sphere, in the same axes
+	// as yaee.World.Positions.
+	P [3]float64
+
+	// Depth is how far below the surface the point lies, in km. 0 is the
+	// surface and positive is into the crust. A surface-only feature
+	// ignores it.
+	Depth float64
+}
+
+// Modifier is one feature's contribution at a point.
+type Modifier struct {
+	// DZ is the signed height change in km: positive raises, negative lowers.
+	DZ float64
+
+	// Influence is the strength of the feature's mask at the point, from 0
+	// to 1. It is 0 where the feature does not apply.
+	Influence float64
+}
+
+// Feature is one procedural geological feature.
+type Feature interface {
+	// Name is the registered type name, such as "andean_belt".
+	Name() string
+
+	// Eval returns the feature's height modifier at p. It must not change
+	// env or any state the feature keeps between calls.
+	Eval(p Point, env *Env) Modifier
+}
+
+// Env is the shared, read-only context of one world.
+type Env struct {
+	World   *yaee.World
+	Locator *yaee.Locator
+}
+
+// NewEnv builds the context for w.
+func NewEnv(w *yaee.World) (*Env, error) {
+	loc, err := yaee.NewLocator(w)
+	if err != nil {
+		return nil, err
+	}
+	return &Env{World: w, Locator: loc}, nil
+}
+
+// Radius returns the sphere radius in km.
+func (e *Env) Radius() float64 { return e.World.Config.Radius }
+
+// SampleWeights returns the triangle of samples that contains p and the
+// barycentric weight of each of its three corners.
+func (e *Env) SampleWeights(p [3]float64) ([3]int32, [3]float64) {
+	tri, weights := e.Locator.Locate(p[0], p[1], p[2])
+	return e.World.Triangles[tri], weights
+}
+
+// NearestSample returns the index of the sample nearest to p.
+func (e *Env) NearestSample(p [3]float64) int {
+	return e.Locator.Nearest(p[0], p[1], p[2])
+}
+
+// Scalar returns the value at p of the named float64 attribute with one
+// component, interpolated over the containing triangle. ok is false if the
+// world has no such attribute.
+func (e *Env) Scalar(p [3]float64, name string) (value float64, ok bool) {
+	a := e.World.Attribute(name)
+	if a == nil || a.Type != yaee.Float64 || a.Components != 1 {
+		return 0, false
+	}
+	corners, weights := e.SampleWeights(p)
+	return weights[0]*a.Float64s[corners[0]] +
+		weights[1]*a.Float64s[corners[1]] +
+		weights[2]*a.Float64s[corners[2]], true
+}
+
+// Categorical returns the value at p of the named uint8 attribute with one
+// component, taken from the nearest sample. ok is false if the world has no
+// such attribute.
+func (e *Env) Categorical(p [3]float64, name string) (value uint8, ok bool) {
+	a := e.World.Attribute(name)
+	if a == nil || a.Type != yaee.Uint8 || a.Components != 1 {
+		return 0, false
+	}
+	return a.Uint8s[e.NearestSample(p)], true
+}

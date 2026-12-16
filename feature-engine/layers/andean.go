@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package layers holds the registered feature types. Importing it registers
+// them with fengine.
+package layers
+
+import (
+	"fmt"
+
+	"github.com/maloquacious/yaee"
+	"github.com/maloquacious/yaee/feature-engine"
+)
+
+// AndeanBelt is the feature type that raises a ridge over continental crust
+// whose last mountain building was Andean, fading with the orogeny's age.
+//
+// Its parameters are amplitude_km (default 2), roughness (0.35), the share of
+// the amplitude the noise may add or remove; feature_size_km (800), the size
+// of the noise; and max_age_my (200), the age at which a belt has faded to
+// nothing. A max_age_my of 0 keeps full strength at any age.
+const AndeanBelt = "andean_belt"
+
+func init() { fengine.Register(AndeanBelt, newAndeanBelt) }
+
+// andeanBelt raises the surface where YAEE's last orogeny was Andean.
+type andeanBelt struct {
+	mask        []float64 // per sample: 1 at a fresh Andean orogeny, fading with age
+	amplitude   float64   // km
+	roughness   float64   // share of amplitude the noise may change
+	featureSize float64   // km
+	noise       valueNoise
+}
+
+func newAndeanBelt(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error) {
+	orogeny := world.Attribute(yaee.AttrOrogenyType)
+	if orogeny == nil || orogeny.Type != yaee.Uint8 || orogeny.Components != 1 {
+		return nil, fmt.Errorf("needs the %s uint8 attribute", yaee.AttrOrogenyType)
+	}
+	age := world.Attribute(yaee.AttrOrogenyAge)
+	maxAge := param(params, "max_age_my", 200)
+	mask := make([]float64, len(orogeny.Uint8s))
+	for i, kind := range orogeny.Uint8s {
+		if kind != yaee.OrogenyAndean {
+			continue
+		}
+		m := 1.0
+		if age != nil && age.Type == yaee.Float64 && age.Components == 1 && maxAge > 0 {
+			m = max(0, 1-age.Float64s[i]/maxAge)
+		}
+		mask[i] = m
+	}
+	return &andeanBelt{
+		mask:        mask,
+		amplitude:   param(params, "amplitude_km", 2),
+		roughness:   param(params, "roughness", 0.35),
+		featureSize: param(params, "feature_size_km", 800),
+		noise:       newValueNoise(seed),
+	}, nil
+}
+
+// Name returns the registered type name.
+func (a *andeanBelt) Name() string { return AndeanBelt }
+
+// Eval interpolates the Andean mask at p and raises it by the amplitude
+// changed by the noise. It is a surface feature and ignores p.Depth.
+func (a *andeanBelt) Eval(p fengine.Point, env *fengine.Env) fengine.Modifier {
+	corners, weights := env.SampleWeights(p.P)
+	m := weights[0]*a.mask[corners[0]] +
+		weights[1]*a.mask[corners[1]] +
+		weights[2]*a.mask[corners[2]]
+	if !(m > 0) {
+		return fengine.Modifier{}
+	}
+	dz := a.amplitude * m * (1 + a.roughness*a.noise.at(p.P, env.Radius(), a.featureSize))
+	return fengine.Modifier{DZ: max(0, dz), Influence: min(1, m)}
+}
+
+// param returns params[name], or def when it is absent.
+func param(params fengine.Params, name string, def float64) float64 {
+	if v, ok := params[name]; ok {
+		return v
+	}
+	return def
+}
