@@ -6,10 +6,11 @@ import { createTileMesh, deleteTileMesh } from "./buffers.js";
 
 export const TILE_BASE_URL = "/tile";
 
-// Refine a visible tile once its angular radius projects to more than this
-// many CSS pixels. With the default 64 cells per side that is about 3 screen
-// pixels per cell; lowering it trades more requests and memory for detail.
-export const REFINE_PIXEL_SIZE = 200;
+// Refine a visible tile while one of its cells projects to more than this
+// many CSS pixels. Scaling by the tile's cells per side keeps the chosen level
+// independent of n: a fixed pixel threshold refines a denser tile deeper than
+// a sparse one, which multiplies requests and churns the mesh cache.
+export const REFINE_CELL_PIXELS = 6;
 
 const MAX_PENDING_REQUESTS = 6;
 const MAX_CACHED_MESHES = 400;
@@ -95,7 +96,8 @@ export function mockTile(z, x, y, n) {
 // replaced by a hole while its children load.
 export class TileManager {
   constructor(gl, program, {
-    meta, mock = false, baseUrl = TILE_BASE_URL, n, onUpdate = () => {}
+    meta, mock = false, baseUrl = TILE_BASE_URL, n,
+    maxCachedMeshes = MAX_CACHED_MESHES, onUpdate = () => {}
   }) {
     this.gl = gl;
     this.program = program;
@@ -103,6 +105,7 @@ export class TileManager {
     this.mock = mock;
     this.baseUrl = baseUrl;
     this.n = n;
+    this.maxCachedMeshes = maxCachedMeshes;
     this.onUpdate = onUpdate;
     this.nodes = new Map();
     this.queue = [];
@@ -197,16 +200,18 @@ export class TileManager {
     return node.angularRadius * viewportHeight / (distance * Math.tan(FOV_Y / 2));
   }
 
-  evict(leaves) {
-    if (this.meshCount <= MAX_CACHED_MESHES) return;
+  evict(leaves, needed) {
+    if (this.meshCount <= this.maxCachedMeshes) return;
     const keep = new Set(leaves.map(node => node.id));
     const unused = [...this.nodes.values()]
       // Parents with children keep their mesh: if a child is evicted the
       // parent can be drawn again instead of leaving a hole.
-      .filter(node => node.mesh && !node.children && !keep.has(node.id))
+      // Children of a node that wants them keep theirs too: evicting one
+      // would unsplit the parent, which would request it again next frame.
+      .filter(node => node.mesh && !node.children && !keep.has(node.id) && !needed.has(node.id))
       .sort((a, b) => a.lastUsed - b.lastUsed);
     for (const node of unused) {
-      if (this.meshCount <= MAX_CACHED_MESHES) break;
+      if (this.meshCount <= this.maxCachedMeshes) break;
       deleteTileMesh(this.gl, node.mesh);
       node.mesh = null;
       this.meshCount--;
@@ -220,6 +225,7 @@ export class TileManager {
     const horizonAngle = eyeDistance > 1 ? Math.acos(1 / eyeDistance) : Math.PI;
     const local = localBlend > 0.5;
     const leaves = [];
+    const needed = new Set();
 
     const visit = node => {
       const angle = angleBetween(node.center, local ? focusUnit : eyeDirection);
@@ -227,9 +233,13 @@ export class TileManager {
       if (angle > limit + node.angularRadius) return;
 
       const pixels = this.projectedPixels(node, eye, viewportHeight);
-      if (pixels > REFINE_PIXEL_SIZE && node.z < this.meta.max_level) {
+      const cellPixels = 2 * pixels / this.n;
+      if (cellPixels > REFINE_CELL_PIXELS && node.z < this.meta.max_level) {
         this.ensureChildren(node);
-        for (const child of node.children) this.request(child, pixels / 2);
+        for (const child of node.children) {
+          this.request(child, pixels / 2);
+          needed.add(child.id);
+        }
         if (node.children.every(child => child.mesh)) node.split = true;
       }
       if (node.split && node.children.every(child => child.mesh)) {
@@ -244,7 +254,7 @@ export class TileManager {
 
     for (const root of this.roots) visit(root);
     this.pump();
-    this.evict(leaves);
+    this.evict(leaves, needed);
     this.leaves = leaves;
     return this.stats(leaves);
   }

@@ -15,3 +15,9 @@ on demand.
     go run . -in ../../tmp/artifact.yaee -addr :8080
 
 then open http://localhost:8080/.
+
+## Test
+
+    node --test web/test/
+
+    cd server && go vet ./... && go test ./...
