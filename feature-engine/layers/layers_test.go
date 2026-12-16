@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package layers
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/maloquacious/yaee"
+	"github.com/maloquacious/yaee/feature-engine"
+)
+
+// tinyWorld generates the smallest usable world.
+func tinyWorld(t *testing.T) *yaee.World {
+	t.Helper()
+	cfg := yaee.DefaultConfig()
+	cfg.SampleSpacing = 10000
+	cfg.Duration = 0
+	cfg.Plates = 2
+	cfg.Seed = 7
+	w, err := yaee.Generate(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// setOrogeny gives every sample the same last orogeny and orogeny age.
+func setOrogeny(t *testing.T, w *yaee.World, kind uint8, age float64) {
+	t.Helper()
+	orogeny := w.Attribute(yaee.AttrOrogenyType)
+	if orogeny == nil {
+		t.Fatal("generated world has no orogeny type")
+	}
+	for i := range orogeny.Uint8s {
+		orogeny.Uint8s[i] = kind
+	}
+	if orogenyAge := w.Attribute(yaee.AttrOrogenyAge); orogenyAge != nil {
+		for i := range orogenyAge.Float64s {
+			orogenyAge.Float64s[i] = age
+		}
+	}
+}
+
+func stack(t *testing.T, w *yaee.World, typ string, seed uint64) (*fengine.Env, *fengine.Composer) {
+	t.Helper()
+	env, err := fengine.NewEnv(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	composer, err := fengine.Build(w, []fengine.Layer{{
+		Type: typ, Enabled: true, Weight: 1, Seed: seed,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env, composer
+}
+
+func TestFeatureTypesAreRegistered(t *testing.T) {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt} {
+		if !slices.Contains(fengine.Types(), typ) {
+			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
+		}
+	}
+}
+
+func TestOrogenyBeltMaskAndDeterminism(t *testing.T) {
+	for _, tt := range []struct {
+		typ  string
+		kind uint8
+	}{
+		{AndeanBelt, yaee.OrogenyAndean},
+		{HimalayanBelt, yaee.OrogenyHimalayan},
+	} {
+		t.Run(tt.typ, func(t *testing.T) {
+			w := tinyWorld(t)
+			setOrogeny(t, w, tt.kind, 0)
+			env, composer := stack(t, w, tt.typ, 11)
+			p := fengine.Point{P: w.Positions[0]}
+
+			r := composer.Evaluate(p, env)
+			if len(r.Contributions) != 1 || r.Contributions[0].Influence < 0.99 || !(r.Z > 0) {
+				t.Fatalf("fresh belt gave %+v, want influence 1 and a rise", r)
+			}
+			if again := composer.Z(p, env); again != r.Z {
+				t.Fatalf("same query gave %v then %v", r.Z, again)
+			}
+			_, rebuilt := stack(t, w, tt.typ, 11)
+			if got := rebuilt.Z(p, env); got != r.Z {
+				t.Fatalf("same seed rebuilt gave %v, want %v", got, r.Z)
+			}
+		})
+	}
+}
+
+func TestOrogenyBeltIgnoresOtherKinds(t *testing.T) {
+	w := tinyWorld(t)
+	setOrogeny(t, w, yaee.OrogenyHimalayan, 0)
+	env, composer := stack(t, w, AndeanBelt, 11)
+	if z := composer.Z(fengine.Point{P: w.Positions[0]}, env); z != 0 {
+		t.Fatalf("Andean layer on Himalayan crust gave %v, want 0", z)
+	}
+}
+
+func TestOrogenyBeltFadesWithAge(t *testing.T) {
+	fresh := tinyWorld(t)
+	setOrogeny(t, fresh, yaee.OrogenyAndean, 0)
+	old := tinyWorld(t)
+	setOrogeny(t, old, yaee.OrogenyAndean, 200)
+	freshEnv, freshComposer := stack(t, fresh, AndeanBelt, 3)
+	oldEnv, oldComposer := stack(t, old, AndeanBelt, 3)
+	freshZ := freshComposer.Z(fengine.Point{P: fresh.Positions[0]}, freshEnv)
+	oldZ := oldComposer.Z(fengine.Point{P: old.Positions[0]}, oldEnv)
+	if !(freshZ > oldZ) {
+		t.Fatalf("fresh belt %v is not above the 200 My old belt %v", freshZ, oldZ)
+	}
+}
+
+func TestOceanRidgeMasksByCrust(t *testing.T) {
+	w := tinyWorld(t)
+	crust := w.Attribute(yaee.AttrCrustType)
+	age := w.Attribute(yaee.AttrOceanicAge)
+	if crust == nil || age == nil {
+		t.Fatal("generated world lacks crust type or oceanic age")
+	}
+	for i := range crust.Uint8s {
+		crust.Uint8s[i] = yaee.CrustOceanic
+		age.Float64s[i] = 300
+	}
+	age.Float64s[0] = 0
+	env, composer := stack(t, w, OceanRidge, 5)
+	young := composer.Z(fengine.Point{P: w.Positions[0]}, env)
+	old := composer.Z(fengine.Point{P: w.Positions[1]}, env)
+	if !(young > 0) || !(young > 10*old) {
+		t.Fatalf("young ridge %v is not well above old seafloor %v", young, old)
+	}
+
+	// A world of continental crust gives no ridge at all.
+	land := tinyWorld(t)
+	landCrust := land.Attribute(yaee.AttrCrustType)
+	for i := range landCrust.Uint8s {
+		landCrust.Uint8s[i] = yaee.CrustContinental
+	}
+	landEnv, landComposer := stack(t, land, OceanRidge, 5)
+	if z := landComposer.Z(fengine.Point{P: land.Positions[0]}, landEnv); z != 0 {
+		t.Fatalf("continental world gave %v, want 0", z)
+	}
+}
+
+func TestCollisionBeltUsesFootprint(t *testing.T) {
+	w := tinyWorld(t)
+	w.CollisionHistory = []yaee.CollisionEvent{{
+		Time: 10,
+		Samples: []yaee.CollisionSample{
+			{Sample: 0, Influence: 1, FoldDirection: [3]float64{0, 0, 1}},
+		},
+	}}
+	env, composer := stack(t, w, CollisionBelt, 9)
+	if z := composer.Z(fengine.Point{P: w.Positions[0]}, env); !(z > 0) {
+		t.Fatalf("collision footprint gave %v, want a rise", z)
+	}
+	// Interpolation at a sample can bleed ~1e-17 of a neighbour, so an
+	// unaffected sample is required to be negligible, not exactly zero.
+	if z := composer.Z(fengine.Point{P: w.Positions[2]}, env); z > 1e-9 {
+		t.Fatalf("sample without a footprint gave %v, want ~0", z)
+	}
+}

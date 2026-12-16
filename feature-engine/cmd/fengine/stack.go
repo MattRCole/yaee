@@ -16,12 +16,13 @@ import (
 
 // defaultStack is the layer stack used when no stack file is given.
 func defaultStack(w *yaee.World) []fengine.Layer {
-	return []fengine.Layer{{
-		Type:    "andean_belt",
-		Enabled: true,
-		Weight:  1,
-		Seed:    w.Config.Seed,
-	}}
+	seed := w.Config.Seed
+	return []fengine.Layer{
+		{Type: "andean_belt", Enabled: true, Weight: 1, Seed: seed},
+		{Type: "himalayan_belt", Enabled: true, Weight: 1, Seed: seed + 1},
+		{Type: "ocean_ridge", Enabled: true, Weight: 1, Seed: seed + 2},
+		{Type: "collision_belt", Enabled: true, Weight: 1, Seed: seed + 3},
+	}
 }
 
 // stackFlags are the flags every command accepts to choose and tune a stack.
