@@ -39,9 +39,11 @@ not depend on latitude); the server bands features to it.
 
 ## Requests
 
-    GET /tile/{z}/{x}/{y}?n={n}
+    GET /tile/{z}/{x}/{y}?n={n}&layer={type}
 
-`n` is the number of cells per side: optional, default 64, from 1 to 256. The
+`n` is the number of cells per side: optional, default 64, from 1 to 256.
+`layer` is optional: a layer type in the current stack, whose mask the tile
+then carries for feature colouring. An unknown layer type is `400`. The
 response is binary, `application/octet-stream`, laid out below.
 
     GET /meta
@@ -77,12 +79,13 @@ stands first. A malformed `lat` or `lon` is `400`.
 
 ## Tile bytes
 
-Little endian.
+Little endian. Format version 2 adds the feature mask; a version 1 tile ends
+after the heights and has no mask block.
 
 | offset | size | type | field |
 |--------|------|------|-------|
 | 0 | 4 | bytes | magic, `PTIL` |
-| 4 | 2 | uint16 | format version, 1 |
+| 4 | 2 | uint16 | format version, 2 |
 | 6 | 2 | uint16 | level `z` |
 | 8 | 4 | uint32 | `x` |
 | 12 | 4 | uint32 | `y` |
@@ -92,10 +95,16 @@ Little endian.
 | 28 | 4 | float32 | `lat1`, degrees |
 | 32 | 4 | float32 | `lon1`, degrees |
 | 36 | 4·(n+1)² | float32[] | height in km, row-major |
+| 36 + 4·(n+1)² | (n+1)² | uint8[] | feature mask, row-major |
 
 The height is the final surface elevation: the yaee elevation interpolated
 from the world, plus the feature stack's modifier. A renderer draws the
 sphere of radius `radius_km + height`.
+
+The feature mask is the selected layer's influence at each point, 0 to 255
+for 0 to 1, in the same row-major order as the heights. It is all zero when
+the request selects no layer. A renderer colours the surface by blending a
+per-layer colour over the height shading with this mask and a fade.
 
 A client builds one vertex per grid point at its latitude and longitude, and
 two triangles per cell:

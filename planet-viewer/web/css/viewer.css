@@ -176,6 +176,16 @@ p { color: var(--muted); margin: 8px 0; line-height: 1.35; }
 .fact.error { color: #ffb4a8; }
 
 #panel label { display: block; margin-top: 10px; font-size: 12px; color: var(--text); }
+
+#panel select {
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px;
+  color: #e6edf5;
+  background: #1b293b;
+  border: 1px solid #52647a;
+  border-radius: 5px;
+}
 #panel input[type="range"] { width: 100%; margin: 4px 0 0; accent-color: var(--accent); }
 
 #tuner h2 {

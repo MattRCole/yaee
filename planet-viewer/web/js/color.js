@@ -40,6 +40,28 @@ export function elevationColorGLSL() {
 }`;
 }
 
+// featureColor returns a distinct colour for a layer type, from a golden-angle
+// hue walk hashed from the name, so a layer always gets the same colour.
+export function featureColor(name) {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  return hslToRgb((hash * 137.508) % 360, 0.75, 0.58);
+}
+
+function hslToRgb(h, s, l) {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let rgb;
+  if (h < 60) rgb = [c, x, 0];
+  else if (h < 120) rgb = [x, c, 0];
+  else if (h < 180) rgb = [0, c, x];
+  else if (h < 240) rgb = [0, x, c];
+  else if (h < 300) rgb = [x, 0, c];
+  else rgb = [c, 0, x];
+  return rgb.map(v => v + m);
+}
+
 export function cssColor([r, g, b]) {
   const channel = value => Math.round(Math.max(0, Math.min(1, value)) * 255);
   return `rgb(${channel(r)} ${channel(g)} ${channel(b)})`;

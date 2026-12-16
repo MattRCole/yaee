@@ -141,7 +141,7 @@ func TestTileHeaderAndHeights(t *testing.T) {
 	}
 
 	side := n + 1
-	if want := tileHeader + 4*side*side; len(data) != want {
+	if want := tileHeader + 4*side*side + side*side; len(data) != want {
 		t.Fatalf("response is %d bytes, want %d", len(data), want)
 	}
 
@@ -169,6 +169,45 @@ func TestTileHeaderAndHeights(t *testing.T) {
 	}
 }
 
+func TestTileFeatureMask(t *testing.T) {
+	s := testServer(t)
+	// Fine enough that the ocean-ridge band (1200 km) is inside the grid spacing.
+	const z, n = 3, 8
+	const x, y = 1, 1
+	side := n + 1
+	target := fmt.Sprintf("/tile/%d/%d/%d?n=%d&layer=ocean_ridge", z, x, y, n)
+	rec := get(t, s.handleTile, target)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: status %d, body %q", target, rec.Code, rec.Body.String())
+	}
+	data := rec.Body.Bytes()
+	mask := data[tileHeader+4*side*side:]
+	if len(mask) != side*side {
+		t.Fatalf("mask is %d bytes, want %d", len(mask), side*side)
+	}
+	// Every sample is young oceanic crust, so the ridge mask is full.
+	for i, v := range mask {
+		if v != 255 {
+			t.Fatalf("mask[%d] = %d, want 255", i, v)
+		}
+	}
+
+	// No layer asked for: the block is present and zero.
+	plain := get(t, s.handleTile, fmt.Sprintf("/tile/%d/%d/%d?n=%d", z, x, y, n)).Body.Bytes()
+	for i, v := range plain[tileHeader+4*side*side:] {
+		if v != 0 {
+			t.Fatalf("plain mask[%d] = %d, want 0", i, v)
+		}
+	}
+
+	// Unknown and repeated layers are rejected.
+	for _, bad := range []string{"/tile/0/0/0?layer=nope", "/tile/0/0/0?layer=ocean_ridge&layer=ocean_ridge"} {
+		if rec := get(t, s.handleTile, bad); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", bad, rec.Code)
+		}
+	}
+}
+
 func TestTileIsDeterministic(t *testing.T) {
 	s := testServer(t)
 	target := "/tile/3/2/5?n=7"
@@ -192,7 +231,7 @@ func TestTileDefaultCells(t *testing.T) {
 	if got := binary.LittleEndian.Uint32(data[16:]); got != 64 {
 		t.Errorf("default n = %d, want 64", got)
 	}
-	if want := tileHeader + 4*65*65; len(data) != want {
+	if want := tileHeader + 4*65*65 + 65*65; len(data) != want {
 		t.Errorf("response is %d bytes, want %d", len(data), want)
 	}
 }

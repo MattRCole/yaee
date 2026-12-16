@@ -4,8 +4,9 @@ import { Camera, EXAGGERATION, pickPosition } from "./camera.js";
 import { VERTEX_SHADER, FRAGMENT_SHADER } from "./shaders.js";
 import { createProgram } from "./buffers.js";
 import { TileManager, mockHeight } from "./tiles.js";
-import { initUI } from "./ui.js";
+import { initUI, initFeatureControls } from "./ui.js";
 import { initTuner } from "./tuner.js";
+import { featureColor } from "./color.js";
 import { FACTS_BASE_URL, createFactWindow, fetchFacts, mockFacts } from "./facts.js";
 
 const FALLBACK_META = { radius_km: 6370, max_level: 9, default_n: 64, max_n: 256 };
@@ -14,7 +15,8 @@ const MOCK_META = { radius_km: 6370, max_level: 5, default_n: 64, max_n: 256 };
 const SHIFT_SPEED = 5;
 const UNIFORM_NAMES = [
   "uOrbitMvp", "uLocalMvp", "uExaggeration", "uRadiusKm", "uLocalBlend", "uFocus",
-  "uEast", "uNorth", "uLocalLimit", "uTerrainShading", "uCavity", "uColorMix", "uKeyLight"
+  "uEast", "uNorth", "uLocalLimit", "uTerrainShading", "uCavity", "uColorMix",
+  "uFeatureMix", "uFeatureColor", "uKeyLight"
 ];
 
 async function fetchMeta() {
@@ -99,12 +101,24 @@ async function start() {
   const manager = new TileManager(gl, program, {
     meta, mock, n, onUpdate: requestDraw
   });
+  let featureMix = 0.8;
+  let featureRGB = [1, 0.85, 0.3];
+  let stackLayers = [];
   if (!mock) {
-    await initTuner({
+    const tuner = await initTuner({
       onApply: () => { manager.invalidate(); requestDraw(); },
       onStatus: text => ui.setStatus(text)
     });
+    if (tuner) stackLayers = tuner.layers;
   }
+  initFeatureControls(stackLayers, {
+    onLayerChange: type => {
+      manager.setLayer(type);
+      if (type) featureRGB = featureColor(type);
+      requestDraw();
+    },
+    onMixChange: value => { featureMix = value; requestDraw(); }
+  });
   const uniforms = Object.fromEntries(UNIFORM_NAMES.map(
     name => [name, gl.getUniformLocation(program, name)]
   ));
@@ -234,6 +248,8 @@ async function start() {
     gl.uniform1f(uniforms.uTerrainShading, 1.0);
     gl.uniform1f(uniforms.uCavity, 1.0);
     gl.uniform1f(uniforms.uColorMix, colorMix);
+    gl.uniform1f(uniforms.uFeatureMix, featureMix);
+    gl.uniform3fv(uniforms.uFeatureColor, featureRGB);
     gl.uniform3fv(uniforms.uKeyLight, frame.keyLight);
 
     for (const node of manager.leaves) {

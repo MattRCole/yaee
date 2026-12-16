@@ -2,7 +2,7 @@
 // Run with: node --test web/test/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TileManager } from "../js/tiles.js";
+import { TileManager, parseTileBuffer } from "../js/tiles.js";
 
 // stubGL stands in for WebGL2 and counts VAOs, one per loaded tile, and the
 // VAOs deleted.
@@ -59,6 +59,35 @@ test("a tight mesh cache does not churn the local view", async () => {
   // Level 5 keeps the test fast; the churn is in the split/evict loop, not the depth.
   const created = await run({ n: 64, frames: 60, maxCachedMeshes: 6, view: local, level: 5 });
   assert.equal(created.at(-1), created.at(-11), "tiles were reloaded in a loop");
+});
+
+// tileBuffer builds a minimal PTIL payload with the given version and mask.
+function tileBuffer(version, n, mask) {
+  const count = (n + 1) * (n + 1);
+  const length = 36 + 4 * count + (version >= 2 ? count : 0);
+  const buffer = new ArrayBuffer(length);
+  const view = new DataView(buffer);
+  [..."PTIL"].forEach((ch, i) => view.setUint8(i, ch.charCodeAt(0)));
+  view.setUint16(4, version, true);
+  view.setUint16(6, 1, true);
+  view.setUint32(8, 0, true);
+  view.setUint32(12, 0, true);
+  view.setUint32(16, n, true);
+  [[20, -90], [24, -180], [28, 90], [32, 180]].forEach(
+    ([offset, value]) => view.setFloat32(offset, value, true)
+  );
+  if (mask !== undefined) new Uint8Array(buffer, 36 + 4 * count, count).fill(mask);
+  return buffer;
+}
+
+test("parseTileBuffer reads the version 2 feature mask", () => {
+  const tile = parseTileBuffer(tileBuffer(2, 2, 7));
+  assert.equal(tile.mask.length, 9);
+  assert.equal(tile.mask[0], 7);
+});
+
+test("a version 1 tile has no feature mask", () => {
+  assert.equal(parseTileBuffer(tileBuffer(1, 2)).mask, null);
 });
 
 test("invalidate drops every mesh and the tiles are fetched again", async () => {

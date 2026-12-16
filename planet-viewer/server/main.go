@@ -91,6 +91,7 @@ type server struct {
 	// snapshot is the live layer stack and its composed program. The tuner
 	// replaces it whole, and each request reads it once.
 	snapshot atomic.Pointer[stackSnapshot]
+	mask     maskCache       // the last requested layer's one-layer program
 	stack    []fengine.Layer // the packed stack, which the facts came from
 	facts    []fact
 	// regionMaps holds, per enabled layer, the fact of each sample or -1.

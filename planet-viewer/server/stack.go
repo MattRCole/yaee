@@ -4,9 +4,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"sync"
 
 	"github.com/maloquacious/yaee/feature-engine"
 )
@@ -24,6 +26,42 @@ type stackSnapshot struct {
 // composer returns the program of the current stack.
 func (s *server) composer() *fengine.Composer {
 	return s.snapshot.Load().composer
+}
+
+// maskCache holds the one-layer program of the layer asked for last, so a tile
+// request does not rebuild it.
+type maskCache struct {
+	mu       sync.Mutex
+	snapshot *stackSnapshot
+	layer    string
+	composer *fengine.Composer
+}
+
+// maskComposer returns the program of one layer of the current stack. The
+// cache is keyed by the snapshot pointer, so a stack change discards it.
+func (s *server) maskComposer(layer string) (*fengine.Composer, error) {
+	snapshot := s.snapshot.Load()
+	s.mask.mu.Lock()
+	defer s.mask.mu.Unlock()
+	if s.mask.snapshot == snapshot && s.mask.layer == layer && s.mask.composer != nil {
+		return s.mask.composer, nil
+	}
+	for _, known := range snapshot.layers {
+		if known.Type != layer {
+			continue
+		}
+		composer, err := fengine.Build(s.env, []fengine.Layer{known})
+		if err != nil {
+			return nil, err
+		}
+		// Set the fields, never the whole struct: replacing it would also
+		// replace the locked mutex.
+		s.mask.snapshot = snapshot
+		s.mask.layer = layer
+		s.mask.composer = composer
+		return composer, nil
+	}
+	return nil, fmt.Errorf("no layer of type %q in the stack", layer)
 }
 
 // handleStack serves GET /stack, the live layer stack as JSON, and PUT /stack,

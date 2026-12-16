@@ -65,3 +65,23 @@ export function initUI({ onModeChange, onReset, onColorMix }) {
   renderLegend();
   return { setMode, setStatus, setCameraState };
 }
+
+// initFeatureControls fills the layer select and wires the feature-colour
+// fade. The controls are hidden when the stack has no layers.
+export function initFeatureControls(layers, { onLayerChange, onMixChange }) {
+  const controls = document.getElementById("featureControls");
+  const select = document.getElementById("featureLayer");
+  const mix = document.getElementById("featureMix");
+  if (layers.length === 0) {
+    controls.hidden = true;
+    return;
+  }
+  for (const layer of layers) {
+    const option = document.createElement("option");
+    option.value = layer.type;
+    option.textContent = layer.type;
+    select.append(option);
+  }
+  select.addEventListener("change", () => onLayerChange(select.value));
+  mix.addEventListener("input", () => onMixChange(Number(mix.value)));
+}

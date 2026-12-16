@@ -17,6 +17,11 @@
   <button id="reset" type="button">Reset view</button>
   <label for="colorMix">Colour</label>
   <input id="colorMix" type="range" min="0" max="1" step="0.05" value="1">
+  <div id="featureControls">
+    <label for="featureLayer">Feature colour</label>
+    <select id="featureLayer"><option value="">none</option></select>
+    <input id="featureMix" type="range" min="0" max="1" step="0.05" value="0.8">
+  </div>
   <p id="cameraState">Camera: orbit</p>
   <p id="status">Loading…</p>
   <p class="legend-title">Elevation (km)</p>

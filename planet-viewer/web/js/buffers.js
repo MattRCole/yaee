@@ -40,6 +40,18 @@ export function createGridIndices(rows, columns) {
   return indices;
 }
 
+function byteAttribute(gl, program, name, values) {
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, values, gl.STATIC_DRAW);
+  const location = gl.getAttribLocation(program, name);
+  if (location >= 0) {
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+  }
+  return buffer;
+}
+
 function floatAttribute(gl, program, name, values, size) {
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -77,6 +89,7 @@ export function createTileMesh(gl, program, tile) {
     floatAttribute(gl, program, "aUnit", unit, 3),
     floatAttribute(gl, program, "aHeight", tile.heights, 1)
   ];
+  if (tile.mask) buffers.push(byteAttribute(gl, program, "aMask", tile.mask));
   const indexBuffer = gl.createBuffer();
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);

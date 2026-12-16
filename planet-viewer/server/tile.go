@@ -19,7 +19,7 @@ import (
 // row, from west to east.
 const (
 	tileMagic   = "PTIL"
-	tileVersion = 1
+	tileVersion = 2
 	tileHeader  = 36
 )
 
@@ -42,6 +42,11 @@ func (s *server) handleTile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	layer, err := s.layerParam(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if z > uint64(s.maxLevel) {
 		http.Error(w, fmt.Sprintf("level %d is past the maximum %d", z, s.maxLevel), http.StatusNotFound)
 		return
@@ -51,7 +56,7 @@ func (s *server) handleTile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("tile (%d, %d) is outside level %d: x is 0 to %d, y is 0 to %d", x, y, z, cols-1, rows-1), http.StatusNotFound)
 		return
 	}
-	data, err := s.tile(int(z), x, y, n)
+	data, err := s.tile(int(z), x, y, n, layer)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -104,6 +109,25 @@ func (s *server) cells(r *http.Request) (int, error) {
 	return n, nil
 }
 
+// layerParam returns the layer query parameter, empty when absent. An unknown
+// layer type is an error.
+func (s *server) layerParam(r *http.Request) (string, error) {
+	values, present := r.URL.Query()["layer"]
+	if !present {
+		return "", nil
+	}
+	if len(values) != 1 {
+		return "", fmt.Errorf("layer must be given once, got %d values", len(values))
+	}
+	layer := values[0]
+	for _, known := range s.snapshot.Load().layers {
+		if known.Type == layer {
+			return layer, nil
+		}
+	}
+	return "", fmt.Errorf("no layer of type %q in the stack", layer)
+}
+
 // tileBox is a tile's latitude/longitude rectangle in degrees.
 type tileBox struct {
 	lat0, lon0, lat1, lon1 float64
@@ -122,34 +146,56 @@ func boxOf(z int, x, y uint64) tileBox {
 	return tileBox{lat0: lat0, lon0: lon0, lat1: lat0 + latSpan, lon1: lon0 + lonSpan}
 }
 
-// tile returns the encoded tile (z, x, y) with n cells per side.
+// tile returns the encoded tile (z, x, y) with n cells per side, carrying the
+// mask of the named layer when layer is not empty.
 //
 // Every grid point is sampled as the yaee elevation interpolated from the
 // world plus the composed feature modifier. The modifier is banded to the
 // grid's meridional spacing, (lat1-lat0)·π/180·radius/n km, which does not
 // depend on latitude.
-func (s *server) tile(z int, x, y uint64, n int) ([]byte, error) {
+func (s *server) tile(z int, x, y uint64, n int, layer string) ([]byte, error) {
 	box := boxOf(z, x, y)
 	side := n + 1
-	data := make([]byte, tileHeader+4*side*side)
+	count := side * side
+	data := make([]byte, tileHeader+4*count+count)
 	writeHeader(data, z, x, y, n, box)
+
+	var mask *fengine.Composer
+	if layer != "" {
+		var err error
+		mask, err = s.maskComposer(layer)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	latStep := (box.lat1 - box.lat0) / float64(n)
 	lonStep := (box.lon1 - box.lon0) / float64(n)
 	spacing := latStep * math.Pi / 180 * s.radius
 	offset := tileHeader
+	maskOffset := tileHeader + 4*count
 	for row := range side {
 		lat := box.lat0 + float64(row)*latStep
 		for col := range side {
 			lon := box.lon0 + float64(col)*lonStep
 			p := direction(lat, lon)
+			query := fengine.Query{Point: fengine.Point{P: p}, SpacingKm: spacing}
 			base, ok := s.env.Scalar(p, yaee.AttrElevation)
 			if !ok {
 				return nil, fmt.Errorf("world has no %s attribute", yaee.AttrElevation)
 			}
-			dz := s.composer().Z(fengine.Query{Point: fengine.Point{P: p}, SpacingKm: spacing}, s.env)
+			dz := s.composer().Z(query, s.env)
 			binary.LittleEndian.PutUint32(data[offset:], math.Float32bits(float32(base+dz)))
 			offset += 4
+			if mask != nil {
+				r := mask.Evaluate(query, s.env)
+				strength := 0.0
+				if len(r.Contributions) > 0 {
+					strength = r.Contributions[0].Influence
+				}
+				data[maskOffset] = uint8(math.Round(min(1, max(0, strength)) * 255))
+			}
+			maskOffset++
 		}
 	}
 	return data, nil

@@ -39,7 +39,9 @@ export function parseTileBuffer(buffer) {
   );
   if (magic !== "PTIL") throw new Error(`bad tile magic ${JSON.stringify(magic)}`);
   const version = view.getUint16(4, true);
-  if (version !== 1) throw new Error(`unsupported tile format version ${version}`);
+  if (version !== 1 && version !== 2) {
+    throw new Error(`unsupported tile format version ${version}`);
+  }
   const z = view.getUint16(6, true);
   const x = view.getUint32(8, true);
   const y = view.getUint32(12, true);
@@ -54,12 +56,15 @@ export function parseTileBuffer(buffer) {
     lon0: view.getFloat32(24, true),
     lat1: view.getFloat32(28, true),
     lon1: view.getFloat32(32, true),
-    heights: new Float32Array(buffer, 36, count)
+    heights: new Float32Array(buffer, 36, count),
+    // The feature mask of the requested layer, absent in a version 1 tile.
+    mask: version >= 2 ? new Uint8Array(buffer, 36 + count * 4, count) : null
   };
 }
 
-export async function fetchTile(baseUrl, z, x, y, n) {
-  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}`);
+export async function fetchTile(baseUrl, z, x, y, n, layer) {
+  const mask = layer ? `&layer=${encodeURIComponent(layer)}` : "";
+  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}${mask}`);
   if (!response.ok) throw new Error(`tile ${z}/${x}/${y}: HTTP ${response.status}`);
   return parseTileBuffer(await response.arrayBuffer());
 }
@@ -96,7 +101,7 @@ export function mockTile(z, x, y, n) {
 // replaced by a hole while its children load.
 export class TileManager {
   constructor(gl, program, {
-    meta, mock = false, baseUrl = TILE_BASE_URL, n,
+    meta, mock = false, baseUrl = TILE_BASE_URL, n, layer = "",
     maxCachedMeshes = MAX_CACHED_MESHES, onUpdate = () => {}
   }) {
     this.gl = gl;
@@ -105,6 +110,7 @@ export class TileManager {
     this.mock = mock;
     this.baseUrl = baseUrl;
     this.n = n;
+    this.layer = layer;
     this.maxCachedMeshes = maxCachedMeshes;
     this.onUpdate = onUpdate;
     this.nodes = new Map();
@@ -161,7 +167,7 @@ export class TileManager {
       const generation = this.generation;
       const load = this.mock
         ? Promise.resolve(mockTile(node.z, node.x, node.y, this.n))
-        : fetchTile(this.baseUrl, node.z, node.x, node.y, this.n);
+        : fetchTile(this.baseUrl, node.z, node.x, node.y, this.n, this.layer);
       load
         .then(tile => {
           // A load that started before a stack change is stale: drop it and
@@ -203,6 +209,14 @@ export class TileManager {
       eye[2] - node.center[2]
     ]));
     return node.angularRadius * viewportHeight / (distance * Math.tan(FOV_Y / 2));
+  }
+
+  // setLayer changes which layer's mask the tiles carry, dropping the cached
+  // meshes when it changes.
+  setLayer(layer) {
+    if (layer === this.layer) return;
+    this.layer = layer;
+    this.invalidate();
   }
 
   // invalidate drops every cached mesh and ignores loads already in flight,

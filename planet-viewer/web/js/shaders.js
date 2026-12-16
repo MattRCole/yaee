@@ -7,6 +7,7 @@ export const VERTEX_SHADER = `#version 300 es
 precision highp float;
 in vec3 aUnit;
 in float aHeight;
+in float aMask;
 uniform mat4 uOrbitMvp;
 uniform mat4 uLocalMvp;
 uniform float uExaggeration;
@@ -19,6 +20,7 @@ out vec3 vNormal;
 out vec3 vWorldPosition;
 out float vHeight;
 out float vAngularDistance;
+out float vMask;
 void main() {
   vec3 globePoint = aUnit * (1.0 + aHeight * uExaggeration / uRadiusKm);
   float cosine = clamp(dot(aUnit, uFocus), -1.0, 1.0);
@@ -38,6 +40,7 @@ void main() {
   vNormal = mix(aUnit, vec3(0.0, 0.0, 1.0), uLocalBlend);
   vAngularDistance = angle;
   vHeight = aHeight;
+  vMask = aMask;
 }`;
 
 export const FRAGMENT_SHADER = `#version 300 es
@@ -46,19 +49,24 @@ in vec3 vNormal;
 in vec3 vWorldPosition;
 in float vHeight;
 in float vAngularDistance;
+in float vMask;
 uniform float uLocalBlend;
 uniform float uLocalLimit;
 uniform float uTerrainShading;
 uniform float uCavity;
 uniform float uColorMix;
+uniform float uFeatureMix;
+uniform vec3 uFeatureColor;
 uniform vec3 uKeyLight;
 out vec4 outColor;
 ${elevationColorGLSL()}
 void main() {
   if (uLocalBlend > 0.5 && vAngularDistance > uLocalLimit) discard;
   // uColorMix fades the hypsometric ramp out to neutral grey, so shape and
-  // shading can be inspected without the colour.
+  // shading can be inspected without the colour; uFeatureMix fades in the
+  // colour of the selected layer, weighted by its mask.
   vec3 color = mix(vec3(0.8), elevationColor(vHeight), uColorMix);
+  color = mix(color, uFeatureColor, uFeatureMix * vMask);
   vec3 radial = normalize(vNormal);
   vec3 terrainNormal = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
   if (dot(terrainNormal, radial) < 0.0) terrainNormal = -terrainNormal;
