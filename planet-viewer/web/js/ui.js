@@ -14,15 +14,39 @@ const LEGEND_TICKS = [
   [8, "8"]
 ];
 
+// bindSlider wires a range input to onChange, keeps an optional readout in
+// step with it, and resets the input to its initial value on right-click.
+export function bindSlider(input, onChange, readout) {
+  const initial = input.value;
+  const show = () => {
+    if (readout) readout.textContent = Number(input.value).toFixed(2);
+  };
+  input.addEventListener("input", () => {
+    show();
+    onChange(Number(input.value));
+  });
+  input.addEventListener("contextmenu", event => {
+    event.preventDefault();
+    input.value = initial;
+    show();
+    onChange(Number(input.value));
+  });
+  show();
+}
+
 export function initUI({ onModeChange, onReset, onColorMix, onExaggeration }) {
   const modeButtons = {
     orbit: document.getElementById("mode-orbit"),
     local: document.getElementById("mode-local")
   };
-  const colorMix = document.getElementById("colorMix");
-  colorMix.addEventListener("input", () => onColorMix(Number(colorMix.value)));
-  const exaggeration = document.getElementById("exaggeration");
-  exaggeration.addEventListener("input", () => onExaggeration(Number(exaggeration.value)));
+  bindSlider(
+    document.getElementById("colorMix"), onColorMix,
+    document.getElementById("colorMixValue")
+  );
+  bindSlider(
+    document.getElementById("exaggeration"), onExaggeration,
+    document.getElementById("exaggerationValue")
+  );
   const status = document.getElementById("status");
   const cameraState = document.getElementById("cameraState");
   const legend = document.getElementById("legend");
@@ -85,5 +109,5 @@ export function initFeatureControls(layers, { onLayerChange, onMixChange }) {
     select.append(option);
   }
   select.addEventListener("change", () => onLayerChange(select.value));
-  mix.addEventListener("input", () => onMixChange(Number(mix.value)));
+  bindSlider(mix, onMixChange, document.getElementById("featureMixValue"));
 }

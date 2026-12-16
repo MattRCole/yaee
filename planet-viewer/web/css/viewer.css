@@ -226,7 +226,13 @@ p { color: var(--muted); margin: 8px 0; line-height: 1.35; }
 
 .tuner-row input[type="range"] { grid-column: 1 / 3; margin: 0; }
 
-.tuner-value { color: var(--accent); font-variant-numeric: tabular-nums; text-align: right; }
+.tuner-value, .slider-value {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.tuner-value { text-align: right; }
+.slider-value { margin-left: 6px; }
 
 @media (max-width: 600px) {
   #panel { top: 10px; left: 10px; }
