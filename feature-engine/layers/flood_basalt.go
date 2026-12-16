@@ -74,40 +74,8 @@ func newFloodBasalt(world *yaee.World, seed uint64, params fengine.Params) (feng
 		layer.radii[i] = maxRadius * (0.5 + 0.5*hash01(seed, int64(i), 1, 0))
 		layer.heights[i] = maxHeight * (0.5 + 0.5*hash01(seed, int64(i), 2, 0))
 	}
-
-	// Place the centres, rejecting one too near an accepted centre. The
-	// separation relaxes if the requested provinces cannot fit.
-	separation := 2 * maxRadius / world.Config.Radius
-	accepted, attempt := 0, 0
-	for accepted < count {
-		c := uniformPoint(seed, attempt)
-		attempt++
-		far := true
-		for _, other := range layer.centres[:accepted] {
-			if angleBetween(c, other) < separation {
-				far = false
-				break
-			}
-		}
-		if !far {
-			if attempt > 20*count {
-				separation *= 0.8
-				attempt = 0
-			}
-			continue
-		}
-		layer.centres[accepted] = c
-		accepted++
-	}
+	layer.centres = spacedCentres(seed, count, 2*maxRadius/world.Config.Radius)
 	return layer, nil
-}
-
-// uniformPoint returns the i-th deterministic point of the sphere for seed.
-func uniformPoint(seed uint64, i int) [3]float64 {
-	z := 1 - 2*hash01(seed, int64(i), 3, 0)
-	r := math.Sqrt(max(0, 1-z*z))
-	sin, cos := math.Sincos(2 * math.Pi * hash01(seed, int64(i), 4, 0))
-	return [3]float64{r * cos, r * sin, z}
 }
 
 // Name returns the registered type name.

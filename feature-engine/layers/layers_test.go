@@ -60,7 +60,7 @@ func stack(t *testing.T, w *yaee.World, typ string, seed uint64) (*fengine.Env, 
 }
 
 func TestFeatureTypesAreRegistered(t *testing.T) {
-	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric} {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin} {
 		if !slices.Contains(fengine.Types(), typ) {
 			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
 		}
@@ -247,6 +247,54 @@ func TestArcVolcanoesAlongFront(t *testing.T) {
 	_, again := stack(t, w, ArcVolcanoes, 6)
 	if a, b := composer.Z(fengine.Point{P: w.Positions[0]}, env), again.Z(fengine.Point{P: w.Positions[0]}, env); a != b {
 		t.Fatalf("same stack rebuilt gave %v then %v", a, b)
+	}
+}
+
+func TestIntracratonicBasinMasksContinents(t *testing.T) {
+	w := tinyWorld(t)
+	crust := w.Attribute(yaee.AttrCrustType)
+	for i := range crust.Uint8s {
+		crust.Uint8s[i] = yaee.CrustContinental
+	}
+	const seed = 4
+	env, composer := stack(t, w, IntracratonicBasin, seed)
+	feature, err := newIntracratonicBasin(w, seed, fengine.Params{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	basins := feature.(*intracratonicBasin)
+	if len(basins.centres) == 0 {
+		t.Fatal("a continental world gave no basin centres")
+	}
+	centre := basins.centres[0]
+	r := composer.Evaluate(fengine.Point{P: centre}, env)
+	if !(r.Z < 0) {
+		t.Fatalf("basin centre gave %v, want a depression", r.Z)
+	}
+	_, again := stack(t, w, IntracratonicBasin, seed)
+	if got := again.Z(fengine.Point{P: centre}, env); got != r.Z {
+		t.Fatalf("same seed rebuilt gave %v, want %v", got, r.Z)
+	}
+
+	ocean := tinyWorld(t)
+	oceanCrust := ocean.Attribute(yaee.AttrCrustType)
+	for i := range oceanCrust.Uint8s {
+		oceanCrust.Uint8s[i] = yaee.CrustOceanic
+	}
+	oceanEnv, oceanComposer := stack(t, ocean, IntracratonicBasin, seed)
+	if z := oceanComposer.Z(fengine.Point{P: centre}, oceanEnv); z != 0 {
+		t.Fatalf("oceanic world gave %v, want 0", z)
+	}
+
+	none, err := fengine.Build(w, []fengine.Layer{{
+		Type: IntracratonicBasin, Enabled: true, Weight: 1, Seed: seed,
+		Params: fengine.Params{"basins": 0},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if z := none.Z(fengine.Point{P: centre}, env); z != 0 {
+		t.Fatalf("zero basins gave %v, want 0", z)
 	}
 }
 
