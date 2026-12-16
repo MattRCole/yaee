@@ -17,11 +17,11 @@ import (
 // continental crust.
 //
 // Basin centres are drawn from continental samples only, at least each
-// basin's own radius from the nearest coast, so a bowl starts and mostly
-// stays inside a continent. Separation between centres is about their
-// combined radius, and a sample's effect is scaled by the share of its
-// interpolation corners that are continental, so a basin still fades out at a
-// coast.
+// basin's radius plus rim_width_km from the nearest oceanic sample, so a bowl
+// and its rim start inside a continent. Separation between centres is about
+// their combined radius. A point's effect needs its nearest sample to be
+// continental and fades in over rim_width_km inland, so neither a bowl nor its
+// rim crosses a coastline.
 //
 // Parameters: basins (3), radius_km (1500), the greatest bowl radius;
 // depth_km (1.5), the greatest bowl depth; rim_height_km (0.15), the greatest
@@ -56,6 +56,7 @@ type intracratonicBasin struct {
 	rims        []float64 // km
 	rimWidth    float64   // km
 	crust       []uint8   // per sample crust type, for the continental mask
+	interior    []float64 // per sample: 0 at a coast, rising to 1 inland
 	roughness   float64
 	featureSize float64
 	noise       valueNoise
@@ -91,9 +92,10 @@ func newIntracratonicBasin(world *yaee.World, seed uint64, params fengine.Params
 		layer.rims[i] = maxRim * (0.5 + 0.5*hash01(seed, int64(i), 5, 0))
 	}
 	if len(layer.crust) == world.NumSamples() {
-		coast := coastDistances(world, layer.crust)
-		layer.centres = basinCentres(seed, count, layer.crust, coast, world.Positions,
-			layer.radii, 2*maxRadius/world.Config.Radius)
+		ocean := oceanDistances(world, layer.crust)
+		layer.centres = basinCentres(seed, count, layer.crust, ocean, world.Positions,
+			layer.radii, rimWidth, 2*maxRadius/world.Config.Radius)
+		layer.interior = interiorWeights(ocean, rimWidth)
 	}
 	layer.extent = extent{
 		scaleKm: min(2*rimWidth, 2*layer.featureSize),
@@ -102,12 +104,17 @@ func newIntracratonicBasin(world *yaee.World, seed uint64, params fengine.Params
 	return layer, nil
 }
 
+// maxShrinks bounds how often a basin shrinks to fit its continent before it
+// is given up.
+const maxShrinks = 12
+
 // basinCentres returns count deterministic continental sample positions for
-// seed, at least minAngle radians apart and at least each basin's radius from
-// the nearest coast. The margin and the separation relax deterministically if
-// no such sample fits, and are dropped after a bounded number of attempts. It
-// returns none when the world has no continental sample.
-func basinCentres(seed uint64, count int, crust []uint8, coast []float64, positions [][3]float64, radii []float64, minAngle float64) [][3]float64 {
+// seed, at least minAngle radians apart and at least each basin's radius plus
+// fade from the nearest oceanic sample. A basin that does not fit shrinks
+// (radii is changed in place), and one that still does not fit is dropped. The
+// separation relaxes deterministically, and is dropped after a bounded number
+// of attempts. It returns none when the world has no continental sample.
+func basinCentres(seed uint64, count int, crust []uint8, ocean []float64, positions [][3]float64, radii []float64, fade, minAngle float64) [][3]float64 {
 	if count == 0 || len(crust) == 0 {
 		return nil
 	}
@@ -121,15 +128,20 @@ func basinCentres(seed uint64, count int, crust []uint8, coast []float64, positi
 		return nil
 	}
 	centres := make([][3]float64, 0, count)
-	attempt, marginSpent, angleSpent := 0, 0, 0
-	margin := 1.0
+	attempt, angleSpent, shrinks := 0, 0, 0
 	for len(centres) < count {
 		u := hash01(seed, int64(attempt), 6, 0)
 		attempt++
 		at := land[min(len(land)-1, int(u*float64(len(land))))]
-		if coast != nil && coast[at] < radii[len(centres)]*margin {
+		if ocean != nil && ocean[at] < radii[len(centres)]+fade {
 			if attempt > 20*count {
-				margin = relax(margin, &marginSpent)
+				// The continent cannot host this basin at its size: shrink
+				// it rather than let it run into the sea.
+				if shrinks >= maxShrinks || radii[len(centres)] < fade {
+					return centres
+				}
+				shrinks++
+				radii[len(centres)] *= 0.8
 				attempt = 0
 			}
 			continue
@@ -154,9 +166,10 @@ func basinCentres(seed uint64, count int, crust []uint8, coast []float64, positi
 	return centres
 }
 
-// coastDistances returns, for every sample, the graph distance in km to the
-// nearest sample on a coast: one that has a neighbour of the other crust type.
-func coastDistances(world *yaee.World, crust []uint8) []float64 {
+// oceanDistances returns, for every sample, the graph distance in km to the
+// nearest oceanic sample. Oceanic samples are 0, so the distance is one-sided:
+// it measures how far inland a sample is.
+func oceanDistances(world *yaee.World, crust []uint8) []float64 {
 	n := len(crust)
 	offsets, neighbours := meshNeighbours(world)
 	hops := make([]int32, n)
@@ -165,12 +178,9 @@ func coastDistances(world *yaee.World, crust []uint8) []float64 {
 	}
 	queue := make([]int32, 0, n)
 	for i := range n {
-		for k := offsets[i]; k < offsets[i+1]; k++ {
-			if crust[neighbours[k]] != crust[i] {
-				hops[i] = 0
-				queue = append(queue, int32(i))
-				break
-			}
+		if crust[i] == yaee.CrustOceanic {
+			hops[i] = 0
+			queue = append(queue, int32(i))
 		}
 	}
 	for head := 0; head < len(queue); head++ {
@@ -195,17 +205,41 @@ func coastDistances(world *yaee.World, crust []uint8) []float64 {
 	return distances
 }
 
+// interiorWeights returns, per sample, 0 at a coast and 1 at least fade km
+// inland, with a smoothstep between. It keeps a basin's bowl and rim from
+// crossing a coastline.
+func interiorWeights(coast []float64, fade float64) []float64 {
+	weights := make([]float64, len(coast))
+	for i, d := range coast {
+		if !(fade > 0) {
+			weights[i] = 1
+			continue
+		}
+		t := min(1, max(0, d/fade))
+		weights[i] = t * t * (3 - 2*t)
+	}
+	return weights
+}
+
 // Name returns the registered type name.
 func (i *intracratonicBasin) Name() string { return IntracratonicBasin }
 
-// Eval returns the bowl and rim at p, limited to continental crust.
+// Eval returns the bowl and rim at p, limited to continental crust and faded
+// out near coasts.
 func (i *intracratonicBasin) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	corners, weights := env.SampleWeights(p.P)
 	land := 1.0
 	if i.crust != nil {
-		land = weights[0]*float64(i.crust[corners[0]]) +
-			weights[1]*float64(i.crust[corners[1]]) +
-			weights[2]*float64(i.crust[corners[2]])
+		// The nearest sample decides, so a point in the ocean is exactly
+		// outside, matching the crust map the reviewer compares against.
+		if crust, ok := env.Categorical(p.P, yaee.AttrCrustType); ok {
+			land = float64(crust)
+		}
+	}
+	if i.interior != nil {
+		land *= weights[0]*i.interior[corners[0]] +
+			weights[1]*i.interior[corners[1]] +
+			weights[2]*i.interior[corners[2]]
 	}
 	if !(land > 0) {
 		return fengine.Modifier{}

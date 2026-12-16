@@ -303,6 +303,59 @@ func TestIntracratonicBasinMasksContinents(t *testing.T) {
 	}
 }
 
+func TestIntracratonicBasinStaysOffCoasts(t *testing.T) {
+	w := tinyWorld(t)
+	env, err := fengine.NewEnv(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature, err := newIntracratonicBasin(w, 4, fengine.Params{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	basin := feature.(*intracratonicBasin)
+	crust := w.Attribute(yaee.AttrCrustType)
+	if crust == nil || crust.Type != yaee.Uint8 {
+		t.Fatal("generated world has no crust type")
+	}
+	ocean := oceanDistances(w, crust.Uint8s)
+	for k, centre := range basin.centres {
+		if s := env.NearestSample(centre); ocean[s] < basin.radii[k] {
+			t.Fatalf("basin %d: centre is %.0f km from ocean, radius %.0f", k, ocean[s], basin.radii[k])
+		}
+	}
+	count := 0
+	for i, c := range crust.Uint8s {
+		if c != yaee.CrustOceanic {
+			continue
+		}
+		count++
+		if m := basin.Eval(query(w.Positions[i]), env); m.Influence != 0 || m.DZ != 0 {
+			t.Fatalf("oceanic sample %d gave %+v, want no effect", i, m)
+		}
+	}
+	if count == 0 {
+		t.Skip("the tiny world is all continental")
+	}
+	// A point inside a triangle is ocean when its nearest sample is, and the
+	// basin must be exactly zero there too.
+	for _, tri := range w.Triangles {
+		var sum [3]float64
+		for _, s := range tri {
+			for k := range 3 {
+				sum[k] += w.Positions[s][k]
+			}
+		}
+		p := normalizeVec(sum)
+		if crust.Uint8s[env.NearestSample(p)] != yaee.CrustOceanic {
+			continue
+		}
+		if m := basin.Eval(query(p), env); m.Influence != 0 || m.DZ != 0 {
+			t.Fatalf("ocean point in triangle %v gave %+v, want no effect", tri, m)
+		}
+	}
+}
+
 func TestTransformFabricNeedsLateralMotion(t *testing.T) {
 	w := tinyWorld(t)
 	for i := range w.PlateMotions {
