@@ -65,7 +65,7 @@ func query(p [3]float64) fengine.Query {
 }
 
 func TestFeatureTypesAreRegistered(t *testing.T) {
-	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin} {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench} {
 		if !slices.Contains(fengine.Types(), typ) {
 			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
 		}
@@ -356,6 +356,53 @@ func TestIntracratonicBasinStaysOffCoasts(t *testing.T) {
 	}
 }
 
+func TestTrenchCutsDowngoingSide(t *testing.T) {
+	w := tinyWorld(t)
+	w.PlateLineage = &yaee.PlateLineage{FinalPlates: []uint64{100, 200}}
+	plate := w.Attribute(yaee.AttrPlate)
+	for i := range plate.Int32s {
+		if i < len(plate.Int32s)/2 {
+			plate.Int32s[i] = 0
+		} else {
+			plate.Int32s[i] = 1
+		}
+	}
+	w.SubductionFrontHistory = []yaee.SubductionFrontSnapshot{{
+		Type:               yaee.SubductionFrontTypeSubductionFront,
+		StartTime:          0,
+		EndTime:            1,
+		OverridingIdentity: 200,
+		DowngoingIdentity:  100,
+		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[0]}},
+	}}
+	env, composer := stack(t, w, Trench, 3)
+	if z := composer.Z(query(w.Positions[0]), env); !(z < 0) {
+		t.Fatalf("downgoing front sample gave %v, want a trough", z)
+	}
+	for i, label := range plate.Int32s {
+		if label != 1 {
+			continue
+		}
+		if z := composer.Z(query(w.Positions[i]), env); z != 0 {
+			t.Fatalf("overriding sample %d gave %v, want 0", i, z)
+		}
+	}
+	_, again := stack(t, w, Trench, 3)
+	if a, b := composer.Z(query(w.Positions[0]), env), again.Z(query(w.Positions[0]), env); a != b {
+		t.Fatalf("same stack rebuilt gave %v then %v", a, b)
+	}
+}
+
+func TestTrenchNeedsFronts(t *testing.T) {
+	w := tinyWorld(t)
+	env, composer := stack(t, w, Trench, 3)
+	for _, p := range w.Positions {
+		if z := composer.Z(query(p), env); z != 0 {
+			t.Fatalf("no fronts gave %v, want 0", z)
+		}
+	}
+}
+
 func TestTransformFabricNeedsLateralMotion(t *testing.T) {
 	w := tinyWorld(t)
 	for i := range w.PlateMotions {
@@ -476,6 +523,7 @@ func TestFeatureBoundsContainEffect(t *testing.T) {
 		{FloodBasalt, newFloodBasalt},
 		{TransformFabric, newTransformFabric},
 		{IntracratonicBasin, newIntracratonicBasin},
+		{Trench, newTrench},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

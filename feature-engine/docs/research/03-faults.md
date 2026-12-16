@@ -1,5 +1,9 @@
 # Faults: normal, reverse/thrust, strike-slip
 
+> This is a resource, not a specification. It serves feature generation: take
+> what helps a generated world look better, ignore the rest, and let the
+> review of generated worlds decide.
+
 Generation research for fault terrain in a height-field engine over a sphere.
 The goal is plausible fantasy relief from cheap inputs, not a reconstruction
 of a real fault system. Terminology follows
