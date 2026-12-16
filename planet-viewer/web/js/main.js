@@ -1,0 +1,281 @@
+// Entry point: WebGL2 setup, input, and the draw loop.
+import { clamp, radians } from "./math.js";
+import { Camera, EXAGGERATION } from "./camera.js";
+import { VERTEX_SHADER, FRAGMENT_SHADER } from "./shaders.js";
+import { createProgram } from "./buffers.js";
+import { TileManager } from "./tiles.js";
+import { initUI } from "./ui.js";
+
+const FALLBACK_META = { radius_km: 6370, max_level: 9, default_n: 64, max_n: 256 };
+// Mock mode has no server, so it needs its own level cap to stay light.
+const MOCK_META = { radius_km: 6370, max_level: 5, default_n: 64, max_n: 256 };
+const SHIFT_SPEED = 5;
+const UNIFORM_NAMES = [
+  "uOrbitMvp", "uLocalMvp", "uExaggeration", "uRadiusKm", "uLocalBlend", "uFocus",
+  "uEast", "uNorth", "uLocalLimit", "uTerrainShading", "uCavity", "uKeyLight"
+];
+
+async function fetchMeta() {
+  try {
+    const response = await fetch("/meta");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return { ...FALLBACK_META, ...(await response.json()) };
+  } catch (error) {
+    console.warn("planet-viewer: /meta unavailable, using protocol defaults:", error);
+    return FALLBACK_META;
+  }
+}
+
+function navigationAction(key) {
+  return ({
+    w: "forward", ArrowUp: "forward",
+    s: "backward", ArrowDown: "backward",
+    a: "left", ArrowLeft: "left",
+    d: "right", ArrowRight: "right",
+    q: "altitude-down", e: "altitude-up"
+  })[key.length === 1 ? key.toLowerCase() : key] || null;
+}
+
+function controlHasFocus(target) {
+  return target instanceof Element && Boolean(target.closest(
+    'input, select, textarea, button, [contenteditable]:not([contenteditable="false"])'
+  ));
+}
+
+function statusText(stats, cells) {
+  const parts = [
+    `${stats.loaded}/${stats.leaves} tiles`,
+    `level ${stats.maxLevel}`,
+    `${Math.round(stats.triangles).toLocaleString()} triangles`,
+    `${cells} cells/side`
+  ];
+  if (stats.pending) parts.push(`${stats.pending} loading`);
+  if (stats.failed) parts.push(`${stats.failed} failed`);
+  if (stats.failed && !stats.loaded) parts.push("no tiles loaded (is the server running? try ?mock=1)");
+  return parts.join(" · ");
+}
+
+async function start() {
+  const canvas = document.getElementById("globe");
+  const statusNode = document.getElementById("status");
+  const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
+  if (!gl) {
+    statusNode.textContent = "WebGL2 is unavailable in this browser.";
+    return;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const mock = params.get("mock") === "1";
+  const meta = mock ? MOCK_META : await fetchMeta();
+  const requestedN = params.has("n") ? Number(params.get("n")) : NaN;
+  const n = clamp(
+    Number.isFinite(requestedN) ? Math.round(requestedN) : meta.default_n,
+    1, meta.max_n
+  );
+
+  let program;
+  try {
+    program = createProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
+  } catch (error) {
+    statusNode.textContent = `Shader error: ${error.message}`;
+    console.error(error);
+    return;
+  }
+
+  const camera = new Camera(meta.radius_km || 6370);
+  let drawPending = 0;
+  function requestDraw() {
+    if (!drawPending) drawPending = requestAnimationFrame(draw);
+  }
+
+  const ui = initUI({
+    onModeChange: mode => { camera.setMode(mode); requestDraw(); },
+    onReset: () => { camera.reset(); requestDraw(); }
+  });
+  const manager = new TileManager(gl, program, {
+    meta, mock, n, onUpdate: requestDraw
+  });
+  const uniforms = Object.fromEntries(UNIFORM_NAMES.map(
+    name => [name, gl.getUniformLocation(program, name)]
+  ));
+
+  function resizeViewport() {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.floor(canvas.clientWidth * ratio);
+    const height = Math.floor(canvas.clientHeight * ratio);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+
+  // ---- Held-key navigation ------------------------------------------------
+  const heldKeys = new Set();
+  let shiftHeld = false;
+  let lastNavigationTime = 0;
+
+  function actionHeld(action) {
+    for (const key of heldKeys) {
+      if (navigationAction(key) === action) return true;
+    }
+    return false;
+  }
+
+  function clearHeldNavigation() {
+    heldKeys.clear();
+    shiftHeld = false;
+    lastNavigationTime = 0;
+  }
+
+  function applyHeldNavigation(timestamp) {
+    if (!heldKeys.size) {
+      lastNavigationTime = 0;
+      return;
+    }
+    const deltaSeconds = lastNavigationTime
+      ? Math.max(0, (timestamp - lastNavigationTime) / 1000)
+      : 0;
+    lastNavigationTime = timestamp;
+    const altitudeDirection =
+      Number(actionHeld("altitude-up")) - Number(actionHeld("altitude-down"));
+    if (altitudeDirection) {
+      camera.adjustAltitude(altitudeDirection, deltaSeconds, shiftHeld);
+    }
+    const forward = Number(actionHeld("forward")) - Number(actionHeld("backward"));
+    const lateral = Number(actionHeld("right")) - Number(actionHeld("left"));
+    const magnitude = Math.hypot(forward, lateral);
+    if (!magnitude) return;
+    const speed = Math.max(0.1, camera.pose.altitudeKm * 0.4) *
+      (shiftHeld ? SHIFT_SPEED : 1);
+    const heading = radians(camera.pose.heading);
+    const forwardAmount = forward / Math.max(1, magnitude) * speed * deltaSeconds;
+    const lateralAmount = lateral / Math.max(1, magnitude) * speed * deltaSeconds;
+    camera.moveFocus(
+      Math.sin(heading) * forwardAmount + Math.cos(heading) * lateralAmount,
+      Math.cos(heading) * forwardAmount - Math.sin(heading) * lateralAmount
+    );
+  }
+
+  // ---- Draw loop ----------------------------------------------------------
+  let lastMode = camera.mode;
+
+  function draw(timestamp) {
+    drawPending = 0;
+    applyHeldNavigation(timestamp);
+    resizeViewport();
+
+    gl.clearColor(0.025, 0.04, 0.075, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.useProgram(program);
+
+    const frame = camera.frame(canvas.width / canvas.height);
+    const stats = manager.update({
+      eye: frame.eye,
+      focusUnit: frame.focusUnit,
+      localBlend: frame.localBlend,
+      viewportHeight: canvas.clientHeight
+    });
+
+    gl.uniformMatrix4fv(uniforms.uOrbitMvp, false, frame.orbitMvp);
+    gl.uniformMatrix4fv(uniforms.uLocalMvp, false, frame.localMvp);
+    gl.uniform1f(uniforms.uExaggeration, EXAGGERATION);
+    gl.uniform1f(uniforms.uRadiusKm, meta.radius_km || 6370);
+    gl.uniform1f(uniforms.uLocalBlend, frame.localBlend);
+    gl.uniform3fv(uniforms.uFocus, frame.frame.focus);
+    gl.uniform3fv(uniforms.uEast, frame.frame.east);
+    gl.uniform3fv(uniforms.uNorth, frame.frame.north);
+    gl.uniform1f(uniforms.uLocalLimit, radians(35));
+    gl.uniform1f(uniforms.uTerrainShading, 1.0);
+    gl.uniform1f(uniforms.uCavity, 1.0);
+    gl.uniform3fv(uniforms.uKeyLight, frame.keyLight);
+
+    for (const node of manager.leaves) {
+      if (!node.mesh) continue;
+      gl.bindVertexArray(node.mesh.vao);
+      gl.drawElements(gl.TRIANGLES, node.mesh.indexCount, gl.UNSIGNED_INT, 0);
+    }
+    gl.bindVertexArray(null);
+
+    ui.setCameraState(camera.describe());
+    ui.setStatus(statusText(stats, n));
+    if (lastMode !== camera.mode) {
+      lastMode = camera.mode;
+      ui.setMode(camera.mode);
+    }
+    if (camera.animating || heldKeys.size) requestDraw();
+  }
+
+  // ---- Pointer input ------------------------------------------------------
+  let drag = null;
+  canvas.addEventListener("pointerdown", event => {
+    if (event.button !== 0 && event.button !== 1) return;
+    drag = { button: event.button, x: event.clientX, y: event.clientY };
+    canvas.classList.add("dragging");
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener("pointermove", event => {
+    if (!drag) return;
+    const speed = event.shiftKey ? SHIFT_SPEED : 1;
+    const dx = (event.clientX - drag.x) * speed;
+    const dy = (event.clientY - drag.y) * speed;
+    if (drag.button === 1) camera.rotate(dx, dy);
+    else camera.panByPixels(dx, dy, canvas.clientHeight);
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    requestDraw();
+  });
+  const endDrag = () => {
+    drag = null;
+    canvas.classList.remove("dragging");
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+  canvas.addEventListener("wheel", event => {
+    event.preventDefault();
+    camera.zoom(event.deltaY, event.shiftKey);
+    requestDraw();
+  }, { passive: false });
+
+  // ---- Keyboard input -----------------------------------------------------
+  window.addEventListener("keydown", event => {
+    if (event.key === "Shift") {
+      shiftHeld = true;
+      return;
+    }
+    if (controlHasFocus(event.target)) return;
+    const action = navigationAction(event.key);
+    if (action) {
+      heldKeys.add(event.key.length === 1 ? event.key.toLowerCase() : event.key);
+      if (!lastNavigationTime) lastNavigationTime = performance.now();
+      event.preventDefault();
+      requestDraw();
+      return;
+    }
+    if (camera.mode !== "local" || event.repeat) return;
+    if (event.key === "[") camera.pose.heading = (camera.pose.heading - 5 + 360) % 360;
+    else if (event.key === "]") camera.pose.heading = (camera.pose.heading + 5) % 360;
+    else return;
+    event.preventDefault();
+    requestDraw();
+  });
+  window.addEventListener("keyup", event => {
+    if (event.key === "Shift") shiftHeld = false;
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    if (navigationAction(event.key) && heldKeys.delete(key)) event.preventDefault();
+    if (!heldKeys.size) lastNavigationTime = 0;
+  });
+  window.addEventListener("blur", clearHeldNavigation);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) clearHeldNavigation();
+  });
+  window.addEventListener("resize", requestDraw);
+
+  ui.setMode(camera.mode);
+  requestDraw();
+}
+
+start();

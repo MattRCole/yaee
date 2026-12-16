@@ -1,0 +1,275 @@
+// Tile fetching, PTIL parsing, the mock generator, and the visible-tile
+// quadtree. The tile scheme is PROTOCOL.md's: level z has 2^z rows and
+// 2^(z+1) columns, so a tile splits into 2x2 children.
+import { angleBetween, length3, normalize, radians, unitAt } from "./math.js";
+import { createTileMesh, deleteTileMesh } from "./buffers.js";
+
+export const TILE_BASE_URL = "/tile";
+
+// Refine a visible tile once its angular radius projects to more than this
+// many CSS pixels. With the default 64 cells per side that is about 3 screen
+// pixels per cell; lowering it trades more requests and memory for detail.
+export const REFINE_PIXEL_SIZE = 200;
+
+const MAX_PENDING_REQUESTS = 6;
+const MAX_CACHED_MESHES = 400;
+const LOCAL_LIMIT_RADIANS = radians(35);
+const FOV_Y = Math.PI / 4;
+
+export function tileBounds(z, x, y) {
+  const rows = 2 ** z;
+  const cols = 2 ** (z + 1);
+  const lat0 = -90 + y * 180 / rows;
+  const lon0 = -180 + x * 360 / cols;
+  return {
+    lat0,
+    lat1: lat0 + 180 / rows,
+    lon0,
+    lon1: lon0 + 360 / cols
+  };
+}
+
+// Parse the little-endian PTIL payload (PROTOCOL.md, "Tile bytes").
+export function parseTileBuffer(buffer) {
+  const view = new DataView(buffer);
+  if (buffer.byteLength < 36) throw new Error("tile is shorter than its header");
+  const magic = String.fromCharCode(
+    view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3)
+  );
+  if (magic !== "PTIL") throw new Error(`bad tile magic ${JSON.stringify(magic)}`);
+  const version = view.getUint16(4, true);
+  if (version !== 1) throw new Error(`unsupported tile format version ${version}`);
+  const z = view.getUint16(6, true);
+  const x = view.getUint32(8, true);
+  const y = view.getUint32(12, true);
+  const n = view.getUint32(16, true);
+  const count = (n + 1) * (n + 1);
+  if (buffer.byteLength < 36 + count * 4) {
+    throw new Error(`tile ${z}/${x}/${y} is truncated`);
+  }
+  return {
+    z, x, y, n,
+    lat0: view.getFloat32(20, true),
+    lon0: view.getFloat32(24, true),
+    lat1: view.getFloat32(28, true),
+    lon1: view.getFloat32(32, true),
+    heights: new Float32Array(buffer, 36, count)
+  };
+}
+
+export async function fetchTile(baseUrl, z, x, y, n) {
+  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}`);
+  if (!response.ok) throw new Error(`tile ${z}/${x}/${y}: HTTP ${response.status}`);
+  return parseTileBuffer(await response.arrayBuffer());
+}
+
+// Deterministic synthetic height in km: a fixed sum of sinusoids of the unit
+// direction, so two tiles sharing a border get identical values there. The
+// final shaping gives roughly half ocean, land rising to about 3 km.
+export function mockHeight([x, y, z]) {
+  const raw =
+      900 * Math.sin(2.3 * x + 0.7) * Math.cos(1.9 * y - 0.4) * Math.sin(1.7 * z + 1.2)
+    + 520 * Math.sin(4.1 * y + 2.0) * Math.cos(3.7 * z - 1.1)
+    + 260 * Math.sin(7.3 * z + 0.5) * Math.cos(6.1 * x + 1.8)
+    + 120 * Math.sin(13.7 * x - 0.9) * Math.cos(11.3 * y + 0.6);
+  const shifted = raw + 100;
+  return shifted < 0 ? shifted * 1.2 : shifted * 3.5;
+}
+
+export function mockTile(z, x, y, n) {
+  const { lat0, lon0, lat1, lon1 } = tileBounds(z, x, y);
+  const side = n + 1;
+  const heights = new Float32Array(side * side);
+  for (let row = 0; row < side; row++) {
+    const latitude = lat0 + (lat1 - lat0) * row / n;
+    for (let column = 0; column < side; column++) {
+      const longitude = lon0 + (lon1 - lon0) * column / n;
+      heights[row * side + column] = mockHeight(unitAt(latitude, longitude));
+    }
+  }
+  return { z, x, y, n, lat0, lon0, lat1, lon1, heights };
+}
+
+// A quadtree of tiles over the sphere. Leaves are what gets drawn; a node
+// only splits once all four children are resident, so a tile is never
+// replaced by a hole while its children load.
+export class TileManager {
+  constructor(gl, program, {
+    meta, mock = false, baseUrl = TILE_BASE_URL, n, onUpdate = () => {}
+  }) {
+    this.gl = gl;
+    this.program = program;
+    this.meta = meta;
+    this.mock = mock;
+    this.baseUrl = baseUrl;
+    this.n = n;
+    this.onUpdate = onUpdate;
+    this.nodes = new Map();
+    this.queue = [];
+    this.pendingCount = 0;
+    this.meshCount = 0;
+    this.failedCount = 0;
+    this.frameNumber = 0;
+    this.leaves = [];
+    this.roots = [this.node(0, 0, 0), this.node(0, 1, 0)];
+  }
+
+  node(z, x, y) {
+    const id = `${z}/${x}/${y}`;
+    let node = this.nodes.get(id);
+    if (node) return node;
+    const bounds = tileBounds(z, x, y);
+    const center = unitAt(
+      (bounds.lat0 + bounds.lat1) / 2,
+      (bounds.lon0 + bounds.lon1) / 2
+    );
+    let angularRadius = 0;
+    for (const latitude of [bounds.lat0, bounds.lat1]) {
+      for (const longitude of [bounds.lon0, bounds.lon1]) {
+        angularRadius = Math.max(
+          angularRadius, angleBetween(center, unitAt(latitude, longitude))
+        );
+      }
+    }
+    node = {
+      id, z, x, y, bounds, center, angularRadius,
+      mesh: null, children: null, split: false,
+      queued: false, loading: false, failed: false, lastUsed: 0
+    };
+    this.nodes.set(id, node);
+    return node;
+  }
+
+  request(node, priority) {
+    if (node.mesh || node.loading || node.queued || node.failed) return;
+    node.queued = true;
+    this.queue.push({ node, priority });
+  }
+
+  pump() {
+    this.queue.sort((a, b) => b.priority - a.priority);
+    while (this.pendingCount < MAX_PENDING_REQUESTS && this.queue.length) {
+      const { node } = this.queue.shift();
+      node.queued = false;
+      if (node.mesh || node.loading) continue;
+      node.loading = true;
+      this.pendingCount++;
+      const load = this.mock
+        ? Promise.resolve(mockTile(node.z, node.x, node.y, this.n))
+        : fetchTile(this.baseUrl, node.z, node.x, node.y, this.n);
+      load
+        .then(tile => {
+          node.mesh = createTileMesh(this.gl, this.program, tile);
+          this.meshCount++;
+        })
+        .catch(error => {
+          node.failed = true;
+          this.failedCount++;
+          console.warn(`planet-viewer: ${error.message}`);
+        })
+        .finally(() => {
+          node.loading = false;
+          this.pendingCount--;
+          this.pump();
+          this.onUpdate();
+        });
+    }
+  }
+
+  ensureChildren(node) {
+    if (node.children) return;
+    node.children = [];
+    for (let dy = 0; dy < 2; dy++) {
+      for (let dx = 0; dx < 2; dx++) {
+        node.children.push(this.node(node.z + 1, node.x * 2 + dx, node.y * 2 + dy));
+      }
+    }
+  }
+
+  // Approximate on-screen radius in CSS pixels: angular radius over the
+  // distance from the eye to the tile centre, times the viewport scale.
+  projectedPixels(node, eye, viewportHeight) {
+    const distance = Math.max(1e-3, length3([
+      eye[0] - node.center[0],
+      eye[1] - node.center[1],
+      eye[2] - node.center[2]
+    ]));
+    return node.angularRadius * viewportHeight / (distance * Math.tan(FOV_Y / 2));
+  }
+
+  evict(leaves) {
+    if (this.meshCount <= MAX_CACHED_MESHES) return;
+    const keep = new Set(leaves.map(node => node.id));
+    const unused = [...this.nodes.values()]
+      // Parents with children keep their mesh: if a child is evicted the
+      // parent can be drawn again instead of leaving a hole.
+      .filter(node => node.mesh && !node.children && !keep.has(node.id))
+      .sort((a, b) => a.lastUsed - b.lastUsed);
+    for (const node of unused) {
+      if (this.meshCount <= MAX_CACHED_MESHES) break;
+      deleteTileMesh(this.gl, node.mesh);
+      node.mesh = null;
+      this.meshCount--;
+    }
+  }
+
+  update({ eye, focusUnit, localBlend, viewportHeight }) {
+    this.frameNumber++;
+    const eyeDistance = length3(eye);
+    const eyeDirection = normalize(eye);
+    const horizonAngle = eyeDistance > 1 ? Math.acos(1 / eyeDistance) : Math.PI;
+    const local = localBlend > 0.5;
+    const leaves = [];
+
+    const visit = node => {
+      const angle = angleBetween(node.center, local ? focusUnit : eyeDirection);
+      const limit = local ? LOCAL_LIMIT_RADIANS : horizonAngle;
+      if (angle > limit + node.angularRadius) return;
+
+      const pixels = this.projectedPixels(node, eye, viewportHeight);
+      if (pixels > REFINE_PIXEL_SIZE && node.z < this.meta.max_level) {
+        this.ensureChildren(node);
+        for (const child of node.children) this.request(child, pixels / 2);
+        if (node.children.every(child => child.mesh)) node.split = true;
+      }
+      if (node.split && node.children.every(child => child.mesh)) {
+        for (const child of node.children) visit(child);
+        return;
+      }
+      node.split = false;
+      node.lastUsed = this.frameNumber;
+      leaves.push(node);
+      if (!node.mesh) this.request(node, pixels);
+    };
+
+    for (const root of this.roots) visit(root);
+    this.pump();
+    this.evict(leaves);
+    this.leaves = leaves;
+    return this.stats(leaves);
+  }
+
+  stats(leaves) {
+    let loaded = 0;
+    let vertices = 0;
+    let triangles = 0;
+    let maxLevel = 0;
+    for (const node of leaves) {
+      maxLevel = Math.max(maxLevel, node.z);
+      if (!node.mesh) continue;
+      loaded++;
+      vertices += node.mesh.vertexCount;
+      triangles += node.mesh.indexCount / 3;
+    }
+    return {
+      leaves: leaves.length,
+      loaded,
+      vertices,
+      triangles,
+      maxLevel,
+      pending: this.pendingCount + this.queue.length,
+      failed: this.failedCount,
+      meshes: this.meshCount
+    };
+  }
+}

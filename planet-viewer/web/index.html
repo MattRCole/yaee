@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>planet-viewer</title>
+<link rel="stylesheet" href="css/viewer.css">
+</head>
+<body>
+<canvas id="globe"></canvas>
+<section id="panel">
+  <h1>planet-viewer</h1>
+  <div id="modeSwitch" role="group" aria-label="Camera mode">
+    <button id="mode-orbit" type="button" aria-pressed="true">Orbit</button>
+    <button id="mode-local" type="button" aria-pressed="false">Local</button>
+  </div>
+  <button id="reset" type="button">Reset view</button>
+  <p id="cameraState">Camera: orbit</p>
+  <p id="status">Loading…</p>
+  <p class="legend-title">Elevation (km)</p>
+  <div id="legend" aria-hidden="true"></div>
+</section>
+<div id="hint">Drag to pan · middle-drag to look · scroll zooms · WASD/arrows fly · Q/E altitude · Shift = 5× speed</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

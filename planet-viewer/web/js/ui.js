@@ -1,0 +1,65 @@
+// Minimal DOM UI: camera-mode switch, reset, status lines, and the height
+// legend. Everything here is chrome around the canvas; no viewer state lives
+// in the DOM.
+import {
+  legendGradientCss, LEGEND_MIN_KM, LEGEND_MAX_KM
+} from "./color.js";
+
+const LEGEND_TICKS = [
+  [-6, "−6"],
+  [0, "0"],
+  [0.8, "0.8"],
+  [2.5, "2.5"],
+  [5, "5"],
+  [8, "8"]
+];
+
+export function initUI({ onModeChange, onReset }) {
+  const modeButtons = {
+    orbit: document.getElementById("mode-orbit"),
+    local: document.getElementById("mode-local")
+  };
+  const status = document.getElementById("status");
+  const cameraState = document.getElementById("cameraState");
+  const legend = document.getElementById("legend");
+
+  for (const [mode, button] of Object.entries(modeButtons)) {
+    button.addEventListener("click", () => onModeChange(mode));
+  }
+  document.getElementById("reset").addEventListener("click", onReset);
+
+  function setMode(mode) {
+    for (const [name, button] of Object.entries(modeButtons)) {
+      button.setAttribute("aria-pressed", String(name === mode));
+    }
+  }
+
+  function setStatus(text) {
+    status.textContent = text;
+  }
+
+  function setCameraState(text) {
+    cameraState.textContent = text;
+  }
+
+  function renderLegend() {
+    const track = document.createElement("div");
+    track.className = "legend-track";
+    const bar = document.createElement("div");
+    bar.className = "legend-bar";
+    bar.style.background = legendGradientCss();
+    track.appendChild(bar);
+    const span = LEGEND_MAX_KM - LEGEND_MIN_KM;
+    for (const [heightKm, label] of LEGEND_TICKS) {
+      const node = document.createElement("span");
+      node.className = "legend-label";
+      node.style.bottom = `${((heightKm - LEGEND_MIN_KM) / span) * 100}%`;
+      node.textContent = label;
+      track.appendChild(node);
+    }
+    legend.replaceChildren(track);
+  }
+
+  renderLegend();
+  return { setMode, setStatus, setCameraState };
+}

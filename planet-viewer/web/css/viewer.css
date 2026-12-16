@@ -1,0 +1,112 @@
+:root {
+  color-scheme: dark;
+  font: 14px system-ui, sans-serif;
+  --page: #070b13;
+  --panel: #101927e8;
+  --border: #35445a;
+  --text: #dce5ef;
+  --muted: #b7c4d5;
+  --accent: #9fe3ff;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--page);
+}
+
+#globe { width: 100%; height: 100%; display: block; cursor: grab; }
+#globe.dragging { cursor: grabbing; }
+
+#panel {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  width: min(280px, calc(100vw - 28px));
+  max-height: calc(100vh - 28px);
+  overflow-y: auto;
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 28px #0008;
+}
+
+h1 { margin: 0 0 10px; font-size: 17px; color: var(--text); }
+
+p { color: var(--muted); margin: 8px 0; line-height: 1.35; }
+
+#modeSwitch { display: flex; gap: 6px; margin-bottom: 8px; }
+
+#modeSwitch button, #reset {
+  flex: 1 1 auto;
+  color: #e6edf5;
+  background: #1b293b;
+  border: 1px solid #52647a;
+  padding: 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+#modeSwitch button[aria-pressed="true"] {
+  border-color: #ffd84d;
+  color: #ffd84d;
+  background: #233044;
+}
+
+#reset { width: 100%; }
+
+#cameraState {
+  font-size: 12px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+#status { font-size: 12px; color: #9db0c7; overflow-wrap: anywhere; }
+
+#hint {
+  position: fixed;
+  right: 14px;
+  bottom: 12px;
+  max-width: min(560px, calc(100vw - 28px));
+  color: #d2deeb;
+  background: #101927c9;
+  padding: 8px 11px;
+  border-radius: 6px;
+  pointer-events: none;
+  font-size: 12px;
+}
+
+.legend-title { margin-bottom: 4px; font-size: 12px; color: var(--text); }
+
+#legend { position: relative; }
+
+.legend-track { position: relative; height: 150px; }
+
+.legend-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.legend-label {
+  position: absolute;
+  left: 20px;
+  transform: translateY(50%);
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 600px) {
+  #panel { top: 10px; left: 10px; }
+  #hint { display: none; }
+}

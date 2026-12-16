@@ -1,0 +1,87 @@
+# planet-viewer protocol
+
+The front end (`web/`) and the back end (`server/`) meet here. This file is the
+contract between them; both implement it exactly.
+
+## Directions and units
+
+Latitude is in degrees from -90 (south) to 90 (north). Longitude is in degrees
+from -180 (west) to 180 (east), wrapping. A direction is the unit vector
+
+    x = cos(lat) cos(lon)
+    y = cos(lat) sin(lon)
+    z = sin(lat)
+
+in the same axes as `yaee.World.Positions`: +z is north, longitude 0 is +x,
+east is +y. Heights are km above sea level, distances km, angles degrees
+unless a field name says radians.
+
+## Tiles
+
+A tile at level `z` covers a latitude/longitude rectangle. Level `z` has
+
+    rows = 2^z        y from 0 (south) to rows-1 (north)
+    cols = 2^(z+1)    x from 0 (west) to cols-1 (east)
+
+and tile `(z, x, y)` spans
+
+    lat0 = -90 + y * 180 / rows     lat1 = lat0 + 180 / rows
+    lon0 = -180 + x * 360 / cols    lon1 = lon0 + 360 / cols
+
+So level 0 is two 180° × 180° tiles, and every tile is square in degrees: a
+square near the equator, a trapezoid toward a pole.
+
+A tile's samples are a regular `(n+1) × (n+1)` grid over the box: `n` cells
+per side, row-major from `lat0` to `lat1` and, within a row, from `lon0` to
+`lon1`. The level of detail of a request is the grid's ground spacing,
+`(lat1 - lat0) · π/180 · radius / n` km (the meridional spacing, which does
+not depend on latitude); the server bands features to it.
+
+## Requests
+
+    GET /tile/{z}/{x}/{y}?n={n}
+
+`n` is the number of cells per side: optional, default 64, from 1 to 256. The
+response is binary, `application/octet-stream`, laid out below.
+
+    GET /meta
+
+returns JSON:
+
+    {"radius_km": 6370, "max_level": 9, "default_n": 64, "max_n": 256}
+
+## Tile bytes
+
+Little endian.
+
+| offset | size | type | field |
+|--------|------|------|-------|
+| 0 | 4 | bytes | magic, `PTIL` |
+| 4 | 2 | uint16 | format version, 1 |
+| 6 | 2 | uint16 | level `z` |
+| 8 | 4 | uint32 | `x` |
+| 12 | 4 | uint32 | `y` |
+| 16 | 4 | uint32 | `n` |
+| 20 | 4 | float32 | `lat0`, degrees |
+| 24 | 4 | float32 | `lon0`, degrees |
+| 28 | 4 | float32 | `lat1`, degrees |
+| 32 | 4 | float32 | `lon1`, degrees |
+| 36 | 4·(n+1)² | float32[] | height in km, row-major |
+
+The height is the final surface elevation: the yaee elevation interpolated
+from the world, plus the feature stack's modifier. A renderer draws the
+sphere of radius `radius_km + height`.
+
+A client builds one vertex per grid point at its latitude and longitude, and
+two triangles per cell:
+
+    a = row*(n+1) + col
+    b = a + 1
+    c = a + (n+1)
+    d = c + 1
+    (a, b, d), (a, d, c)
+
+## Errors
+
+A malformed `z`, `x`, `y`, or `n` is `400` with a plain-text message. A level
+past the server's maximum is `404`. Anything else is `500`.

@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Command server serves mesh tiles of a yaee world over HTTP.
+//
+// It reads one packed feature-engine artifact (a yaee datafile and a layer
+// stack), builds the world context and the feature composer once, and answers
+// the tile and metadata endpoints of PROTOCOL.md. Every other path is served
+// from the front-end directory.
+//
+// Usage:
+//
+//	server -in artifact.yaee [-addr :8080] [-web ../web] [-max-level 9] [-n 64]
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+
+	"github.com/maloquacious/yaee"
+	"github.com/maloquacious/yaee/feature-engine"
+	_ "github.com/maloquacious/yaee/feature-engine/layers"
+)
+
+// maxCells is the most cells a tile may have per side. PROTOCOL.md fixes it at
+// 256, and the response grows with its square.
+const maxCells = 256
+
+// maxLevelLimit is the highest level a tile header can name: at level z the
+// rows are 2^z and the columns 2^(z+1), and the header stores both coordinates
+// as uint32.
+const maxLevelLimit = 31
+
+func main() {
+	log.SetFlags(0)
+	log.SetPrefix("server: ")
+	if err := run(os.Args[1:]); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// run parses the flags, loads the artifact, and serves until the listener
+// fails.
+func run(args []string) error {
+	fs := flag.NewFlagSet("server", flag.ExitOnError)
+	in := fs.String("in", "", "packed feature-engine artifact to read (required)")
+	addr := fs.String("addr", ":8080", "address to listen on")
+	web := fs.String("web", "../web", "front-end directory to serve")
+	maxLevel := fs.Int("max-level", 9, fmt.Sprintf("highest tile level to serve, 0 to %d", maxLevelLimit))
+	cells := fs.Int("n", 64, fmt.Sprintf("default cells per side of a tile; values above %d are capped at %d", maxCells, maxCells))
+	fs.Parse(args)
+	if *in == "" {
+		return errors.New("-in is required")
+	}
+	if *maxLevel < 0 || *maxLevel > maxLevelLimit {
+		return fmt.Errorf("-max-level must be from 0 to %d, got %d", maxLevelLimit, *maxLevel)
+	}
+	if *cells < 1 {
+		return fmt.Errorf("-n must be at least 1, got %d", *cells)
+	}
+	data, err := os.ReadFile(*in)
+	if err != nil {
+		return err
+	}
+	artifact, err := fengine.Decode(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", *in, err)
+	}
+	s, err := newServer(artifact, *maxLevel, min(*cells, maxCells))
+	if err != nil {
+		return fmt.Errorf("%s: %w", *in, err)
+	}
+	srv := &http.Server{Addr: *addr, Handler: s.routes(*web)}
+	log.Printf("serving %s on %s", *in, *addr)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// server holds one loaded world and the read-only state every tile request
+// shares. Env and Composer are safe for concurrent use once built.
+type server struct {
+	env      *fengine.Env
+	composer *fengine.Composer
+	radius   float64 // sphere radius at sea level, in km
+	maxLevel int
+	defaultN int
+}
+
+// newServer reads the world out of a packed artifact and builds the shared
+// world context and feature composer. The artifact must hold a valid yaee
+// datafile with an elevation attribute and a stack of registered layers.
+func newServer(artifact fengine.Artifact, maxLevel, defaultN int) (*server, error) {
+	world, err := yaee.Read(bytes.NewReader(artifact.World))
+	if err != nil {
+		return nil, fmt.Errorf("read world: %w", err)
+	}
+	env, err := fengine.NewEnv(world)
+	if err != nil {
+		return nil, fmt.Errorf("build world context: %w", err)
+	}
+	if _, ok := env.Scalar(world.Positions[0], yaee.AttrElevation); !ok {
+		return nil, fmt.Errorf("world has no %s attribute", yaee.AttrElevation)
+	}
+	composer, err := fengine.Build(env, artifact.Stack)
+	if err != nil {
+		return nil, fmt.Errorf("build layer stack: %w", err)
+	}
+	return &server{
+		env:      env,
+		composer: composer,
+		radius:   world.Config.Radius,
+		maxLevel: maxLevel,
+		defaultN: defaultN,
+	}, nil
+}
+
+// routes returns the HTTP handler: the tile and metadata endpoints, and the
+// front end for every other path.
+func (s *server) routes(web string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/tile", s.handleTile)
+	mux.HandleFunc("/tile/", s.handleTile)
+	mux.HandleFunc("/meta", s.handleMeta)
+	mux.Handle("/", http.FileServer(http.Dir(web)))
+	return mux
+}
+
+// meta is the JSON body of GET /meta: the constants a client needs to request
+// tiles.
+type meta struct {
+	RadiusKm float64 `json:"radius_km"`
+	MaxLevel int     `json:"max_level"`
+	DefaultN int     `json:"default_n"`
+	MaxN     int     `json:"max_n"`
+}
+
+// handleMeta serves GET /meta.
+func (s *server) handleMeta(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "only GET is supported", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	m := meta{RadiusKm: s.radius, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
+	if err := json.NewEncoder(w).Encode(m); err != nil {
+		log.Printf("meta: %v", err)
+	}
+}

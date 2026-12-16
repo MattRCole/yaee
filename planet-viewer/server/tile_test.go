@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/maloquacious/yaee"
+	"github.com/maloquacious/yaee/feature-engine"
+)
+
+// testServer packs a small generated world with one ocean-ridge layer and
+// builds the server from the artifact, as the command does. Every sample is
+// made young oceanic crust, so the ridge layer applies at every point and a
+// tile's heights carry a non-zero modifier.
+func testServer(t *testing.T) *server {
+	t.Helper()
+	cfg := yaee.DefaultConfig()
+	cfg.SampleSpacing = 10000
+	cfg.Duration = 0
+	cfg.Plates = 2
+	cfg.Seed = 7
+	w, err := yaee.Generate(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crust := w.Attribute(yaee.AttrCrustType)
+	age := w.Attribute(yaee.AttrOceanicAge)
+	if crust == nil || age == nil {
+		t.Fatal("generated world lacks crust type or oceanic age")
+	}
+	for i := range crust.Uint8s {
+		crust.Uint8s[i] = yaee.CrustOceanic
+		age.Float64s[i] = 0
+	}
+	// The datafile checks that each sample's crust type agrees with its crust
+	// domain, so flatten the history to one young oceanic domain too.
+	if h := w.CrustDomainHistory; h != nil {
+		h.Domains = []yaee.CrustDomain{{
+			ID: 0, CrustType: yaee.CrustOceanic, Origin: yaee.CrustDomainOriginInitial,
+			CreationResample: yaee.CrustDomainInitialResample,
+		}}
+		h.Events = nil
+		h.ResamplingCount = 0
+		for i := range h.FinalSampleIDs {
+			h.FinalSampleIDs[i] = 0
+		}
+	}
+	var datafile bytes.Buffer
+	if err := yaee.Write(&datafile, w); err != nil {
+		t.Fatal(err)
+	}
+	artifact := fengine.Artifact{
+		World: datafile.Bytes(),
+		Stack: []fengine.Layer{{Type: "ocean_ridge", Enabled: true, Weight: 1, Seed: 5}},
+	}
+	packed, err := artifact.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Round-trip through the encoded form so the server reads exactly what
+	// the command would.
+	decoded, err := fengine.Decode(packed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := newServer(decoded, 9, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// get runs one GET request against a handler.
+func get(t *testing.T, h http.HandlerFunc, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	return rec
+}
+
+// wantTile returns the protocol's bounds of tile (z, x, y).
+func wantTile(z int, x, y uint64) tileBox {
+	rows := uint64(1) << z
+	cols := uint64(1) << (z + 1)
+	lat0 := -90 + float64(y)*180/float64(rows)
+	lon0 := -180 + float64(x)*360/float64(cols)
+	return tileBox{lat0: lat0, lon0: lon0, lat1: lat0 + 180/float64(rows), lon1: lon0 + 360/float64(cols)}
+}
+
+func TestTileHeaderAndHeights(t *testing.T) {
+	s := testServer(t)
+	const z, n = 5, 4
+	const x, y = 17, 10
+	target := fmt.Sprintf("/tile/%d/%d/%d?n=%d", z, x, y, n)
+	rec := get(t, s.handleTile, target)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: status %d, body %q", target, rec.Code, rec.Body.String())
+	}
+	data := rec.Body.Bytes()
+
+	if got := string(data[0:4]); got != tileMagic {
+		t.Errorf("magic = %q, want %q", got, tileMagic)
+	}
+	if got := binary.LittleEndian.Uint16(data[4:]); got != tileVersion {
+		t.Errorf("version = %d, want %d", got, tileVersion)
+	}
+	if got := binary.LittleEndian.Uint16(data[6:]); got != z {
+		t.Errorf("level = %d, want %d", got, z)
+	}
+	if got := binary.LittleEndian.Uint32(data[8:]); got != x {
+		t.Errorf("x = %d, want %d", got, x)
+	}
+	if got := binary.LittleEndian.Uint32(data[12:]); got != y {
+		t.Errorf("y = %d, want %d", got, y)
+	}
+	if got := binary.LittleEndian.Uint32(data[16:]); got != n {
+		t.Errorf("n = %d, want %d", got, n)
+	}
+	box := wantTile(z, x, y)
+	for i, want := range []float64{box.lat0, box.lon0, box.lat1, box.lon1} {
+		got := math.Float32frombits(binary.LittleEndian.Uint32(data[20+4*i:]))
+		if math.Abs(float64(got)-want) > 1e-3 {
+			t.Errorf("bounds[%d] = %v, want %v", i, got, want)
+		}
+	}
+
+	side := n + 1
+	if want := tileHeader + 4*side*side; len(data) != want {
+		t.Fatalf("response is %d bytes, want %d", len(data), want)
+	}
+
+	latStep := (box.lat1 - box.lat0) / float64(n)
+	lonStep := (box.lon1 - box.lon0) / float64(n)
+	spacing := latStep * math.Pi / 180 * s.radius
+	for _, v := range []struct{ row, col int }{{0, 0}, {n, n}, {2, 1}} {
+		lat := box.lat0 + float64(v.row)*latStep
+		lon := box.lon0 + float64(v.col)*lonStep
+		p := direction(lat, lon)
+		base, ok := s.env.Scalar(p, yaee.AttrElevation)
+		if !ok {
+			t.Fatalf("world has no %s attribute", yaee.AttrElevation)
+		}
+		dz := s.composer.Z(fengine.Query{Point: fengine.Point{P: p}, SpacingKm: spacing}, s.env)
+		if dz == 0 {
+			t.Fatalf("vertex (%d, %d): the feature stack gave no modifier", v.row, v.col)
+		}
+		want := float32(base + dz)
+		offset := tileHeader + 4*(v.row*side+v.col)
+		got := math.Float32frombits(binary.LittleEndian.Uint32(data[offset:]))
+		if math.Abs(float64(got-want)) > 1e-3 {
+			t.Errorf("vertex (%d, %d) = %v, want %v", v.row, v.col, got, want)
+		}
+	}
+}
+
+func TestTileIsDeterministic(t *testing.T) {
+	s := testServer(t)
+	target := "/tile/3/2/5?n=7"
+	first := get(t, s.handleTile, target)
+	second := get(t, s.handleTile, target)
+	if first.Code != http.StatusOK || second.Code != http.StatusOK {
+		t.Fatalf("status %d and %d, want 200", first.Code, second.Code)
+	}
+	if !bytes.Equal(first.Body.Bytes(), second.Body.Bytes()) {
+		t.Error("two identical requests gave different bytes")
+	}
+}
+
+func TestTileDefaultCells(t *testing.T) {
+	s := testServer(t)
+	rec := get(t, s.handleTile, "/tile/0/0/0")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body %q", rec.Code, rec.Body.String())
+	}
+	data := rec.Body.Bytes()
+	if got := binary.LittleEndian.Uint32(data[16:]); got != 64 {
+		t.Errorf("default n = %d, want 64", got)
+	}
+	if want := tileHeader + 4*65*65; len(data) != want {
+		t.Errorf("response is %d bytes, want %d", len(data), want)
+	}
+}
+
+func TestTileErrors(t *testing.T) {
+	s := testServer(t)
+	cases := []struct {
+		target string
+		code   int
+	}{
+		{"/tile", http.StatusBadRequest},
+		{"/tile/0/0", http.StatusBadRequest},
+		{"/tile/0/0/0/0", http.StatusBadRequest},
+		{"/tile/a/0/0", http.StatusBadRequest},
+		{"/tile/0/-1/0", http.StatusBadRequest},
+		{"/tile/0/0/0?n=0", http.StatusBadRequest},
+		{"/tile/0/0/0?n=257", http.StatusBadRequest},
+		{"/tile/0/0/0?n=x", http.StatusBadRequest},
+		{"/tile/0/0/0?n=", http.StatusBadRequest},
+		{"/tile/0/0/0?n=1&n=2", http.StatusBadRequest},
+		{"/tile/10/0/0", http.StatusNotFound}, // level past the maximum 9
+		{"/tile/1/4/0", http.StatusNotFound},  // x is 0 to 3 at level 1
+		{"/tile/1/0/2", http.StatusNotFound},  // y is 0 to 1 at level 1
+	}
+	for _, tt := range cases {
+		rec := get(t, s.handleTile, tt.target)
+		if rec.Code != tt.code {
+			t.Errorf("%s: status %d, want %d (%q)", tt.target, rec.Code, tt.code, rec.Body.String())
+		}
+	}
+}
+
+func TestMeta(t *testing.T) {
+	s := testServer(t)
+	rec := get(t, s.handleMeta, "/meta")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body %q", rec.Code, rec.Body.String())
+	}
+	var got meta
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := meta{RadiusKm: s.radius, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
+	if got != want {
+		t.Errorf("meta = %+v, want %+v", got, want)
+	}
+}
