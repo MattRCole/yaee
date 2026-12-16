@@ -957,7 +957,10 @@ func TestReadLegacyWithoutMotionHistory(t *testing.T) {
 	w := mustGenerate(t, smallConfig(24))
 	data := encode(t, w)
 	legacy := removeSection(removeSection(removeSection(removeSection(removeSection(data, "PMOT"), "SFRN"), "TEVT"), "DPRX"), "CRDM")
-	meta := bytes.Replace(sectionPayload(legacy, "META"), []byte(`"library_version":"1.12.0"`), []byte(`"library_version":"1.7.0"`), 1)
+	// Use the running library's version so the rewrite never goes stale.
+	meta := bytes.Replace(sectionPayload(legacy, "META"),
+		[]byte(`"library_version":"`+yaee.Version().String()+`"`),
+		[]byte(`"library_version":"1.7.0"`), 1)
 	legacy = replaceSection(legacy, "META", meta)
 	got, err := yaee.Read(bytes.NewReader(legacy))
 	if err != nil {
