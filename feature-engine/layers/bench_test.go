@@ -3,6 +3,7 @@
 package layers
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -74,18 +75,43 @@ func BenchmarkSampleWeightsAtSamples(b *testing.B) {
 	}
 }
 
-func BenchmarkSampleWeightsRandom(b *testing.B) {
-	env := benchWorld(b)
+// randomPoints returns n deterministic, uniformly spread unit directions.
+func randomPoints(n int) [][3]float64 {
 	rng := rand.New(rand.NewPCG(1, 2))
-	points := make([][3]float64, 1024)
+	points := make([][3]float64, n)
 	for i := range points {
 		z := 1 - 2*rng.Float64()
 		r := math.Sqrt(max(0, 1-z*z))
 		sin, cos := math.Sincos(2 * math.Pi * rng.Float64())
 		points[i] = [3]float64{r * cos, r * sin, z}
 	}
+	return points
+}
+
+func BenchmarkSampleWeightsRandom(b *testing.B) {
+	env := benchWorld(b)
+	points := randomPoints(1024)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		env.SampleWeights(points[i%len(points)])
+	}
+}
+
+// BenchmarkQueryStack measures one composed query of the nine-layer stack at
+// several spacings. A coarser spacing includes fewer features by band.
+func BenchmarkQueryStack(b *testing.B) {
+	env := benchWorld(b)
+	composer, err := fengine.Build(env, benchStack)
+	if err != nil {
+		b.Fatal(err)
+	}
+	points := randomPoints(1024)
+	for _, spacing := range []float64{0, 25, 100, 400} {
+		b.Run(fmt.Sprintf("spacing_%g", spacing), func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				q := fengine.Query{Point: fengine.Point{P: points[i%len(points)]}, SpacingKm: spacing}
+				composer.Z(q, env)
+			}
+		})
 	}
 }

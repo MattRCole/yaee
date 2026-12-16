@@ -4,17 +4,22 @@ package fengine
 
 import "testing"
 
-// fakeFeature returns fixed values, to test the composer alone.
+// fakeFeature returns fixed values, to test the composer alone. When evals is
+// set, Eval counts its calls through it.
 type fakeFeature struct {
 	name          string
 	dz, influence float64
 	scaleKm       float64
 	bounds        Cap
+	evals         *int
 }
 
 func (f fakeFeature) Name() string { return f.name }
 
 func (f fakeFeature) Eval(Query, *Env) Modifier {
+	if f.evals != nil {
+		*f.evals = *f.evals + 1
+	}
 	return Modifier{DZ: f.dz, Influence: f.influence}
 }
 
@@ -114,6 +119,28 @@ func TestComposerRespectsBounds(t *testing.T) {
 	}
 	if got := c.Z(Query{Point: Point{P: [3]float64{1, 0, 0}}}, nil); got != 1 {
 		t.Fatalf("a point inside the cap gave %v, want 1", got)
+	}
+}
+
+func TestComposerSkipsWithoutEvaluating(t *testing.T) {
+	calls := 0
+	feature := fakeFeature{
+		name: "local", dz: 1, scaleKm: 100,
+		bounds: Cap{Center: [3]float64{1, 0, 0}, Radius: 0.5},
+		evals:  &calls,
+	}
+	c := New(Entry{Feature: feature, Weight: 1})
+	c.Z(Query{SpacingKm: 100}, nil) // out of band: 100 < 2 × 100
+	if calls != 0 {
+		t.Fatalf("an out-of-band feature was evaluated %d times", calls)
+	}
+	c.Z(Query{Point: Point{P: [3]float64{0, 1, 0}}}, nil) // out of bounds
+	if calls != 0 {
+		t.Fatalf("an out-of-bounds feature was evaluated %d times", calls)
+	}
+	c.Z(Query{Point: Point{P: [3]float64{1, 0, 0}}}, nil) // in band and bounds
+	if calls != 1 {
+		t.Fatalf("an included feature was evaluated %d times, want 1", calls)
 	}
 }
 
