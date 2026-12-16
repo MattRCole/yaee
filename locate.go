@@ -105,13 +105,18 @@ func (l *Locator) Nearest(x, y, z float64) int {
 	return int(l.loc.Nearest(p))
 }
 
-// direction returns (x, y, z) scaled to length 1, and whether it is a
-// valid direction. Scaling by the largest component first keeps a very
-// long or very short vector from overflowing or vanishing.
+// direction returns (x, y, z) as a valid direction, and whether it is one.
+// An ordinary vector is passed through unchanged: the mesh predicates are
+// homogeneous in the direction, and keeping the exact input lets a query
+// at a sample's own position hit their zero fast path. A vector of extreme
+// magnitude is scaled first, so that it neither overflows nor vanishes.
 func direction(x, y, z float64) (sphere.Vec, bool) {
 	m := max(math.Abs(x), math.Abs(y), math.Abs(z))
 	if !(m > 0) || math.IsInf(m, 0) || math.IsNaN(x) || math.IsNaN(y) || math.IsNaN(z) {
 		return sphere.Vec{}, false
+	}
+	if m >= 1e-150 && m <= 1e150 {
+		return sphere.Vec{X: x, Y: y, Z: z}, true
 	}
 	x, y, z = x/m, y/m, z/m
 	n := math.Sqrt(x*x + y*y + z*z)
