@@ -5,6 +5,7 @@ package fengine
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"reflect"
 	"testing"
 )
@@ -48,6 +49,34 @@ func TestArtifactRoundTrip(t *testing.T) {
 		if again, err := got.Encode(); err != nil || !bytes.Equal(again, data) {
 			t.Errorf("gzip %v: re-encoding changed the bytes (err %v)", gzipped, err)
 		}
+	}
+}
+
+// TestArtifactExample encodes the example in docs/artifact.md, so the document
+// and the encoder cannot drift.
+func TestArtifactExample(t *testing.T) {
+	// One andean_belt layer and an empty world: 84 bytes.
+	const documented = "" +
+		"46454e4701000000000000003c000000" +
+		"5b7b2274797065223a22616e6465616e" +
+		"5f62656c74222c22656e61626c656422" +
+		"3a747275652c22776569676874223a31" +
+		"2c2273656564223a34327d5d00000000" +
+		"00000000"
+	want, err := hex.DecodeString(documented)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact := Artifact{
+		World: []byte{},
+		Stack: []Layer{{Type: "andean_belt", Enabled: true, Weight: 1, Seed: 42}},
+	}
+	got, err := artifact.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("encoded example:\n got %x\nwant %x", got, want)
 	}
 }
 
