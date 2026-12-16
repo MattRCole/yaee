@@ -59,7 +59,7 @@ func stack(t *testing.T, w *yaee.World, typ string, seed uint64) (*fengine.Env, 
 }
 
 func TestFeatureTypesAreRegistered(t *testing.T) {
-	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief} {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes} {
 		if !slices.Contains(fengine.Types(), typ) {
 			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
 		}
@@ -215,5 +215,36 @@ func TestRiftReliefAlongDivergentBoundary(t *testing.T) {
 		if z := zero.Z(fengine.Point{P: p}, env); z != 0 {
 			t.Fatalf("zeroed rift relief gave %v, want 0", z)
 		}
+	}
+}
+
+func TestArcVolcanoesNeedFronts(t *testing.T) {
+	w := tinyWorld(t) // duration 0: no subduction-front snapshots
+	env, composer := stack(t, w, ArcVolcanoes, 6)
+	for _, p := range w.Positions {
+		if z := composer.Z(fengine.Point{P: p}, env); z != 0 {
+			t.Fatalf("no fronts gave volcano relief %v, want 0", z)
+		}
+	}
+}
+
+func TestArcVolcanoesAlongFront(t *testing.T) {
+	w := tinyWorld(t)
+	w.SubductionFrontHistory = []yaee.SubductionFrontSnapshot{{
+		Type:      yaee.SubductionFrontTypeSubductionFront,
+		StartTime: 0, EndTime: 1,
+		Vertices: []yaee.SubductionFrontVertex{{Position: w.Positions[0]}},
+	}}
+	env, composer := stack(t, w, ArcVolcanoes, 6)
+	if z := composer.Z(fengine.Point{P: w.Positions[0]}, env); !(z > 0) {
+		t.Fatalf("cone at the front gave %v, want a rise", z)
+	}
+	// A cone is local: another sample is far outside its radius.
+	if z := composer.Z(fengine.Point{P: w.Positions[3]}, env); z > 1e-9 {
+		t.Fatalf("far sample gave %v, want ~0", z)
+	}
+	_, again := stack(t, w, ArcVolcanoes, 6)
+	if a, b := composer.Z(fengine.Point{P: w.Positions[0]}, env), again.Z(fengine.Point{P: w.Positions[0]}, env); a != b {
+		t.Fatalf("same stack rebuilt gave %v then %v", a, b)
 	}
 }
