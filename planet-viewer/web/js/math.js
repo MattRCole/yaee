@@ -93,3 +93,95 @@ export function lookAt(eye, target, up) {
     -dot(right, eye), -dot(cameraUp, eye), -dot(backward, eye), 1
   ]);
 }
+
+// Invert a column-major 4x4 matrix by Gauss-Jordan elimination, or null when
+// it is singular. The same routine as the world-sim viewer's.
+export function invertMatrix4(matrix) {
+  const rows = Array.from({ length: 4 }, (_, r) => [
+    matrix[r], matrix[4 + r], matrix[8 + r], matrix[12 + r],
+    r === 0 ? 1 : 0, r === 1 ? 1 : 0, r === 2 ? 1 : 0, r === 3 ? 1 : 0
+  ]);
+  for (let column = 0; column < 4; column++) {
+    let pivot = column;
+    for (let row = column + 1; row < 4; row++) {
+      if (Math.abs(rows[row][column]) > Math.abs(rows[pivot][column])) pivot = row;
+    }
+    if (Math.abs(rows[pivot][column]) < 1e-14) return null;
+    [rows[column], rows[pivot]] = [rows[pivot], rows[column]];
+    const divisor = rows[column][column];
+    for (let j = 0; j < 8; j++) rows[column][j] /= divisor;
+    for (let row = 0; row < 4; row++) {
+      if (row === column) continue;
+      const factor = rows[row][column];
+      for (let j = 0; j < 8; j++) rows[row][j] -= factor * rows[column][j];
+    }
+  }
+  const inverse = new Float32Array(16);
+  for (let row = 0; row < 4; row++) {
+    for (let column = 0; column < 4; column++) {
+      inverse[column * 4 + row] = rows[row][4 + column];
+    }
+  }
+  return inverse;
+}
+
+// Apply a matrix to a homogeneous point and divide by w; null when w is ~0.
+export function transformPoint(matrix, x, y, z, w) {
+  const out = [
+    matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12] * w,
+    matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13] * w,
+    matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14] * w,
+    matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15] * w
+  ];
+  if (Math.abs(out[3]) < 1e-14) return null;
+  return [out[0] / out[3], out[1] / out[3], out[2] / out[3]];
+}
+
+// Project a world-space point through a view-projection matrix to normalized
+// device coordinates (x and y in [-1, 1], depth in z).
+export function projectPoint(mvp, point) {
+  const out = transformPoint(mvp, point[0], point[1], point[2], 1);
+  return out ? { x: out[0], y: out[1], depth: out[2] } : null;
+}
+
+// The nearer intersection of the ray through a normalized device point with
+// the unit sphere, as a unit direction, or null when the ray misses it. The
+// inverse of projectPoint for a point on the visible sphere.
+export function unprojectDirection(inverseMvp, ndcX, ndcY) {
+  const near = transformPoint(inverseMvp, ndcX, ndcY, -1, 1);
+  const far = transformPoint(inverseMvp, ndcX, ndcY, 1, 1);
+  if (!near || !far) return null;
+  let dx = far[0] - near[0], dy = far[1] - near[1], dz = far[2] - near[2];
+  const rayLength = Math.hypot(dx, dy, dz);
+  if (rayLength < 1e-14) return null;
+  dx /= rayLength; dy /= rayLength; dz /= rayLength;
+  const b = near[0] * dx + near[1] * dy + near[2] * dz;
+  const c = near[0] * near[0] + near[1] * near[1] + near[2] * near[2] - 1;
+  const discriminant = b * b - c;
+  if (discriminant < 0) return null;
+  let distance = -b - Math.sqrt(discriminant);
+  if (distance < 0) distance = -b + Math.sqrt(discriminant);
+  if (distance < 0) return null;
+  return normalize([
+    near[0] + distance * dx,
+    near[1] + distance * dy,
+    near[2] + distance * dz
+  ]);
+}
+
+// Latitude and longitude in degrees of a unit direction (PROTOCOL.md,
+// "Directions and units").
+export function geographicAt(direction) {
+  return {
+    latitude: Math.asin(clamp(direction[2], -1, 1)) * 180 / Math.PI,
+    longitude: normalizedLongitude(Math.atan2(direction[1], direction[0]) * 180 / Math.PI)
+  };
+}
+
+// Normalized device coordinates of a client pixel inside a rect.
+export function ndcFromClient(clientX, clientY, rect) {
+  return {
+    x: ((clientX - rect.left) / rect.width) * 2 - 1,
+    y: 1 - ((clientY - rect.top) / rect.height) * 2
+  };
+}

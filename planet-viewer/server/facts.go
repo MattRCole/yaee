@@ -114,7 +114,7 @@ func (s *server) extractFacts() error {
 				minDZ = min(minDZ, dz[j])
 				maxDZ = max(maxDZ, dz[j])
 				sumDZ += dz[j]
-				maxInfluence = max(maxInfluence, influence[j])
+				maxInfluence = min(1, max(maxInfluence, influence[j]))
 				lowest = min(lowest, j)
 			}
 			centre := unit(sum)

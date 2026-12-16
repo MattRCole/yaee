@@ -1,10 +1,11 @@
 // Entry point: WebGL2 setup, input, and the draw loop.
-import { clamp, radians } from "./math.js";
-import { Camera, EXAGGERATION } from "./camera.js";
+import { clamp, radians, ndcFromClient, unitAt } from "./math.js";
+import { Camera, EXAGGERATION, pickPosition } from "./camera.js";
 import { VERTEX_SHADER, FRAGMENT_SHADER } from "./shaders.js";
 import { createProgram } from "./buffers.js";
-import { TileManager } from "./tiles.js";
+import { TileManager, mockHeight } from "./tiles.js";
 import { initUI } from "./ui.js";
+import { FACTS_BASE_URL, createFactWindow, fetchFacts, mockFacts } from "./facts.js";
 
 const FALLBACK_META = { radius_km: 6370, max_level: 9, default_n: 64, max_n: 256 };
 // Mock mode has no server, so it needs its own level cap to stay light.
@@ -99,6 +100,37 @@ async function start() {
     name => [name, gl.getUniformLocation(program, name)]
   ));
 
+  const factWindow = createFactWindow();
+  let lastFrame = null;
+  let factRequest = 0;
+
+  // A click (not a drag) resolves the screen point on the globe, asks the
+  // server or the mock for the facts there, and shows them in the floating
+  // window. Stale responses are dropped when a newer click came in.
+  async function showFactsAt(clientX, clientY) {
+    if (!lastFrame) return;
+    const ndc = ndcFromClient(clientX, clientY, canvas.getBoundingClientRect());
+    const point = pickPosition(lastFrame, ndc.x, ndc.y);
+    const request = ++factRequest;
+    if (!point) {
+      factWindow.close();
+      return;
+    }
+    try {
+      const facts = mock
+        ? mockFacts(
+            point.latitude, point.longitude,
+            mockHeight(unitAt(point.latitude, point.longitude))
+          )
+        : await fetchFacts(FACTS_BASE_URL, point.latitude, point.longitude);
+      if (request !== factRequest) return;
+      factWindow.show(facts, point, { x: clientX, y: clientY });
+    } catch (error) {
+      if (request !== factRequest) return;
+      factWindow.showError(error.message, point, { x: clientX, y: clientY });
+    }
+  }
+
   function resizeViewport() {
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const width = Math.floor(canvas.clientWidth * ratio);
@@ -173,6 +205,7 @@ async function start() {
     gl.useProgram(program);
 
     const frame = camera.frame(canvas.width / canvas.height);
+    lastFrame = frame;
     const stats = manager.update({
       eye: frame.eye,
       focusUnit: frame.focusUnit,
@@ -210,15 +243,29 @@ async function start() {
   }
 
   // ---- Pointer input ------------------------------------------------------
+  // A press that moves less than this many pixels before release is a click,
+  // so drag-to-rotate and the wheel never open the fact window.
+  const CLICK_SLOP_PIXELS = 4;
   let drag = null;
   canvas.addEventListener("pointerdown", event => {
     if (event.button !== 0 && event.button !== 1) return;
-    drag = { button: event.button, x: event.clientX, y: event.clientY };
+    drag = {
+      button: event.button,
+      x: event.clientX,
+      y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: 0
+    };
     canvas.classList.add("dragging");
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener("pointermove", event => {
     if (!drag) return;
+    drag.moved = Math.max(
+      drag.moved,
+      Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY)
+    );
     const speed = event.shiftKey ? SHIFT_SPEED : 1;
     const dx = (event.clientX - drag.x) * speed;
     const dy = (event.clientY - drag.y) * speed;
@@ -228,9 +275,15 @@ async function start() {
     drag.y = event.clientY;
     requestDraw();
   });
-  const endDrag = () => {
+  const endDrag = event => {
+    const isClick = drag !== null && event.type === "pointerup" && drag.button === 0 &&
+      Math.max(
+        drag.moved,
+        Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY)
+      ) < CLICK_SLOP_PIXELS;
     drag = null;
     canvas.classList.remove("dragging");
+    if (isClick) showFactsAt(event.clientX, event.clientY);
   };
   canvas.addEventListener("pointerup", endDrag);
   canvas.addEventListener("pointercancel", endDrag);

@@ -3,7 +3,8 @@
 // both renderers; a blend factor morphs between them.
 import {
   clamp, radians, normalizedLongitude, unitAt, focusFrame, dot, length3,
-  normalize, multiply, perspective, lookAt
+  normalize, multiply, perspective, lookAt, invertMatrix4, transformPoint,
+  unprojectDirection, geographicAt
 } from "./math.js";
 
 const DEFAULT_RADIUS_KM = 6370;
@@ -100,6 +101,46 @@ function keyLightDirection(pose, frame, localBlend) {
   return normalize(globalLight.map(
     (value, index) => value * (1 - localBlend) + localLight[index] * localBlend
   ));
+}
+
+// The local projection renders the globe's tangent frame flattened: a unit
+// direction at angle a from the focus becomes (a·east, a·north, height). Turn
+// a point on that plane back into a geographic position.
+export function localPointToGeographic(frame, east, north) {
+  const angle = Math.hypot(east, north);
+  if (angle < 1e-12) return geographicAt(frame.focus);
+  const scale = Math.sin(angle) / angle;
+  return geographicAt(normalize([
+    Math.cos(angle) * frame.focus[0] + scale * (east * frame.east[0] + north * frame.north[0]),
+    Math.cos(angle) * frame.focus[1] + scale * (east * frame.east[1] + north * frame.north[1]),
+    Math.cos(angle) * frame.focus[2] + scale * (east * frame.east[2] + north * frame.north[2])
+  ]));
+}
+
+// Resolve a normalized device point to a geographic position in the view the
+// blend currently shows, from a frame returned by Camera.frame(): a ray
+// against the unit sphere in orbit, and the tangent plane (limited to the
+// shader's 35°) in local. Null when the point is off the globe.
+export function pickPosition(frame, ndcX, ndcY) {
+  if (frame.localBlend < 0.5) {
+    const inverse = invertMatrix4(frame.orbitMvp);
+    if (!inverse) return null;
+    const direction = unprojectDirection(inverse, ndcX, ndcY);
+    return direction ? geographicAt(direction) : null;
+  }
+  const inverse = invertMatrix4(frame.localMvp);
+  if (!inverse) return null;
+  const near = transformPoint(inverse, ndcX, ndcY, -1, 1);
+  const far = transformPoint(inverse, ndcX, ndcY, 1, 1);
+  if (!near || !far) return null;
+  const depth = far[2] - near[2];
+  if (Math.abs(depth) < 1e-12) return null;
+  const t = -near[2] / depth;
+  if (t < 0) return null;
+  const east = near[0] + t * (far[0] - near[0]);
+  const north = near[1] + t * (far[1] - near[1]);
+  if (Math.hypot(east, north) > radians(35)) return null;
+  return localPointToGeographic(frame.frame, east, north);
 }
 
 export class Camera {
