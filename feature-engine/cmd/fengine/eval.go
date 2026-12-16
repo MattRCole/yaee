@@ -31,7 +31,7 @@ func evalCommand(args []string) {
 	if err != nil {
 		fail(err)
 	}
-	composer, err := fengine.Build(w, layers)
+	composer, err := fengine.Build(env, layers)
 	if err != nil {
 		fail(err)
 	}

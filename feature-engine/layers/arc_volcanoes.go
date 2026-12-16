@@ -52,7 +52,8 @@ type arcVolcanoes struct {
 	noise       valueNoise
 }
 
-func newArcVolcanoes(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error) {
+func newArcVolcanoes(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
+	world := env.World
 	n := world.NumSamples()
 	spacing := param(params, "spacing_km", 1200)
 	heightKm := param(params, "height_km", 2.5)
@@ -145,8 +146,8 @@ func newArcVolcanoes(world *yaee.World, seed uint64, params fengine.Params) (fen
 
 	// Multi-source breadth-first search: every sample learns its nearest
 	// cone and its graph distance to it.
-	offsets, neighbours := meshNeighbours(world)
-	meanSpacing := math.Sqrt(4 * math.Pi * radius * radius / float64(n))
+	offsets, neighbours := env.Neighbours()
+	meanSpacing := env.MeanSpacingKm()
 	maxHops := int32(math.Ceil(maxRadius / meanSpacing))
 	hops := make([]int32, n)
 	source := make([]int32, n)

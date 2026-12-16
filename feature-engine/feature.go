@@ -16,6 +16,7 @@ package fengine
 
 import (
 	"math"
+	"sync"
 
 	"github.com/maloquacious/yaee"
 )
@@ -93,10 +94,19 @@ type Feature interface {
 	Bounds() Cap
 }
 
-// Env is the shared, read-only context of one world.
+// Env is the shared, read-only context of one world. Mesh-wide values that
+// layers share are computed on first use and cached, so building many layers
+// over one Env does that work once.
 type Env struct {
 	World   *yaee.World
 	Locator *yaee.Locator
+
+	neighboursOnce     sync.Once
+	offsets, adjacency []int32
+	spacingOnce        sync.Once
+	spacingKm          float64
+	oceanOnce          sync.Once
+	ocean              []float64
 }
 
 // NewEnv builds the context for w.

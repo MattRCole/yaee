@@ -38,7 +38,7 @@ func renderCommand(args []string) {
 	if err != nil {
 		fail(err)
 	}
-	composer, err := fengine.Build(w, layers)
+	composer, err := fengine.Build(env, layers)
 	if err != nil {
 		fail(err)
 	}
@@ -51,7 +51,7 @@ func renderCommand(args []string) {
 		if !layer.Enabled {
 			continue
 		}
-		one, err := fengine.Build(w, []fengine.Layer{layer})
+		one, err := fengine.Build(env, []fengine.Layer{layer})
 		if err != nil {
 			fail(err)
 		}
@@ -81,7 +81,7 @@ func diffCommand(args []string) {
 		if err != nil {
 			fail(err)
 		}
-		composer, err := fengine.Build(w, layers)
+		composer, err := fengine.Build(env, layers)
 		if err != nil {
 			fail(err)
 		}

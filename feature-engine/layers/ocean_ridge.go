@@ -42,7 +42,8 @@ type oceanRidge struct {
 	noise       valueNoise
 }
 
-func newOceanRidge(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error) {
+func newOceanRidge(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
+	world := env.World
 	crust := world.Attribute(yaee.AttrCrustType)
 	age := world.Attribute(yaee.AttrOceanicAge)
 	if crust == nil || age == nil || crust.Type != yaee.Uint8 || age.Type != yaee.Float64 {

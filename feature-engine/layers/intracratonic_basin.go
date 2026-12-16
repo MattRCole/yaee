@@ -62,7 +62,8 @@ type intracratonicBasin struct {
 	noise       valueNoise
 }
 
-func newIntracratonicBasin(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error) {
+func newIntracratonicBasin(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
+	world := env.World
 	count := int(math.Round(param(params, "basins", 3)))
 	if count < 0 {
 		count = 0
@@ -92,7 +93,7 @@ func newIntracratonicBasin(world *yaee.World, seed uint64, params fengine.Params
 		layer.rims[i] = maxRim * (0.5 + 0.5*hash01(seed, int64(i), 5, 0))
 	}
 	if len(layer.crust) == world.NumSamples() {
-		ocean := oceanDistances(world, layer.crust)
+		ocean := env.OceanDistances()
 		layer.centres = basinCentres(seed, count, layer.crust, ocean, world.Positions,
 			layer.radii, rimWidth, 2*maxRadius/world.Config.Radius)
 		layer.interior = interiorWeights(ocean, rimWidth)
@@ -166,49 +167,13 @@ func basinCentres(seed uint64, count int, crust []uint8, ocean []float64, positi
 	return centres
 }
 
-// oceanDistances returns, for every sample, the graph distance in km to the
-// nearest oceanic sample. Oceanic samples are 0, so the distance is one-sided:
-// it measures how far inland a sample is.
-func oceanDistances(world *yaee.World, crust []uint8) []float64 {
-	n := len(crust)
-	offsets, neighbours := meshNeighbours(world)
-	hops := make([]int32, n)
-	for i := range hops {
-		hops[i] = -1
-	}
-	queue := make([]int32, 0, n)
-	for i := range n {
-		if crust[i] == yaee.CrustOceanic {
-			hops[i] = 0
-			queue = append(queue, int32(i))
-		}
-	}
-	for head := 0; head < len(queue); head++ {
-		i := queue[head]
-		for k := offsets[i]; k < offsets[i+1]; k++ {
-			j := neighbours[k]
-			if hops[j] < 0 {
-				hops[j] = hops[i] + 1
-				queue = append(queue, j)
-			}
-		}
-	}
-	spacing := math.Sqrt(4 * math.Pi * world.Config.Radius * world.Config.Radius / float64(n))
-	distances := make([]float64, n)
-	for i, h := range hops {
-		if h < 0 {
-			distances[i] = math.Inf(1)
-			continue
-		}
-		distances[i] = float64(h) * spacing
-	}
-	return distances
-}
-
 // interiorWeights returns, per sample, 0 at a coast and 1 at least fade km
 // inland, with a smoothstep between. It keeps a basin's bowl and rim from
-// crossing a coastline.
+// crossing a coastline. It returns nil when the world has no ocean.
 func interiorWeights(coast []float64, fade float64) []float64 {
+	if len(coast) == 0 {
+		return nil
+	}
 	weights := make([]float64, len(coast))
 	for i, d := range coast {
 		if !(fade > 0) {

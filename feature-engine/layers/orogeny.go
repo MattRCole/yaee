@@ -61,7 +61,8 @@ func init() {
 
 // newOrogenyBelt returns a constructor for one kind of orogeny.
 func newOrogenyBelt(kind uint8) fengine.Constructor {
-	return func(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error) {
+	return func(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
+		world := env.World
 		orogeny := world.Attribute(yaee.AttrOrogenyType)
 		if orogeny == nil || orogeny.Type != yaee.Uint8 || orogeny.Components != 1 {
 			return nil, fmt.Errorf("needs the %s uint8 attribute", yaee.AttrOrogenyType)

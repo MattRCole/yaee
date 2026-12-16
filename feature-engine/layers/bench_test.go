@@ -31,6 +31,40 @@ func benchWorld(b *testing.B) *fengine.Env {
 	return env
 }
 
+// benchStack lists every registered layer at its defaults, to measure how
+// the cost of building a stack grows with its length.
+var benchStack = []fengine.Layer{
+	{Type: AndeanBelt, Enabled: true, Weight: 1, Seed: 1},
+	{Type: HimalayanBelt, Enabled: true, Weight: 1, Seed: 2},
+	{Type: OceanRidge, Enabled: true, Weight: 1, Seed: 3},
+	{Type: CollisionBelt, Enabled: true, Weight: 1, Seed: 4},
+	{Type: RiftRelief, Enabled: true, Weight: 1, Seed: 5},
+	{Type: ArcVolcanoes, Enabled: true, Weight: 1, Seed: 6},
+	{Type: FloodBasalt, Enabled: true, Weight: 1, Seed: 7},
+	{Type: TransformFabric, Enabled: true, Weight: 1, Seed: 8},
+	{Type: IntracratonicBasin, Enabled: true, Weight: 1, Seed: 9},
+}
+
+func BenchmarkBuildOneLayer(b *testing.B) {
+	env := benchWorld(b)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := fengine.Build(env, benchStack[:1]); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkBuildStack(b *testing.B) {
+	env := benchWorld(b)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := fengine.Build(env, benchStack); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkSampleWeightsAtSamples(b *testing.B) {
 	env := benchWorld(b)
 	n := len(env.World.Positions)

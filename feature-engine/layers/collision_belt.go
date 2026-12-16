@@ -3,7 +3,6 @@
 package layers
 
 import (
-	"github.com/maloquacious/yaee"
 	"github.com/maloquacious/yaee/feature-engine"
 )
 
@@ -38,7 +37,8 @@ type collisionBelt struct {
 	noise       valueNoise
 }
 
-func newCollisionBelt(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error) {
+func newCollisionBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
+	world := env.World
 	mask := make([]float64, world.NumSamples())
 	for _, event := range world.CollisionHistory {
 		for _, s := range event.Samples {

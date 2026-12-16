@@ -59,7 +59,8 @@ type transformFabric struct {
 	noise       valueNoise
 }
 
-func newTransformFabric(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error) {
+func newTransformFabric(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
+	world := env.World
 	plate := world.Attribute(yaee.AttrPlate)
 	if plate == nil || plate.Type != yaee.Int32 || plate.Components != 1 {
 		return nil, fmt.Errorf("needs the %s int32 attribute", yaee.AttrPlate)
@@ -79,7 +80,7 @@ func newTransformFabric(world *yaee.World, seed uint64, params fengine.Params) (
 
 	radius := world.Config.Radius
 	n := world.NumSamples()
-	offsets, neighbours := meshNeighbours(world)
+	offsets, neighbours := env.Neighbours()
 
 	// Seeds are boundary samples whose relative motion is mostly lateral.
 	seeds := make([]int32, 0)
@@ -113,7 +114,7 @@ func newTransformFabric(world *yaee.World, seed uint64, params fengine.Params) (
 		}
 	}
 
-	spacing := math.Sqrt(4 * math.Pi * radius * radius / float64(n))
+	spacing := env.MeanSpacingKm()
 	maxHops := int32(math.Ceil(maxDistance / spacing))
 	hops := make([]int32, n)
 	for i := range hops {

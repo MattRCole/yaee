@@ -63,7 +63,8 @@ type riftRelief struct {
 	noise          valueNoise
 }
 
-func newRiftRelief(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error) {
+func newRiftRelief(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
+	world := env.World
 	plate := world.Attribute(yaee.AttrPlate)
 	if plate == nil || plate.Type != yaee.Int32 || plate.Components != 1 {
 		return nil, fmt.Errorf("needs the %s int32 attribute", yaee.AttrPlate)
@@ -81,7 +82,7 @@ func newRiftRelief(world *yaee.World, seed uint64, params fengine.Params) (fengi
 
 	radius := world.Config.Radius
 	n := world.NumSamples()
-	offsets, neighbours := meshNeighbours(world)
+	offsets, neighbours := env.Neighbours()
 
 	// Seeds are boundary samples whose two plates move apart.
 	seeds := make([]int32, 0)
@@ -118,7 +119,7 @@ func newRiftRelief(world *yaee.World, seed uint64, params fengine.Params) (fengi
 	}
 
 	// Graph distance from the seeds, in hops, capped at max_distance.
-	spacing := math.Sqrt(4 * math.Pi * radius * radius / float64(n))
+	spacing := env.MeanSpacingKm()
 	maxHops := int32(math.Ceil(maxDistance / spacing))
 	distance := make([]int32, n)
 	for i := range distance {
@@ -182,37 +183,6 @@ func (r *riftRelief) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	n := r.noise.at(p.P, env.Radius(), r.featureSize, p.SpacingKm)
 	dz := r.shoulderHeight*shoulder*(1+r.roughness*n) - r.valleyDepth*valley*(1+r.roughness*n)
 	return fengine.Modifier{DZ: dz, Influence: max(valley, shoulder)}
-}
-
-// meshNeighbours returns the sample adjacency of the triangulation in
-// compressed rows. An edge shared by two triangles appears twice in each
-// direction, which the distance search tolerates.
-func meshNeighbours(world *yaee.World) (offsets []int32, neighbours []int32) {
-	n := world.NumSamples()
-	degree := make([]int32, n)
-	for _, tri := range world.Triangles {
-		for e := range 3 {
-			degree[tri[e]]++
-			degree[tri[(e+1)%3]]++
-		}
-	}
-	offsets = make([]int32, n+1)
-	for i := range n {
-		offsets[i+1] = offsets[i] + degree[i]
-	}
-	neighbours = make([]int32, offsets[n])
-	fill := make([]int32, n)
-	copy(fill, offsets[:n])
-	for _, tri := range world.Triangles {
-		for e := range 3 {
-			a, b := tri[e], tri[(e+1)%3]
-			neighbours[fill[a]] = b
-			fill[a]++
-			neighbours[fill[b]] = a
-			fill[b]++
-		}
-	}
-	return offsets, neighbours
 }
 
 func subVec(a, b [3]float64) [3]float64 {

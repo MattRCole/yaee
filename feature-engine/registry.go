@@ -5,8 +5,6 @@ package fengine
 import (
 	"fmt"
 	"sort"
-
-	"github.com/maloquacious/yaee"
 )
 
 // Params are a layer's tunable numeric parameters, by documented name. A
@@ -42,8 +40,8 @@ type Layer struct {
 }
 
 // Constructor builds one feature for one world. It reads whatever it needs
-// from world at build time, so Eval can stay cheap.
-type Constructor func(world *yaee.World, seed uint64, params Params) (Feature, error)
+// from env at build time, so Eval can stay cheap; env.World is the world.
+type Constructor func(env *Env, seed uint64, params Params) (Feature, error)
 
 var registry = make(map[string]Constructor)
 
@@ -112,7 +110,9 @@ func Info(name string) (info FeatureInfo, ok bool) {
 }
 
 // Build constructs the enabled layers as one Composer, keeping their order.
-func Build(world *yaee.World, layers []Layer) (*Composer, error) {
+// env supplies the shared world context and must not be nil when a layer is
+// enabled.
+func Build(env *Env, layers []Layer) (*Composer, error) {
 	composer := &Composer{}
 	for i, layer := range layers {
 		if !layer.Enabled {
@@ -123,7 +123,7 @@ func Build(world *yaee.World, layers []Layer) (*Composer, error) {
 			known := Types()
 			return nil, fmt.Errorf("layer %d: unknown feature type %q; registered types are %v", i, layer.Type, known)
 		}
-		feature, err := constructor(world, layer.Seed, layer.Params)
+		feature, err := constructor(env, layer.Seed, layer.Params)
 		if err != nil {
 			return nil, fmt.Errorf("layer %d (%s): %w", i, layer.Type, err)
 		}

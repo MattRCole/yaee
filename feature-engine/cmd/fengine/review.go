@@ -47,7 +47,7 @@ func reviewCommand(args []string) {
 	if err != nil {
 		fail(err)
 	}
-	composer, err := fengine.Build(w, layers)
+	composer, err := fengine.Build(env, layers)
 	if err != nil {
 		fail(err)
 	}
@@ -169,7 +169,7 @@ They are cues, not terrain. Hover a map for coordinates; right-click copies them
 			}
 			b.WriteString("</table>\n")
 		}
-		one, err := fengine.Build(w, []fengine.Layer{layer})
+		one, err := fengine.Build(env, []fengine.Layer{layer})
 		if err != nil {
 			fail(err)
 		}

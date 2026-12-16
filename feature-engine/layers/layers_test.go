@@ -50,7 +50,7 @@ func stack(t *testing.T, w *yaee.World, typ string, seed uint64) (*fengine.Env, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	composer, err := fengine.Build(w, []fengine.Layer{{
+	composer, err := fengine.Build(env, []fengine.Layer{{
 		Type: typ, Enabled: true, Weight: 1, Seed: seed,
 	}})
 	if err != nil {
@@ -210,7 +210,7 @@ func TestRiftReliefAlongDivergentBoundary(t *testing.T) {
 	}
 
 	// With both relief components at zero the layer changes nothing.
-	zero, err := fengine.Build(w, []fengine.Layer{{
+	zero, err := fengine.Build(env, []fengine.Layer{{
 		Type: RiftRelief, Enabled: true, Weight: 1, Seed: 4,
 		Params: fengine.Params{"valley_depth_km": 0, "shoulder_height_km": 0},
 	}})
@@ -263,7 +263,7 @@ func TestIntracratonicBasinMasksContinents(t *testing.T) {
 	}
 	const seed = 4
 	env, composer := stack(t, w, IntracratonicBasin, seed)
-	feature, err := newIntracratonicBasin(w, seed, fengine.Params{})
+	feature, err := newIntracratonicBasin(env, seed, fengine.Params{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestIntracratonicBasinMasksContinents(t *testing.T) {
 		t.Fatalf("oceanic world gave %v, want 0", z)
 	}
 
-	none, err := fengine.Build(w, []fengine.Layer{{
+	none, err := fengine.Build(env, []fengine.Layer{{
 		Type: IntracratonicBasin, Enabled: true, Weight: 1, Seed: seed,
 		Params: fengine.Params{"basins": 0},
 	}})
@@ -309,7 +309,7 @@ func TestIntracratonicBasinStaysOffCoasts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	feature, err := newIntracratonicBasin(w, 4, fengine.Params{})
+	feature, err := newIntracratonicBasin(env, 4, fengine.Params{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestIntracratonicBasinStaysOffCoasts(t *testing.T) {
 	if crust == nil || crust.Type != yaee.Uint8 {
 		t.Fatal("generated world has no crust type")
 	}
-	ocean := oceanDistances(w, crust.Uint8s)
+	ocean := env.OceanDistances()
 	for k, centre := range basin.centres {
 		if s := env.NearestSample(centre); ocean[s] < basin.radii[k] {
 			t.Fatalf("basin %d: centre is %.0f km from ocean, radius %.0f", k, ocean[s], basin.radii[k])
@@ -387,7 +387,7 @@ func TestTransformFabricAlongLateralBoundary(t *testing.T) {
 			t.Fatalf("same stack rebuilt gave %v then %v", a, b)
 		}
 	}
-	zero, err := fengine.Build(w, []fengine.Layer{{
+	zero, err := fengine.Build(env, []fengine.Layer{{
 		Type: TransformFabric, Enabled: true, Weight: 1, Seed: 2,
 		Params: fengine.Params{"amplitude_km": 0, "trench_depth_km": 0},
 	}})
@@ -403,8 +403,12 @@ func TestTransformFabricAlongLateralBoundary(t *testing.T) {
 
 func TestFloodBasaltProvincesAreSeparated(t *testing.T) {
 	w := tinyWorld(t)
+	env, err := fengine.NewEnv(w)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const radiusKm = 800
-	feature, err := newFloodBasalt(w, 9, fengine.Params{"provinces": 6, "radius_km": radiusKm})
+	feature, err := newFloodBasalt(env, 9, fengine.Params{"provinces": 6, "radius_km": radiusKm})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +440,7 @@ func TestFloodBasaltDomes(t *testing.T) {
 		t.Fatalf("same seed rebuilt gave %v then %v", a, b)
 	}
 
-	none, err := fengine.Build(w, []fengine.Layer{{
+	none, err := fengine.Build(env, []fengine.Layer{{
 		Type: FloodBasalt, Enabled: true, Weight: 1, Seed: seed,
 		Params: fengine.Params{"provinces": 0},
 	}})
@@ -475,7 +479,7 @@ func TestFeatureBoundsContainEffect(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			feature, err := tt.constructor(w, 5, fengine.Params{})
+			feature, err := tt.constructor(env, 5, fengine.Params{})
 			if err != nil {
 				t.Fatal(err)
 			}

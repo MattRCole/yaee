@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee"
 	"github.com/maloquacious/yaee/feature-engine"
 )
 
@@ -56,7 +55,8 @@ type floodBasalt struct {
 	noise       valueNoise
 }
 
-func newFloodBasalt(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error) {
+func newFloodBasalt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
+	world := env.World
 	count := int(math.Round(param(params, "provinces", 4)))
 	if count < 0 {
 		return nil, fmt.Errorf("provinces must be at least 0")
