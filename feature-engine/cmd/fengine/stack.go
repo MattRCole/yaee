@@ -45,22 +45,34 @@ func (s *stackFlags) add(fs *flag.FlagSet) {
 	fs.Var(&s.disable, "disable", "leave a layer type out (repeatable)")
 }
 
+// readStack reads a stack JSON file. It returns nil and no error when path is
+// empty, so a caller can supply its own default.
+func readStack(path string) ([]fengine.Layer, error) {
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var layers []fengine.Layer
+	if err := json.Unmarshal(data, &layers); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if layers == nil {
+		layers = []fengine.Layer{}
+	}
+	return layers, nil
+}
+
 // layers reads the stack and applies the overrides.
 func (s *stackFlags) layers(w *yaee.World) ([]fengine.Layer, error) {
-	var layers []fengine.Layer
-	if s.path == "" {
+	layers, err := readStack(s.path)
+	if err != nil {
+		return nil, err
+	}
+	if layers == nil {
 		layers = defaultStack(w)
-	} else {
-		data, err := os.ReadFile(s.path)
-		if err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(data, &layers); err != nil {
-			return nil, fmt.Errorf("%s: %w", s.path, err)
-		}
-		if layers == nil {
-			layers = []fengine.Layer{}
-		}
 	}
 	return applyOverrides(layers, s.params, s.weights, s.disable)
 }

@@ -8,3 +8,4 @@
 .DS_Store
 .idea/
 tmp/
+feature-engine/cmd/fengine/artifact.yaee

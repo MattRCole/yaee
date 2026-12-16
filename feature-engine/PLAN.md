@@ -234,12 +234,31 @@ composed query at the finest detail, 1.22 µs at 25 km spacing, 1.20 µs at
 100 km, and 0.61 µs at 400 km - coarser spacings include fewer features by
 band.
 
-### 4. The artifact
+### 4. The artifact, embedding, and mesh output
 
-`FENG` section, writer and reader, and the specification document. Commands:
-`fengine pack` (world plus stack to artifact) and `fengine query` (artifact,
-latitude, longitude, spacing). Tests: round trip; a bad version or truncated
-section is rejected; packing the same inputs gives the same bytes.
+One artifact holds a world and a tuned stack, the command can embed it in the
+executable, and `fengine mesh` turns it into surface points.
+
+Artifact layout, little endian: the magic `FENG`, a format version, a flags
+word (bit 0: the world is gzipped), the stack JSON, and the yaee datafile
+bytes unchanged. Any yaee reader can still read the embedded world, and the
+reader rejects a bad magic, a bad version, or truncated data.
+
+Embedding: `cmd/fengine/artifact.yaee` is git-ignored and written by
+`fengine pack`. A build with `-tags fengine_embedded` embeds it, and every
+command that takes `-in` uses it when `-in` is empty. Without the tag the
+commands read a file.
+
+Mesh output: `fengine mesh [-in artifact] -lat0 -lon0 -lat1 -lon1 -step deg
+[-lod km] [-format csv|obj] [-out file]` samples a latitude/longitude box on a
+regular grid and writes the surface at each point in km: the yaee elevation
+interpolated from the world, plus the stack modifier. `-lod` is the band
+limit; 0 uses the grid's own spacing. `obj` writes vertices and triangle
+faces, `csv` writes one vertex per line.
+
+Done when: `fengine pack` writes one artifact; `fengine mesh` answers from a
+file artifact or the embedded one; a tagged build answers with no file; the
+artifact bytes are documented; round trip, corruption, and grid tests pass.
 
 ### 5. Facts
 
