@@ -4,6 +4,7 @@ package layers
 
 import (
 	"context"
+	"math"
 	"slices"
 	"testing"
 
@@ -59,7 +60,7 @@ func stack(t *testing.T, w *yaee.World, typ string, seed uint64) (*fengine.Env, 
 }
 
 func TestFeatureTypesAreRegistered(t *testing.T) {
-	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes} {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric} {
 		if !slices.Contains(fengine.Types(), typ) {
 			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
 		}
@@ -246,5 +247,99 @@ func TestArcVolcanoesAlongFront(t *testing.T) {
 	_, again := stack(t, w, ArcVolcanoes, 6)
 	if a, b := composer.Z(fengine.Point{P: w.Positions[0]}, env), again.Z(fengine.Point{P: w.Positions[0]}, env); a != b {
 		t.Fatalf("same stack rebuilt gave %v then %v", a, b)
+	}
+}
+
+func TestTransformFabricNeedsLateralMotion(t *testing.T) {
+	w := tinyWorld(t)
+	for i := range w.PlateMotions {
+		w.PlateMotions[i].AngularSpeed = 0
+	}
+	env, composer := stack(t, w, TransformFabric, 2)
+	for _, p := range w.Positions {
+		if z := composer.Z(fengine.Point{P: p}, env); z != 0 {
+			t.Fatalf("motionless plates gave fabric %v, want 0", z)
+		}
+	}
+}
+
+func TestTransformFabricAlongLateralBoundary(t *testing.T) {
+	w := tinyWorld(t)
+	w.PlateMotions[0] = yaee.PlateMotion{Axis: [3]float64{0, 0, 1}}
+	w.PlateMotions[1] = yaee.PlateMotion{Axis: [3]float64{0, 0, 1}, AngularSpeed: 0.01}
+	env, composer := stack(t, w, TransformFabric, 2)
+	lowest := 0.0
+	for _, p := range w.Positions {
+		lowest = min(lowest, composer.Z(fengine.Point{P: p}, env))
+	}
+	if !(lowest < 0) {
+		t.Fatalf("lateral boundary gave no trough: lowest %v", lowest)
+	}
+	_, again := stack(t, w, TransformFabric, 2)
+	for _, p := range w.Positions {
+		if a, b := composer.Z(fengine.Point{P: p}, env), again.Z(fengine.Point{P: p}, env); a != b {
+			t.Fatalf("same stack rebuilt gave %v then %v", a, b)
+		}
+	}
+	zero, err := fengine.Build(w, []fengine.Layer{{
+		Type: TransformFabric, Enabled: true, Weight: 1, Seed: 2,
+		Params: fengine.Params{"amplitude_km": 0, "trench_depth_km": 0},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range w.Positions {
+		if z := zero.Z(fengine.Point{P: p}, env); z != 0 {
+			t.Fatalf("zeroed fabric gave %v, want 0", z)
+		}
+	}
+}
+
+func TestFloodBasaltProvincesAreSeparated(t *testing.T) {
+	w := tinyWorld(t)
+	const radiusKm = 800
+	feature, err := newFloodBasalt(w, 9, fengine.Params{"provinces": 6, "radius_km": radiusKm})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer := feature.(*floodBasalt)
+	minAngle := 2 * radiusKm / w.Config.Radius * 0.9 // separation may relax a little
+	for i := range layer.centres {
+		for j := range i {
+			if a := angleBetween(layer.centres[i], layer.centres[j]); a < minAngle {
+				t.Fatalf("provinces %d and %d are %g rad apart, want at least %g", j, i, a, minAngle)
+			}
+		}
+	}
+}
+
+func TestFloodBasaltDomes(t *testing.T) {
+	w := tinyWorld(t)
+	const seed = 3
+	env, composer := stack(t, w, FloodBasalt, seed)
+	centre := uniformPoint(seed, 0)
+	if length := lengthVec(centre); math.Abs(length-1) > 1e-12 {
+		t.Fatalf("province centre is not a unit vector: %v", centre)
+	}
+	z := composer.Z(fengine.Point{P: centre}, env)
+	if !(z > 0) {
+		t.Fatalf("dome centre gave %v, want a rise", z)
+	}
+	_, again := stack(t, w, FloodBasalt, seed)
+	if a, b := z, again.Z(fengine.Point{P: centre}, env); a != b {
+		t.Fatalf("same seed rebuilt gave %v then %v", a, b)
+	}
+
+	none, err := fengine.Build(w, []fengine.Layer{{
+		Type: FloodBasalt, Enabled: true, Weight: 1, Seed: seed,
+		Params: fengine.Params{"provinces": 0},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range w.Positions {
+		if got := none.Z(fengine.Point{P: p}, env); got != 0 {
+			t.Fatalf("zero provinces gave %v, want 0", got)
+		}
 	}
 }

@@ -83,15 +83,6 @@ func newRiftRelief(world *yaee.World, seed uint64, params fengine.Params) (fengi
 	offsets, neighbours := meshNeighbours(world)
 
 	// Seeds are boundary samples whose two plates move apart.
-	velocity := func(k int32, p [3]float64) [3]float64 {
-		m := world.PlateMotions[k]
-		cross := [3]float64{
-			m.Axis[1]*p[2] - m.Axis[2]*p[1],
-			m.Axis[2]*p[0] - m.Axis[0]*p[2],
-			m.Axis[0]*p[1] - m.Axis[1]*p[0],
-		}
-		return scaleVec(cross, m.AngularSpeed*radius)
-	}
 	seeds := make([]int32, 0)
 	isSeed := make([]bool, n)
 	for i := range n {
@@ -99,7 +90,7 @@ func newRiftRelief(world *yaee.World, seed uint64, params fengine.Params) (fengi
 		if own < 0 || int(own) >= len(world.PlateMotions) {
 			continue
 		}
-		ownVelocity := velocity(own, p)
+		ownVelocity := plateVelocity(world.PlateMotions[own], p, radius)
 		for k := offsets[i]; k < offsets[i+1]; k++ {
 			j := neighbours[k]
 			other := plate.Int32s[j]
@@ -112,7 +103,7 @@ func newRiftRelief(world *yaee.World, seed uint64, params fengine.Params) (fengi
 				continue
 			}
 			outward = normalizeVec(outward)
-			relative := subVec(velocity(other, p), ownVelocity)
+			relative := subVec(plateVelocity(world.PlateMotions[other], p, radius), ownVelocity)
 			if dotVec(relative, outward) <= 0 {
 				continue
 			}
@@ -220,6 +211,16 @@ func meshNeighbours(world *yaee.World) (offsets []int32, neighbours []int32) {
 
 func subVec(a, b [3]float64) [3]float64 {
 	return [3]float64{a[0] - b[0], a[1] - b[1], a[2] - b[2]}
+}
+
+func crossVec(a, b [3]float64) [3]float64 {
+	return [3]float64{a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]}
+}
+
+// plateVelocity returns the surface velocity in km/My of a plate with the
+// given final motion at the unit position p.
+func plateVelocity(motion yaee.PlateMotion, p [3]float64, radius float64) [3]float64 {
+	return scaleVec(crossVec(motion.Axis, p), motion.AngularSpeed*radius)
 }
 
 func scaleVec(v [3]float64, s float64) [3]float64 {
