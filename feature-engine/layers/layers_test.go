@@ -65,7 +65,7 @@ func query(p [3]float64) fengine.Query {
 }
 
 func TestFeatureTypesAreRegistered(t *testing.T) {
-	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench} {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench, Forearc} {
 		if !slices.Contains(fengine.Types(), typ) {
 			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
 		}
@@ -393,6 +393,44 @@ func TestTrenchCutsDowngoingSide(t *testing.T) {
 	}
 }
 
+func TestForearcFollowsOverridingSide(t *testing.T) {
+	w := tinyWorld(t)
+	w.PlateLineage = &yaee.PlateLineage{FinalPlates: []uint64{100, 200}}
+	plate := w.Attribute(yaee.AttrPlate)
+	for i := range plate.Int32s {
+		if i < len(plate.Int32s)/2 {
+			plate.Int32s[i] = 0
+		} else {
+			plate.Int32s[i] = 1
+		}
+	}
+	w.SubductionFrontHistory = []yaee.SubductionFrontSnapshot{{
+		Type:               yaee.SubductionFrontTypeSubductionFront,
+		StartTime:          0,
+		EndTime:            1,
+		OverridingIdentity: 200,
+		DowngoingIdentity:  100,
+		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[1]}},
+	}}
+	env, err := fengine.NewEnv(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	composer, err := fengine.Build(env, []fengine.Layer{{
+		Type: Forearc, Enabled: true, Weight: 1, Seed: 3,
+		Params: fengine.Params{"high_offset_km": 0, "basin_depth_km": 0},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if z := composer.Z(query(w.Positions[1]), env); !(z > 0) {
+		t.Fatalf("overriding front sample gave %v, want an outer-arc high", z)
+	}
+	if z := composer.Z(query(w.Positions[0]), env); z != 0 {
+		t.Fatalf("downgoing sample gave %v, want 0", z)
+	}
+}
+
 func TestTrenchNeedsFronts(t *testing.T) {
 	w := tinyWorld(t)
 	env, composer := stack(t, w, Trench, 3)
@@ -524,6 +562,7 @@ func TestFeatureBoundsContainEffect(t *testing.T) {
 		{TransformFabric, newTransformFabric},
 		{IntracratonicBasin, newIntracratonicBasin},
 		{Trench, newTrench},
+		{Forearc, newForearc},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
