@@ -13,21 +13,50 @@ type valueNoise struct {
 // newValueNoise returns noise for the seed.
 func newValueNoise(seed uint64) valueNoise { return valueNoise{seed: seed} }
 
-// at returns noise in [-1, 1] at the unit direction p. Features are about
-// size km across on a sphere of the given radius, and the result depends only
-// on p, size, and the seed, never on the sample grid.
-func (v valueNoise) at(p [3]float64, radius, size float64) float64 {
+// maxOctaves is the most octaves one noise sample sums.
+const maxOctaves = 8
+
+// noiseGain is the amplitude ratio of one octave to the previous.
+const noiseGain = 0.5
+
+// at returns band-limited noise in [-1, 1] at the unit direction p. Features
+// are about size km across on a sphere of the given radius. Octaves whose
+// feature size is below spacingKm are left out, and the rest are normalised,
+// so excluding fine octaves keeps the coarse shape and its amplitude while
+// finer octaves add roughness around it. The result depends only on p, size,
+// spacing, and the seed, never on the sample grid.
+func (v valueNoise) at(p [3]float64, radius, size, spacingKm float64) float64 {
 	if !(size > 0) || !(radius > 0) {
 		return 0
 	}
+	var sum, norm float64
+	amplitude := 1.0
+	for octave := 0; octave < maxOctaves; octave++ {
+		octaveSize := math.Ldexp(size, -octave)
+		if spacingKm > 0 && octaveSize < spacingKm {
+			break
+		}
+		sum += amplitude * v.octave(p, radius, octaveSize, octave)
+		norm += amplitude
+		amplitude *= noiseGain
+	}
+	if norm == 0 {
+		return 0
+	}
+	return sum / norm
+}
+
+// octave returns one octave of noise in [-1, 1].
+func (v valueNoise) octave(p [3]float64, radius, size float64, octave int) float64 {
 	scale := radius / size
 	x, y, z := p[0]*scale, p[1]*scale, p[2]*scale
 	x0, y0, z0 := math.Floor(x), math.Floor(y), math.Floor(z)
 	fx, fy, fz := fade(x-x0), fade(y-y0), fade(z-z0)
 	ix, iy, iz := int64(x0), int64(y0), int64(z0)
+	seed := v.seed + uint64(octave)*0x9e3779b97f4a7c15
 
 	corner := func(dx, dy, dz int64) float64 {
-		return hash01(v.seed, ix+dx, iy+dy, iz+dz)
+		return hash01(seed, ix+dx, iy+dy, iz+dz)
 	}
 	blend := func(a, b, t float64) float64 { return a + (b-a)*t }
 	c00 := blend(corner(0, 0, 0), corner(1, 0, 0), fx)

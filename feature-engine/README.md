@@ -15,25 +15,43 @@ Every feature is a function with the same shape:
 ```go
 type Feature interface {
     Name() string
-    Eval(p Point, env *Env) Modifier
+    Eval(q Query, env *Env) Modifier
+    ScaleKm() float64
+    Bounds() Cap
 }
 ```
 
-`Point` is a unit direction plus a depth, `Env` is the read-only world
-context, and `Modifier` is a signed height change in km with a mask
-influence. A `Composer` sums a weighted stack of features:
+`Query` is a unit direction plus a depth and the spacing between queried
+points in km, `Env` is the read-only world context, and `Modifier` is a signed
+height change in km with a mask influence. `ScaleKm` is the shortest
+wavelength of the feature's principal shape, and `Bounds` is a spherical cap
+outside which it has no influence: the composer uses both to leave a feature
+out of a query that cannot show it. Noise inside a feature is banded the same
+way, octave by octave.
+
+A `Composer` applies an ordered stack of features. An entry either adds:
 
 ```text
-z(p) = Σ weight_i × feature_i(p).DZ
+z += weight × feature(q).DZ
 ```
+
+or, with mode `attenuate`, scales what came before:
+
+```text
+z *= clamp(1 − weight × feature(q).Influence, 0, 1)
+```
+
+Attenuation is how a feature cuts down earlier relief, such as a fracture
+splitting an uplifted border, without knowing its amplitude. Because it
+multiplies, stack order matters once a stack mixes the modes.
 
 The result is a height field, so there are no overhangs. Subsurface features
 such as caves and ore veins are meant to be separate volume records, not
 folds of the surface.
 
 Features are pure and deterministic, are built from plain-data `Layer`
-records (type, enabled, weight, seed, parameters), and are registered in a
-registry so a configuration can list, tune, disable, and reorder them.
+records (type, enabled, weight, mode, seed, parameters), and are registered in
+a registry so a configuration can list, tune, disable, and reorder them.
 
 ## Layout
 
@@ -53,7 +71,7 @@ parent module, so no network is needed.
 ```sh
 cd feature-engine
 go run ./cmd/fengine layers
-go run ./cmd/fengine eval -in ../tmp/world.yaee -lat 10 -lon 20
+go run ./cmd/fengine eval -in ../tmp/world.yaee -lat 10 -lon 20 [-spacing 100]
 go run ./cmd/fengine render -in ../tmp/world.yaee -out ../tmp/features.png
 go run ./cmd/fengine stats -in ../tmp/world.yaee
 go run ./cmd/fengine review -in ../tmp/world.yaee -out ../tmp/review.html
@@ -80,12 +98,14 @@ A stack is a JSON array of layers. `-stack` reads one; `-param`,
 ```json
 [
   {"type": "andean_belt", "enabled": true, "weight": 1, "seed": 42,
-   "params": {"amplitude_km": 2, "roughness": 0.35}}
+   "params": {"amplitude_km": 2, "roughness": 0.35}},
+  {"type": "rift_relief", "enabled": true, "weight": 0.5, "mode": "attenuate", "seed": 43}
 ]
 ```
 
-`enabled` must be stated: an omitted member is false. A layer's `params` are
-merged into its defaults by the feature.
+`enabled` must be stated: an omitted member is false. `mode` is `add` when
+omitted and may be `attenuate`. A layer's `params` are merged into its
+defaults by the feature.
 
 ## Adding a layer
 

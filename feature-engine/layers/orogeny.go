@@ -79,12 +79,17 @@ func newOrogenyBelt(kind uint8) fengine.Constructor {
 			}
 			mask[i] = m
 		}
+		featureSize := param(params, "feature_size_km", 800)
 		return &orogenyBelt{
+			extent: extent{
+				scaleKm: 2 * featureSize,
+				bounds:  capOfMask(world.Positions, mask, marginRadians(world)),
+			},
 			kind:        kind,
 			mask:        mask,
 			amplitude:   param(params, "amplitude_km", 2),
 			roughness:   param(params, "roughness", 0.35),
-			featureSize: param(params, "feature_size_km", 800),
+			featureSize: featureSize,
 			noise:       newValueNoise(seed),
 		}, nil
 	}
@@ -92,6 +97,7 @@ func newOrogenyBelt(kind uint8) fengine.Constructor {
 
 // orogenyBelt raises the surface where YAEE's last orogeny was of one kind.
 type orogenyBelt struct {
+	extent
 	kind        uint8
 	mask        []float64 // per sample: 1 at a fresh orogeny, fading with age
 	amplitude   float64   // km
@@ -110,7 +116,7 @@ func (a *orogenyBelt) Name() string {
 
 // Eval interpolates the orogeny mask at p and raises it by the amplitude
 // changed by the noise. It is a surface feature and ignores p.Depth.
-func (a *orogenyBelt) Eval(p fengine.Point, env *fengine.Env) fengine.Modifier {
+func (a *orogenyBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	return raiseByMask(p, env, a.mask, a.amplitude, a.roughness, a.featureSize, a.noise)
 }
 

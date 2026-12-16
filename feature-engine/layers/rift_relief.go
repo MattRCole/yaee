@@ -53,6 +53,7 @@ func init() {
 
 // riftRelief carves a trough and raises shoulders along divergent boundaries.
 type riftRelief struct {
+	extent
 	valley         []float64 // per sample: trough profile, 1 at a boundary
 	shoulder       []float64 // per sample: shoulder profile, peaked shoulder_offset away
 	valleyDepth    float64
@@ -141,13 +142,14 @@ func newRiftRelief(world *yaee.World, seed uint64, params fengine.Params) (fengi
 		}
 	}
 
+	featureSize := param(params, "feature_size_km", 500)
 	layer := &riftRelief{
 		valley:         make([]float64, n),
 		shoulder:       make([]float64, n),
 		valleyDepth:    param(params, "valley_depth_km", 1.5),
 		shoulderHeight: param(params, "shoulder_height_km", 1),
 		roughness:      param(params, "roughness", 0.3),
-		featureSize:    param(params, "feature_size_km", 500),
+		featureSize:    featureSize,
 		noise:          newValueNoise(seed),
 	}
 	for i, hops := range distance {
@@ -159,6 +161,10 @@ func newRiftRelief(world *yaee.World, seed uint64, params fengine.Params) (fengi
 		x := (d - shoulderOffset) / shoulderWidth
 		layer.shoulder[i] = math.Exp(-0.5 * x * x)
 	}
+	layer.extent = extent{
+		scaleKm: min(2*valleyWidth, 2*shoulderWidth, 2*featureSize),
+		bounds:  capOfMask(world.Positions, maskMax(layer.valley, layer.shoulder), marginRadians(world)),
+	}
 	return layer, nil
 }
 
@@ -166,14 +172,14 @@ func newRiftRelief(world *yaee.World, seed uint64, params fengine.Params) (fengi
 func (r *riftRelief) Name() string { return RiftRelief }
 
 // Eval interpolates the trough and shoulder profiles at p and combines them.
-func (r *riftRelief) Eval(p fengine.Point, env *fengine.Env) fengine.Modifier {
+func (r *riftRelief) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	corners, weights := env.SampleWeights(p.P)
 	valley := weights[0]*r.valley[corners[0]] + weights[1]*r.valley[corners[1]] + weights[2]*r.valley[corners[2]]
 	shoulder := weights[0]*r.shoulder[corners[0]] + weights[1]*r.shoulder[corners[1]] + weights[2]*r.shoulder[corners[2]]
 	if !(valley > 0) && !(shoulder > 0) {
 		return fengine.Modifier{}
 	}
-	n := r.noise.at(p.P, env.Radius(), r.featureSize)
+	n := r.noise.at(p.P, env.Radius(), r.featureSize, p.SpacingKm)
 	dz := r.shoulderHeight*shoulder*(1+r.roughness*n) - r.valleyDepth*valley*(1+r.roughness*n)
 	return fengine.Modifier{DZ: dz, Influence: max(valley, shoulder)}
 }

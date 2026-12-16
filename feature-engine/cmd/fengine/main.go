@@ -5,7 +5,7 @@
 // Usage:
 //
 //	fengine layers
-//	fengine eval -in world.yaee -lat 10 -lon 20 [-depth 0]
+//	fengine eval -in world.yaee -lat 10 -lon 20 [-depth 0] [-spacing 0]
 //	fengine render -in world.yaee -out features.png [-split]
 //	fengine stats -in world.yaee
 //	fengine diff -in world.yaee -a stack-a.json -b stack-b.json -out diff.png
@@ -58,7 +58,7 @@ func usage() {
 
 Usage:
   fengine layers
-  fengine eval -in world.yaee -lat 10 -lon 20 [-depth 0]
+  fengine eval -in world.yaee -lat 10 -lon 20 [-depth 0] [-spacing 0]
   fengine render -in world.yaee -out features.png [-split]
   fengine stats -in world.yaee
   fengine diff -in world.yaee -a stack-a.json -b stack-b.json -out diff.png

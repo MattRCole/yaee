@@ -30,6 +30,7 @@ func init() {
 
 // collisionBelt raises the survivors of collision footprints.
 type collisionBelt struct {
+	extent
 	mask        []float64 // per sample: greatest surviving collision influence
 	amplitude   float64   // km
 	roughness   float64   // share of amplitude the noise may change
@@ -47,11 +48,16 @@ func newCollisionBelt(world *yaee.World, seed uint64, params fengine.Params) (fe
 			mask[s.Sample] = max(mask[s.Sample], s.Influence)
 		}
 	}
+	featureSize := param(params, "feature_size_km", 600)
 	return &collisionBelt{
+		extent: extent{
+			scaleKm: 2 * featureSize,
+			bounds:  capOfMask(world.Positions, mask, marginRadians(world)),
+		},
 		mask:        mask,
 		amplitude:   param(params, "amplitude_km", 2.5),
 		roughness:   param(params, "roughness", 0.3),
-		featureSize: param(params, "feature_size_km", 600),
+		featureSize: featureSize,
 		noise:       newValueNoise(seed),
 	}, nil
 }
@@ -60,6 +66,6 @@ func newCollisionBelt(world *yaee.World, seed uint64, params fengine.Params) (fe
 func (c *collisionBelt) Name() string { return CollisionBelt }
 
 // Eval interpolates the collision footprint at p and raises it.
-func (c *collisionBelt) Eval(p fengine.Point, env *fengine.Env) fengine.Modifier {
+func (c *collisionBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	return raiseByMask(p, env, c.mask, c.amplitude, c.roughness, c.featureSize, c.noise)
 }

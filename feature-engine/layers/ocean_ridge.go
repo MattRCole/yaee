@@ -34,6 +34,7 @@ func init() {
 
 // oceanRidge raises young oceanic crust.
 type oceanRidge struct {
+	extent
 	mask        []float64 // per sample: 1 on the youngest ocean floor, 0 on old or continental crust
 	amplitude   float64   // km
 	roughness   float64   // share of amplitude the noise may change
@@ -55,11 +56,16 @@ func newOceanRidge(world *yaee.World, seed uint64, params fengine.Params) (fengi
 		}
 		mask[i] = math.Exp(-age.Float64s[i] / scale)
 	}
+	featureSize := param(params, "feature_size_km", 600)
 	return &oceanRidge{
+		extent: extent{
+			scaleKm: 2 * featureSize,
+			bounds:  capOfMask(world.Positions, mask, marginRadians(world)),
+		},
 		mask:        mask,
 		amplitude:   param(params, "amplitude_km", 1.5),
 		roughness:   param(params, "roughness", 0.25),
-		featureSize: param(params, "feature_size_km", 600),
+		featureSize: featureSize,
 		noise:       newValueNoise(seed),
 	}, nil
 }
@@ -68,6 +74,6 @@ func newOceanRidge(world *yaee.World, seed uint64, params fengine.Params) (fengi
 func (o *oceanRidge) Name() string { return OceanRidge }
 
 // Eval interpolates the young-ocean mask at p and raises it.
-func (o *oceanRidge) Eval(p fengine.Point, env *fengine.Env) fengine.Modifier {
+func (o *oceanRidge) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	return raiseByMask(p, env, o.mask, o.amplitude, o.roughness, o.featureSize, o.noise)
 }

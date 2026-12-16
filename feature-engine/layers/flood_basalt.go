@@ -47,6 +47,7 @@ func init() {
 
 // floodBasalt raises a few broad domes.
 type floodBasalt struct {
+	extent
 	centres     [][3]float64
 	radii       []float64 // km
 	heights     []float64 // km
@@ -70,11 +71,21 @@ func newFloodBasalt(world *yaee.World, seed uint64, params fengine.Params) (feng
 		featureSize: param(params, "feature_size_km", 800),
 		noise:       newValueNoise(seed),
 	}
+	minRadius := math.Inf(1)
 	for i := range count {
 		layer.radii[i] = maxRadius * (0.5 + 0.5*hash01(seed, int64(i), 1, 0))
 		layer.heights[i] = maxHeight * (0.5 + 0.5*hash01(seed, int64(i), 2, 0))
+		minRadius = min(minRadius, layer.radii[i])
 	}
 	layer.centres = spacedCentres(seed, count, 2*maxRadius/world.Config.Radius)
+	if count == 0 {
+		layer.extent = extent{bounds: fengine.WholeSphere()}
+	} else {
+		layer.extent = extent{
+			scaleKm: 2 * minRadius,
+			bounds:  capOfCentres(layer.centres, maxRadius/world.Config.Radius, marginRadians(world)),
+		}
+	}
 	return layer, nil
 }
 
@@ -82,7 +93,7 @@ func newFloodBasalt(world *yaee.World, seed uint64, params fengine.Params) (feng
 func (f *floodBasalt) Name() string { return FloodBasalt }
 
 // Eval returns the greatest dome profile at p, roughened by noise.
-func (f *floodBasalt) Eval(p fengine.Point, env *fengine.Env) fengine.Modifier {
+func (f *floodBasalt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	best, rise := 0.0, 0.0
 	for i, centre := range f.centres {
 		angle := angleBetween(p.P, centre) // radians
@@ -99,6 +110,6 @@ func (f *floodBasalt) Eval(p fengine.Point, env *fengine.Env) fengine.Modifier {
 	if !(best > 0) {
 		return fengine.Modifier{}
 	}
-	dz := rise * (1 + f.roughness*f.noise.at(p.P, env.Radius(), f.featureSize))
+	dz := rise * (1 + f.roughness*f.noise.at(p.P, env.Radius(), f.featureSize, p.SpacingKm))
 	return fengine.Modifier{DZ: max(0, dz), Influence: best}
 }

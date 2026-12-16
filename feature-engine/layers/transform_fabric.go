@@ -50,6 +50,7 @@ func init() {
 
 // transformFabric adds corrugations along lateral boundaries.
 type transformFabric struct {
+	extent
 	fabric      []float64 // per sample: parallel ridge profile
 	trough      []float64 // per sample: central trough profile
 	influence   []float64 // per sample: decay from the boundary
@@ -138,12 +139,13 @@ func newTransformFabric(world *yaee.World, seed uint64, params fengine.Params) (
 
 	amplitude := param(params, "amplitude_km", 0.35)
 	trenchDepth := param(params, "trench_depth_km", 0.5)
+	featureSize := param(params, "feature_size_km", 500)
 	layer := &transformFabric{
 		fabric:      make([]float64, n),
 		trough:      make([]float64, n),
 		influence:   make([]float64, n),
 		roughness:   param(params, "roughness", 0.4),
-		featureSize: param(params, "feature_size_km", 500),
+		featureSize: featureSize,
 		noise:       newValueNoise(seed),
 	}
 	for i, h := range hops {
@@ -156,6 +158,10 @@ func newTransformFabric(world *yaee.World, seed uint64, params fengine.Params) (
 		layer.trough[i] = -trenchDepth * math.Exp(-0.5*(d/trenchWidth)*(d/trenchWidth))
 		layer.influence[i] = decay
 	}
+	layer.extent = extent{
+		scaleKm: min(wavelength, 2*trenchWidth, 2*featureSize),
+		bounds:  capOfMask(world.Positions, layer.influence, marginRadians(world)),
+	}
 	return layer, nil
 }
 
@@ -163,7 +169,7 @@ func newTransformFabric(world *yaee.World, seed uint64, params fengine.Params) (
 func (t *transformFabric) Name() string { return TransformFabric }
 
 // Eval interpolates the fabric and trough at p and roughens the fabric.
-func (t *transformFabric) Eval(p fengine.Point, env *fengine.Env) fengine.Modifier {
+func (t *transformFabric) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	corners, weights := env.SampleWeights(p.P)
 	interp := func(x []float64) float64 {
 		return weights[0]*x[corners[0]] + weights[1]*x[corners[1]] + weights[2]*x[corners[2]]
@@ -172,7 +178,7 @@ func (t *transformFabric) Eval(p fengine.Point, env *fengine.Env) fengine.Modifi
 	if !(influence > 0) {
 		return fengine.Modifier{}
 	}
-	noise := t.noise.at(p.P, env.Radius(), t.featureSize)
+	noise := t.noise.at(p.P, env.Radius(), t.featureSize, p.SpacingKm)
 	dz := interp(t.fabric)*(0.6+0.4*noise) + interp(t.trough)
 	return fengine.Modifier{DZ: dz, Influence: min(1, influence)}
 }

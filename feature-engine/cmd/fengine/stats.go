@@ -70,7 +70,7 @@ func statsCommand(args []string) {
 // area share to the accuracy of the Fibonacci sampling.
 func computeStats(w *yaee.World, env *fengine.Env, layers []fengine.Layer, composer *fengine.Composer) statsOutput {
 	out := statsOutput{Samples: w.NumSamples()}
-	point := fengine.Point{}
+	point := fengine.Query{}
 	var totalAbs float64
 	for _, layer := range layers {
 		if !layer.Enabled {

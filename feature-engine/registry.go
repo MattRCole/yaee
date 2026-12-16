@@ -28,6 +28,11 @@ type Layer struct {
 	// value; 0 contributes nothing and a negative value subtracts.
 	Weight float64 `json:"weight"`
 
+	// Mode is how the layer combines with the stack so far: "add" (the
+	// default when omitted) adds the weighted modifier, "attenuate" scales
+	// the value so far by 1 − weight × influence.
+	Mode string `json:"mode,omitempty"`
+
 	// Seed selects the feature's random detail. The same seed and world
 	// give the same output.
 	Seed uint64 `json:"seed"`
@@ -122,7 +127,11 @@ func Build(world *yaee.World, layers []Layer) (*Composer, error) {
 		if err != nil {
 			return nil, fmt.Errorf("layer %d (%s): %w", i, layer.Type, err)
 		}
-		composer.Add(feature, layer.Weight)
+		mode, err := ParseMode(layer.Mode)
+		if err != nil {
+			return nil, fmt.Errorf("layer %d (%s): %w", i, layer.Type, err)
+		}
+		composer.AddEntry(Entry{Feature: feature, Weight: layer.Weight, Mode: mode})
 	}
 	return composer, nil
 }

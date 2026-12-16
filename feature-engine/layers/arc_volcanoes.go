@@ -44,6 +44,7 @@ func init() {
 
 // arcVolcanoes raises a field of cone profiles.
 type arcVolcanoes struct {
+	extent
 	mask        []float64 // per sample: cone profile of the nearest cone
 	rise        []float64 // per sample: cone height × profile
 	roughness   float64
@@ -84,6 +85,7 @@ func newArcVolcanoes(world *yaee.World, seed uint64, params fengine.Params) (fen
 		}
 	}
 	if len(positions) == 0 {
+		layer.extent = extent{bounds: fengine.WholeSphere()}
 		return layer, nil
 	}
 
@@ -121,11 +123,24 @@ func newArcVolcanoes(world *yaee.World, seed uint64, params fengine.Params) (fen
 	}
 	heights := make([]float64, len(kept))
 	radii := make([]float64, len(kept))
-	maxRadius := 0.0
+	maxRadius, minRadius := 0.0, math.Inf(1)
 	for i, s := range kept {
 		heights[i] = heightKm * (0.5 + hash01(seed, int64(s), 1, 0))
 		radii[i] = radiusKm * (0.6 + 0.8*hash01(seed, int64(s), 2, 0))
 		maxRadius = max(maxRadius, radii[i])
+		minRadius = min(minRadius, radii[i])
+	}
+	coneCentres := make([][3]float64, len(kept))
+	for i, s := range kept {
+		coneCentres[i] = world.Positions[s]
+	}
+	if len(kept) == 0 {
+		layer.extent = extent{bounds: fengine.WholeSphere()}
+	} else {
+		layer.extent = extent{
+			scaleKm: 2 * minRadius,
+			bounds:  capOfCentres(coneCentres, maxRadius/radius, marginRadians(world)),
+		}
 	}
 
 	// Multi-source breadth-first search: every sample learns its nearest
@@ -177,14 +192,14 @@ func newArcVolcanoes(world *yaee.World, seed uint64, params fengine.Params) (fen
 func (a *arcVolcanoes) Name() string { return ArcVolcanoes }
 
 // Eval interpolates the cone field at p and roughens its height.
-func (a *arcVolcanoes) Eval(p fengine.Point, env *fengine.Env) fengine.Modifier {
+func (a *arcVolcanoes) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	corners, weights := env.SampleWeights(p.P)
 	mask := weights[0]*a.mask[corners[0]] + weights[1]*a.mask[corners[1]] + weights[2]*a.mask[corners[2]]
 	rise := weights[0]*a.rise[corners[0]] + weights[1]*a.rise[corners[1]] + weights[2]*a.rise[corners[2]]
 	if !(mask > 0) {
 		return fengine.Modifier{}
 	}
-	dz := rise * (1 + a.roughness*a.noise.at(p.P, env.Radius(), a.featureSize))
+	dz := rise * (1 + a.roughness*a.noise.at(p.P, env.Radius(), a.featureSize, p.SpacingKm))
 	return fengine.Modifier{DZ: max(0, dz), Influence: min(1, mask)}
 }
 

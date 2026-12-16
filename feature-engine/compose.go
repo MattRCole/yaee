@@ -2,20 +2,73 @@
 
 package fengine
 
-// Entry is one feature in a stack, with the weight the stack gives it.
+import (
+	"fmt"
+	"math"
+)
+
+// Mode is how a stack entry combines its feature with the value so far.
+type Mode uint8
+
+const (
+	// ModeAdd adds the weighted modifier: z += weight × DZ. It is the zero
+	// value and the default.
+	ModeAdd Mode = iota
+
+	// ModeAttenuate scales the value so far by 1 − weight × Influence,
+	// clamped to [0, 1]: z *= factor. It cuts down what earlier entries
+	// built, such as a fracture splitting an uplifted border, without
+	// knowing their amplitude.
+	ModeAttenuate
+)
+
+// String returns the mode's name, "add" or "attenuate".
+func (m Mode) String() string {
+	if m == ModeAttenuate {
+		return "attenuate"
+	}
+	return "add"
+}
+
+// MarshalText makes a Mode a JSON string.
+func (m Mode) MarshalText() ([]byte, error) { return []byte(m.String()), nil }
+
+// UnmarshalText reads a mode name; "" is add.
+func (m *Mode) UnmarshalText(text []byte) error {
+	mode, err := ParseMode(string(text))
+	if err != nil {
+		return err
+	}
+	*m = mode
+	return nil
+}
+
+// ParseMode returns the mode named s: "" and "add" are ModeAdd, "attenuate"
+// is ModeAttenuate.
+func ParseMode(s string) (Mode, error) {
+	switch s {
+	case "", "add":
+		return ModeAdd, nil
+	case "attenuate":
+		return ModeAttenuate, nil
+	default:
+		return ModeAdd, fmt.Errorf("unknown mode %q; modes are add and attenuate", s)
+	}
+}
+
+// Entry is one feature in a stack, with the weight and mode the stack gives it.
 type Entry struct {
 	Feature Feature
 	Weight  float64
+	Mode    Mode
 }
 
 // Composer is an ordered stack of weighted features.
 //
-// The stack is a height field:
-//
-//	Z(p) = Σ weight_i × feature_i(p).DZ
-//
-// Order does not change Z, but it fixes the order of contributions in
-// Evaluate. A weight of 0 contributes nothing; negative weights subtract.
+// Entries are applied in stack order. An Add entry contributes
+// weight × DZ to the running value; an Attenuate entry multiplies it by
+// 1 − weight × Influence. Order therefore changes the result once a stack
+// mixes the two modes.
 type Composer struct {
 	entries []Entry
 }
@@ -25,19 +78,52 @@ func New(entries ...Entry) *Composer {
 	return &Composer{entries: append([]Entry(nil), entries...)}
 }
 
-// Add appends a weighted feature to the stack.
+// Add appends a feature that adds its weighted modifier.
 func (c *Composer) Add(f Feature, weight float64) {
-	c.entries = append(c.entries, Entry{Feature: f, Weight: weight})
+	c.AddEntry(Entry{Feature: f, Weight: weight})
+}
+
+// AddEntry appends one entry to the stack.
+func (c *Composer) AddEntry(e Entry) {
+	c.entries = append(c.entries, e)
 }
 
 // Len returns the number of features in the stack.
 func (c *Composer) Len() int { return len(c.entries) }
 
-// Z returns the summed height modifier at p, in km.
-func (c *Composer) Z(p Point, env *Env) float64 {
+// inBand reports whether a feature has detail at the spacing: its shortest
+// wavelength is at least twice the spacing. A spacing of 0, or a ScaleKm of
+// 0, includes everything.
+func inBand(f Feature, spacingKm float64) bool {
+	if !(spacingKm > 0) {
+		return true
+	}
+	s := f.ScaleKm()
+	return !(s > 0) || s >= 2*spacingKm
+}
+
+// apply combines one modifier with z as the mode says.
+func apply(mode Mode, weight float64, m Modifier, z float64) float64 {
+	if mode == ModeAttenuate {
+		factor := 1 - weight*m.Influence
+		return z * min(1, max(0, factor))
+	}
+	return z + weight*m.DZ
+}
+
+// evaluate reports whether entry e takes part in a query at q.
+func (e Entry) evaluate(q Query) bool {
+	return inBand(e.Feature, q.SpacingKm) && e.Feature.Bounds().Contains(q.P)
+}
+
+// Z returns the composed height modifier at q, in km.
+func (c *Composer) Z(q Query, env *Env) float64 {
 	var z float64
 	for _, e := range c.entries {
-		z += e.Weight * e.Feature.Eval(p, env).DZ
+		if !e.evaluate(q) {
+			continue
+		}
+		z = apply(e.Mode, e.Weight, e.Feature.Eval(q, env), z)
 	}
 	return z
 }
@@ -50,7 +136,11 @@ type Contribution struct {
 	// Weight is the stack weight the feature was given.
 	Weight float64
 
-	// DZ is the weighted height change in km: Weight × the feature's DZ.
+	// Mode is how the entry was combined.
+	Mode Mode
+
+	// DZ is the change the entry made to Z, in km: Weight × the feature's DZ
+	// for Add, or the scaled change for Attenuate.
 	DZ float64
 
 	// Influence is the feature's mask strength, from 0 to 1.
@@ -67,24 +157,35 @@ type Result struct {
 	Contributions []Contribution
 }
 
-// Evaluate returns the total height modifier at p and its breakdown by
-// feature. Contributions whose influence and weighted DZ are both zero are
+// Evaluate returns the total height modifier at q and its breakdown by
+// feature. Contributions whose change and influence are both zero are
 // omitted.
-func (c *Composer) Evaluate(p Point, env *Env) Result {
+func (c *Composer) Evaluate(q Query, env *Env) Result {
 	var r Result
 	for _, e := range c.entries {
-		m := e.Feature.Eval(p, env)
-		dz := e.Weight * m.DZ
-		r.Z += dz
+		if !e.evaluate(q) {
+			continue
+		}
+		m := e.Feature.Eval(q, env)
+		before := r.Z
+		r.Z = apply(e.Mode, e.Weight, m, r.Z)
+		dz := r.Z - before
 		if dz == 0 && m.Influence == 0 {
 			continue
 		}
 		r.Contributions = append(r.Contributions, Contribution{
 			Feature:   e.Feature.Name(),
 			Weight:    e.Weight,
+			Mode:      e.Mode,
 			DZ:        dz,
 			Influence: m.Influence,
 		})
 	}
 	return r
+}
+
+// angleBetween returns the angle between two unit vectors in radians.
+func angleBetween(a, b [3]float64) float64 {
+	dot := a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+	return math.Acos(min(1, max(-1, dot)))
 }

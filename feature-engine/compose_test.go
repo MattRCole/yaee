@@ -8,12 +8,23 @@ import "testing"
 type fakeFeature struct {
 	name          string
 	dz, influence float64
+	scaleKm       float64
+	bounds        Cap
 }
 
 func (f fakeFeature) Name() string { return f.name }
 
-func (f fakeFeature) Eval(Point, *Env) Modifier {
+func (f fakeFeature) Eval(Query, *Env) Modifier {
 	return Modifier{DZ: f.dz, Influence: f.influence}
+}
+
+func (f fakeFeature) ScaleKm() float64 { return f.scaleKm }
+
+func (f fakeFeature) Bounds() Cap {
+	if f.bounds == (Cap{}) {
+		return WholeSphere()
+	}
+	return f.bounds
 }
 
 func TestComposerSumsWeightedModifiers(t *testing.T) {
@@ -21,10 +32,10 @@ func TestComposerSumsWeightedModifiers(t *testing.T) {
 	b := fakeFeature{name: "b", dz: -0.5, influence: 0.5}
 	c := New(Entry{Feature: a, Weight: 1}, Entry{Feature: b, Weight: 2})
 
-	if got, want := c.Z(Point{}, nil), 1.0; got != want {
+	if got, want := c.Z(Query{}, nil), 1.0; got != want {
 		t.Fatalf("Z = %v, want %v", got, want)
 	}
-	r := c.Evaluate(Point{}, nil)
+	r := c.Evaluate(Query{}, nil)
 	if r.Z != 1 {
 		t.Fatalf("result Z = %v, want 1", r.Z)
 	}
@@ -42,7 +53,7 @@ func TestComposerSumsWeightedModifiers(t *testing.T) {
 func TestComposerOmitsInactiveContributions(t *testing.T) {
 	quiet := fakeEntry{name: "quiet"}
 	c := New(Entry{Feature: quiet, Weight: 1})
-	if r := c.Evaluate(Point{}, nil); r.Z != 0 || len(r.Contributions) != 0 {
+	if r := c.Evaluate(Query{}, nil); r.Z != 0 || len(r.Contributions) != 0 {
 		t.Fatalf("quiet feature gave %+v, want no contributions", r)
 	}
 }
@@ -51,7 +62,74 @@ func TestComposerOmitsInactiveContributions(t *testing.T) {
 type fakeEntry struct{ name string }
 
 func (f fakeEntry) Name() string              { return f.name }
-func (f fakeEntry) Eval(Point, *Env) Modifier { return Modifier{} }
+func (f fakeEntry) Eval(Query, *Env) Modifier { return Modifier{} }
+func (f fakeEntry) ScaleKm() float64          { return 0 }
+func (f fakeEntry) Bounds() Cap               { return WholeSphere() }
+
+func TestComposerBandsOutFineFeatures(t *testing.T) {
+	fine := fakeFeature{name: "fine", dz: 1, scaleKm: 100}
+	c := New(Entry{Feature: fine, Weight: 1})
+	if got := c.Z(Query{SpacingKm: 100}, nil); got != 0 {
+		t.Fatalf("a 100 km feature at 100 km spacing gave %v, want 0", got)
+	}
+	if got := c.Z(Query{SpacingKm: 40}, nil); got != 1 {
+		t.Fatalf("a 100 km feature at 40 km spacing gave %v, want 1", got)
+	}
+	if got := c.Z(Query{}, nil); got != 1 {
+		t.Fatalf("a finest query gave %v, want 1", got)
+	}
+}
+
+func TestComposerAttenuatesInOrder(t *testing.T) {
+	up := fakeFeature{name: "up", dz: 2, influence: 1}
+	cut := fakeFeature{name: "cut", influence: 1}
+	c := New(
+		Entry{Feature: up, Weight: 1},
+		Entry{Feature: cut, Weight: 0.5, Mode: ModeAttenuate},
+	)
+	if got := c.Z(Query{}, nil); got != 1 {
+		t.Fatalf("Z = %v, want 1", got)
+	}
+	r := c.Evaluate(Query{}, nil)
+	if len(r.Contributions) != 2 {
+		t.Fatalf("got %d contributions, want 2", len(r.Contributions))
+	}
+	if got := r.Contributions[1]; got.DZ != -1 || got.Mode != ModeAttenuate {
+		t.Fatalf("attenuation contribution = %+v", got)
+	}
+	reversed := New(
+		Entry{Feature: cut, Weight: 0.5, Mode: ModeAttenuate},
+		Entry{Feature: up, Weight: 1},
+	)
+	if got := reversed.Z(Query{}, nil); got != 2 {
+		t.Fatalf("reversed Z = %v, want 2", got)
+	}
+}
+
+func TestComposerRespectsBounds(t *testing.T) {
+	local := fakeFeature{name: "local", dz: 1, bounds: Cap{Center: [3]float64{1, 0, 0}, Radius: 0.5}}
+	c := New(Entry{Feature: local, Weight: 1})
+	if got := c.Z(Query{Point: Point{P: [3]float64{0, 1, 0}}}, nil); got != 0 {
+		t.Fatalf("a point outside the cap gave %v, want 0", got)
+	}
+	if got := c.Z(Query{Point: Point{P: [3]float64{1, 0, 0}}}, nil); got != 1 {
+		t.Fatalf("a point inside the cap gave %v, want 1", got)
+	}
+}
+
+func TestParseMode(t *testing.T) {
+	for _, s := range []string{"", "add"} {
+		if m, err := ParseMode(s); err != nil || m != ModeAdd {
+			t.Errorf("ParseMode(%q) = %v, %v; want add", s, m, err)
+		}
+	}
+	if m, err := ParseMode("attenuate"); err != nil || m != ModeAttenuate {
+		t.Errorf("ParseMode(attenuate) = %v, %v", m, err)
+	}
+	if _, err := ParseMode("reset"); err == nil {
+		t.Error("ParseMode accepted an unknown mode")
+	}
+}
 
 func TestBuildRejectsUnknownType(t *testing.T) {
 	if _, err := Build(nil, []Layer{{Type: "no_such_feature", Enabled: true}}); err == nil {

@@ -111,12 +111,16 @@ func checkSize(width, height int) {
 // evaluate samples the composer on an equirectangular grid, row by row from
 // the north pole.
 func evaluate(composer *fengine.Composer, env *fengine.Env, width, height int) []float64 {
+	// One pixel spans this many km at the equator, the finest spacing the
+	// image resolves. It bands out features the image cannot show.
+	spacing := 2 * math.Pi * env.Radius() / float64(width)
 	values := make([]float64, width*height)
 	for y := range height {
 		lat := 90 - (float64(y)+0.5)*180/float64(height)
 		for x := range width {
 			lon := -180 + (float64(x)+0.5)*360/float64(width)
-			values[y*width+x] = composer.Z(fengine.Point{P: direction(lat, lon)}, env)
+			q := fengine.Query{Point: fengine.Point{P: direction(lat, lon)}, SpacingKm: spacing}
+			values[y*width+x] = composer.Z(q, env)
 		}
 	}
 	return values

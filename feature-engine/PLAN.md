@@ -1,0 +1,275 @@
+# feature-engine plan
+
+How the module grows from a layer catalogue into a queryable world artifact.
+`README.md` says what exists today; this file says where it goes.
+
+## Goal
+
+Pack a yaee world and a tuned feature stack into one artifact that answers,
+for any direction on the sphere and any level of detail:
+
+- the surface height there, as a modifier on the yaee world, and
+- optionally, the facts recorded about that place.
+
+The consumers are other world generators, mainly for fantasy settings. The
+artifact is not the yaee datafile and does not change it.
+
+## Representing the world: functions, not meshes
+
+A feature is already a pure continuous function of the query point. The
+artifact therefore stores **a way of getting a mesh**, not a mesh:
+
+- the yaee base world, which masks read through interpolation, and
+- the layer stack: type, weight, seed, and parameters per layer.
+
+There are no per-LOD meshes and no mip pyramids. The same function is
+evaluated at whatever resolution a query asks for.
+
+### LOD is a low-pass filter
+
+The composed field contains detail at every scale. Sampling it coarsely
+without filtering aliases, so a query at spacing Δ (km between queried
+points) includes only features whose shortest wavelength is above 2Δ. Every
+feature and every noise octave declares its shortest wavelength, and the
+composer skips the ones below the band. LOD levels then agree by
+construction: they are the same truncated sum, not approximations of each
+other.
+
+Levels are nested: the bands included at a coarse spacing are a subset of
+those included at any finer spacing, so a fine answer is the coarse answer
+plus a residual. A client can refine progressively and reuse the coarse part,
+and the residual's amplitude bounds what changes on a LOD switch.
+
+Nesting is exact only while a feature is linear in its bands up to its
+non-linear steps, such as clamping or `max`. A feature therefore applies its
+band filter to its own components before any non-linear step, and the
+composer never splits one feature into pieces.
+
+Attenuation is the one exception: it multiplies what came before, so a fine
+answer is not the coarse answer plus a residual but the coarse answer
+locally scaled down. That is accepted for attenuation only, because it is
+what "cut down the uplift" means; every purely additive layer still nests
+exactly. Each LOD applies its own attenuation to its own truncated result.
+
+Consequences:
+
+- No seams between levels and no stored level data.
+- A query costs what the included features cost; per-feature bounding caps
+  and the band filter keep that small.
+- "Facts" cannot be read off parameters alone; they are extracted by
+  evaluating the field (see Facts).
+
+## Detail limits
+
+Three kinds of detail have three different limits:
+
+| Detail | Limit | At Earth radius |
+|--------|-------|-----------------|
+| Anything following yaee data (coasts, plates, orogeny, events), through masks | one yaee sample spacing | 25 km by default; about 1.3 km at yaee's maximum sample count, whose datafile would be tens of GB |
+| Feature shapes (bowls, rims, cones, ridges), which are analytic | none in principle; practical for landforms | roughly 1 to 10 km |
+| Noise roughness | none in principle | below a few km it is decoration, not landform |
+
+So the meaningful floor is set by the base world, and the analytic layers
+supply detail below it. Generating yaee context finer than the default is
+possible but costs a very large datafile.
+
+## Decisions
+
+Settled:
+
+| Decision | Answer |
+|----------|--------|
+| Representation | Functions of the query point: base world plus layer records. No stored per-LOD mesh. |
+| What LOD means | A low-pass band limit derived from the query spacing; features declare their shortest wavelength. |
+| Combining layers | `Add` by default; `Attenuate` (`z ← z × (1 − weight × mask)`) as an explicit mode, applied in stack order. No number range carries a second meaning. |
+| Normalized layer output | Intended: a layer returns a dimensionless shape and its stack entry carries an amplitude in km, so tuning is shape × weight and the artifact bakes the final amplitudes. Staged: `DZ` stays in km until the layers' amplitudes are stable. |
+| Groups | Not now. A child relative to a group's base only when a layer needs reset rather than attenuation. |
+| Erosion | Out of scope now. If added, it is a pack-time stage that writes new data, never a query-time step, because its result has no closed form. |
+| Facts at query time | Optional: answering the height must not require the facts data. |
+| Determinism | A given artifact and query point gives the same answer, bit for bit, on one architecture. |
+| Module boundary | A separate module from yaee; it never changes yaee's datafile. |
+
+Not settled: see Open questions.
+
+## Architecture
+
+### Query
+
+```go
+// SpacingKm is the distance between queried points, in km. 0 means the
+// finest detail the stack has.
+type Query struct {
+    P         [3]float64 // unit direction, the same axes as yaee.World.Positions
+    SpacingKm float64
+}
+```
+
+`SpacingKm` rather than an integer level, because the band limit is defined
+in km and every layer's scale is in km. A caller that has integer LOD levels
+maps them to spacings itself.
+
+### Feature contract
+
+The `Feature` interface gains:
+
+- `ScaleKm() float64`: the shortest wavelength the feature can produce, from
+  its parameters. A feature that cannot state one is split into sub-features.
+- `Bounds() Cap`: a spherical cap outside which `Influence` is 0. The
+  composer uses it to skip features for a query point.
+
+Noise is a spectrum, not one frequency: fractal noise sums octaves, each with
+its own wavelength and amplitude, and the band filter includes only the
+octaves above the limit. Amplitudes are normalised so that excluding fine
+octaves keeps the coarse shape and its amplitude, while finer octaves add
+roughness around it.
+
+### Composition
+
+A stack entry combines one feature's modifier with the running value, in
+stack order, by one of two explicit operations:
+
+| Mode | Effect |
+|------|--------|
+| `Add` (default) | `z += weight × DZ` |
+| `Attenuate` | `z *= clamp(1 − weight × Influence, 0, 1)` |
+
+`Attenuate` is how a feature cuts down what earlier layers built, such as a
+fracture splitting an uplifted border, without knowing their amplitude. The
+mask is the feature's `Influence`.
+
+No numeric range carries a second meaning: a negative `DZ` is simply a
+lowering, never "relative to the parent". Groups, where a child is relative
+to a group's base, are added only when a layer needs reset-to-base rather
+than attenuation.
+
+Modes are not commutative, so stack order is part of the configuration and
+the review page shows it.
+
+### Shared derived context
+
+Masks that need mesh-wide searches (coast distance, plate-boundary distance,
+front distance) are computed once per artifact, not once per layer. `Env`
+holds the cache. It is derived data: it can be recomputed from the base world
+and is not part of the artifact contract.
+
+## Artifact
+
+One file: the yaee datafile plus feature-engine sections. yaee's format is
+already sectioned and uncompressed, so a reader can seek to what it needs and
+skip the rest; if compression is added later it must be independently
+decompressible blocks, for the same reason.
+
+| Section | Contents | Needed for |
+|---------|----------|------------|
+| `META`, `SMPL`, `TRIS`, `ATTR`, ... | the yaee world, as today | masks, facts |
+| `FENG` | format version, module version, layer stack, seeds | every query |
+| `FACTS` | region records, indexes, LOD ranges | facts queries only |
+
+`FENG` and `FACTS` are specified byte by byte in a document under
+`feature-engine/docs/`, written for coding agents as `docs/datafile.md` is:
+every unit, type, range, byte layout, and error.
+
+## Facts
+
+Facts are the labelled landscape: per feature region, a record with a stable
+ID, kind, centroid, bounding cap, area, min and max of the modifier, and the
+IDs of adjacent regions. They are extracted at pack time by scanning the
+composed field at native resolution and grouping connected samples, and are
+filtered at query time by bounding cap and by the LOD at which each fact is
+visible.
+
+Storage options weighed:
+
+- **Separate datafile**: simplest, keeps the height artifact small. Chosen
+  fallback.
+- **Section in the same artifact**: works because sections are skipped by
+  offset; chosen for the default single-file artifact.
+- **Second executable**: rejected; two programs to keep in step for no gain.
+- **Partially decompressible compression**: not needed while the format is
+  uncompressed; if compression comes, seekable frames give the same effect.
+
+IDs are derived from content (feature type, seed, and the lowest sample index
+of the region), not from enumeration order, so adding a layer does not
+renumber existing regions.
+
+## Phases
+
+Each phase leaves `go test ./...` passing in `feature-engine/`.
+
+### 1. The band-limited contract and composition modes
+
+Add `SpacingKm` to queries, `ScaleKm` and `Bounds` to features, band
+filtering to the composer, and the `Add` and `Attenuate` modes to stack
+entries. Every existing layer declares its scale and a bounding cap. Tests: a
+feature below the band contributes nothing; the answer at a finer spacing
+equals the coarser answer plus only the newly included bands for additive
+layers; attenuation multiplies the running value by `1 − weight × mask`;
+swapping two entries that mix the modes changes the result; a zero mask gives
+a zero modifier; same seed gives the same answer.
+
+### 2. Shared derived context
+
+Move the per-layer mesh searches into one `Env` cache. Tests: cached values
+equal the per-layer computation; construction time at 942k samples does not
+grow with the number of layers.
+
+### 3. Culling and query cost
+
+Use the bounding caps to skip features. Record the cost of a query at several
+spacings in the plan and in tests that fail on a large regression.
+
+### 4. The artifact
+
+`FENG` section, writer and reader, and the specification document. Commands:
+`fengine pack` (world plus stack to artifact) and `fengine query` (artifact,
+latitude, longitude, spacing). Tests: round trip; a bad version or truncated
+section is rejected; packing the same inputs gives the same bytes.
+
+### 5. Facts
+
+Extraction, stable IDs, the `FACTS` section, and `fengine facts`. Tests:
+connected regions of a constructed field match the regions constructed; IDs
+are unchanged when an unrelated layer is added; a facts query without the
+section fails cleanly, and one within it returns the same records as the
+full scan.
+
+### 6. Presets
+
+Named tuned stacks for the fantasy settings the user asks for, each checked
+through the review page. A preset is a stack file plus a short description of
+what it is for.
+
+### 7. Later, optional
+
+- Erosion as a pack-time stage, storing a baked residual layer.
+- Volume records for caves and ore, separate from the height field.
+- More layers, from the glossary backlog.
+
+## Done when, for the first artifact release
+
+- `fengine pack` writes one artifact from a yaee datafile and a stack.
+- `fengine query` answers any direction at any spacing, filtered by band,
+  deterministically.
+- Facts are readable in the same artifact and optional to load.
+- The artifact specification is complete enough that a coding agent writes a
+  reader in another language from it alone.
+- The review page still renders every layer, and a preset stack is accepted
+  by the person reviewing it.
+
+## Layer backlog
+
+The glossary's categories not yet covered: foreland basin, hotspot and
+seamount chain, shield and fissure and caldera edifices, broad uplift and
+subsidence, and dedicated fold-belt and normal/reverse fault layers.
+
+## Open questions
+
+- Is `SpacingKm` the only LOD input, or do callers also want an integer level
+  for caching?
+- Does the artifact embed the yaee world, or reference a separate yaee file?
+- Are facts on by default in the artifact, or a second file?
+- Is the height stored as float64 or float32?
+- Is there a Go library API besides the command, and does it expose the
+  composer directly?
+- When are `DZ` values normalized to a unitless shape, with the amplitude
+  moved into the stack entry?

@@ -59,6 +59,11 @@ func stack(t *testing.T, w *yaee.World, typ string, seed uint64) (*fengine.Env, 
 	return env, composer
 }
 
+// query returns a finest-detail query at the direction p.
+func query(p [3]float64) fengine.Query {
+	return fengine.Query{Point: fengine.Point{P: p}}
+}
+
 func TestFeatureTypesAreRegistered(t *testing.T) {
 	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin} {
 		if !slices.Contains(fengine.Types(), typ) {
@@ -79,7 +84,7 @@ func TestOrogenyBeltMaskAndDeterminism(t *testing.T) {
 			w := tinyWorld(t)
 			setOrogeny(t, w, tt.kind, 0)
 			env, composer := stack(t, w, tt.typ, 11)
-			p := fengine.Point{P: w.Positions[0]}
+			p := query(w.Positions[0])
 
 			r := composer.Evaluate(p, env)
 			if len(r.Contributions) != 1 || r.Contributions[0].Influence < 0.99 || !(r.Z > 0) {
@@ -100,7 +105,7 @@ func TestOrogenyBeltIgnoresOtherKinds(t *testing.T) {
 	w := tinyWorld(t)
 	setOrogeny(t, w, yaee.OrogenyHimalayan, 0)
 	env, composer := stack(t, w, AndeanBelt, 11)
-	if z := composer.Z(fengine.Point{P: w.Positions[0]}, env); z != 0 {
+	if z := composer.Z(query(w.Positions[0]), env); z != 0 {
 		t.Fatalf("Andean layer on Himalayan crust gave %v, want 0", z)
 	}
 }
@@ -112,8 +117,8 @@ func TestOrogenyBeltFadesWithAge(t *testing.T) {
 	setOrogeny(t, old, yaee.OrogenyAndean, 200)
 	freshEnv, freshComposer := stack(t, fresh, AndeanBelt, 3)
 	oldEnv, oldComposer := stack(t, old, AndeanBelt, 3)
-	freshZ := freshComposer.Z(fengine.Point{P: fresh.Positions[0]}, freshEnv)
-	oldZ := oldComposer.Z(fengine.Point{P: old.Positions[0]}, oldEnv)
+	freshZ := freshComposer.Z(query(fresh.Positions[0]), freshEnv)
+	oldZ := oldComposer.Z(query(old.Positions[0]), oldEnv)
 	if !(freshZ > oldZ) {
 		t.Fatalf("fresh belt %v is not above the 200 My old belt %v", freshZ, oldZ)
 	}
@@ -132,8 +137,8 @@ func TestOceanRidgeMasksByCrust(t *testing.T) {
 	}
 	age.Float64s[0] = 0
 	env, composer := stack(t, w, OceanRidge, 5)
-	young := composer.Z(fengine.Point{P: w.Positions[0]}, env)
-	old := composer.Z(fengine.Point{P: w.Positions[1]}, env)
+	young := composer.Z(query(w.Positions[0]), env)
+	old := composer.Z(query(w.Positions[1]), env)
 	if !(young > 0) || !(young > 10*old) {
 		t.Fatalf("young ridge %v is not well above old seafloor %v", young, old)
 	}
@@ -145,7 +150,7 @@ func TestOceanRidgeMasksByCrust(t *testing.T) {
 		landCrust.Uint8s[i] = yaee.CrustContinental
 	}
 	landEnv, landComposer := stack(t, land, OceanRidge, 5)
-	if z := landComposer.Z(fengine.Point{P: land.Positions[0]}, landEnv); z != 0 {
+	if z := landComposer.Z(query(land.Positions[0]), landEnv); z != 0 {
 		t.Fatalf("continental world gave %v, want 0", z)
 	}
 }
@@ -159,12 +164,12 @@ func TestCollisionBeltUsesFootprint(t *testing.T) {
 		},
 	}}
 	env, composer := stack(t, w, CollisionBelt, 9)
-	if z := composer.Z(fengine.Point{P: w.Positions[0]}, env); !(z > 0) {
+	if z := composer.Z(query(w.Positions[0]), env); !(z > 0) {
 		t.Fatalf("collision footprint gave %v, want a rise", z)
 	}
 	// Interpolation at a sample can bleed ~1e-17 of a neighbour, so an
 	// unaffected sample is required to be negligible, not exactly zero.
-	if z := composer.Z(fengine.Point{P: w.Positions[2]}, env); z > 1e-9 {
+	if z := composer.Z(query(w.Positions[2]), env); z > 1e-9 {
 		t.Fatalf("sample without a footprint gave %v, want ~0", z)
 	}
 }
@@ -176,7 +181,7 @@ func TestRiftReliefNeedsDivergence(t *testing.T) {
 	}
 	env, composer := stack(t, w, RiftRelief, 4)
 	for _, p := range w.Positions {
-		if z := composer.Z(fengine.Point{P: p}, env); z != 0 {
+		if z := composer.Z(query(p), env); z != 0 {
 			t.Fatalf("motionless plates gave rift relief %v, want 0", z)
 		}
 	}
@@ -190,7 +195,7 @@ func TestRiftReliefAlongDivergentBoundary(t *testing.T) {
 
 	lowest := 0.0
 	for _, p := range w.Positions {
-		lowest = min(lowest, composer.Z(fengine.Point{P: p}, env))
+		lowest = min(lowest, composer.Z(query(p), env))
 	}
 	if !(lowest < 0) {
 		t.Fatalf("divergent boundary gave no trough: lowest %v", lowest)
@@ -199,7 +204,7 @@ func TestRiftReliefAlongDivergentBoundary(t *testing.T) {
 	// Same seed and parameters give the same profile.
 	_, again := stack(t, w, RiftRelief, 4)
 	for _, p := range w.Positions {
-		if a, b := composer.Z(fengine.Point{P: p}, env), again.Z(fengine.Point{P: p}, env); a != b {
+		if a, b := composer.Z(query(p), env), again.Z(query(p), env); a != b {
 			t.Fatalf("same stack rebuilt gave %v then %v", a, b)
 		}
 	}
@@ -213,7 +218,7 @@ func TestRiftReliefAlongDivergentBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range w.Positions {
-		if z := zero.Z(fengine.Point{P: p}, env); z != 0 {
+		if z := zero.Z(query(p), env); z != 0 {
 			t.Fatalf("zeroed rift relief gave %v, want 0", z)
 		}
 	}
@@ -223,7 +228,7 @@ func TestArcVolcanoesNeedFronts(t *testing.T) {
 	w := tinyWorld(t) // duration 0: no subduction-front snapshots
 	env, composer := stack(t, w, ArcVolcanoes, 6)
 	for _, p := range w.Positions {
-		if z := composer.Z(fengine.Point{P: p}, env); z != 0 {
+		if z := composer.Z(query(p), env); z != 0 {
 			t.Fatalf("no fronts gave volcano relief %v, want 0", z)
 		}
 	}
@@ -237,15 +242,15 @@ func TestArcVolcanoesAlongFront(t *testing.T) {
 		Vertices: []yaee.SubductionFrontVertex{{Position: w.Positions[0]}},
 	}}
 	env, composer := stack(t, w, ArcVolcanoes, 6)
-	if z := composer.Z(fengine.Point{P: w.Positions[0]}, env); !(z > 0) {
+	if z := composer.Z(query(w.Positions[0]), env); !(z > 0) {
 		t.Fatalf("cone at the front gave %v, want a rise", z)
 	}
 	// A cone is local: another sample is far outside its radius.
-	if z := composer.Z(fengine.Point{P: w.Positions[3]}, env); z > 1e-9 {
+	if z := composer.Z(query(w.Positions[3]), env); z > 1e-9 {
 		t.Fatalf("far sample gave %v, want ~0", z)
 	}
 	_, again := stack(t, w, ArcVolcanoes, 6)
-	if a, b := composer.Z(fengine.Point{P: w.Positions[0]}, env), again.Z(fengine.Point{P: w.Positions[0]}, env); a != b {
+	if a, b := composer.Z(query(w.Positions[0]), env), again.Z(query(w.Positions[0]), env); a != b {
 		t.Fatalf("same stack rebuilt gave %v then %v", a, b)
 	}
 }
@@ -267,12 +272,12 @@ func TestIntracratonicBasinMasksContinents(t *testing.T) {
 		t.Fatal("a continental world gave no basin centres")
 	}
 	centre := basins.centres[0]
-	r := composer.Evaluate(fengine.Point{P: centre}, env)
+	r := composer.Evaluate(query(centre), env)
 	if !(r.Z < 0) {
 		t.Fatalf("basin centre gave %v, want a depression", r.Z)
 	}
 	_, again := stack(t, w, IntracratonicBasin, seed)
-	if got := again.Z(fengine.Point{P: centre}, env); got != r.Z {
+	if got := again.Z(query(centre), env); got != r.Z {
 		t.Fatalf("same seed rebuilt gave %v, want %v", got, r.Z)
 	}
 
@@ -282,7 +287,7 @@ func TestIntracratonicBasinMasksContinents(t *testing.T) {
 		oceanCrust.Uint8s[i] = yaee.CrustOceanic
 	}
 	oceanEnv, oceanComposer := stack(t, ocean, IntracratonicBasin, seed)
-	if z := oceanComposer.Z(fengine.Point{P: centre}, oceanEnv); z != 0 {
+	if z := oceanComposer.Z(query(centre), oceanEnv); z != 0 {
 		t.Fatalf("oceanic world gave %v, want 0", z)
 	}
 
@@ -293,7 +298,7 @@ func TestIntracratonicBasinMasksContinents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if z := none.Z(fengine.Point{P: centre}, env); z != 0 {
+	if z := none.Z(query(centre), env); z != 0 {
 		t.Fatalf("zero basins gave %v, want 0", z)
 	}
 }
@@ -305,7 +310,7 @@ func TestTransformFabricNeedsLateralMotion(t *testing.T) {
 	}
 	env, composer := stack(t, w, TransformFabric, 2)
 	for _, p := range w.Positions {
-		if z := composer.Z(fengine.Point{P: p}, env); z != 0 {
+		if z := composer.Z(query(p), env); z != 0 {
 			t.Fatalf("motionless plates gave fabric %v, want 0", z)
 		}
 	}
@@ -318,14 +323,14 @@ func TestTransformFabricAlongLateralBoundary(t *testing.T) {
 	env, composer := stack(t, w, TransformFabric, 2)
 	lowest := 0.0
 	for _, p := range w.Positions {
-		lowest = min(lowest, composer.Z(fengine.Point{P: p}, env))
+		lowest = min(lowest, composer.Z(query(p), env))
 	}
 	if !(lowest < 0) {
 		t.Fatalf("lateral boundary gave no trough: lowest %v", lowest)
 	}
 	_, again := stack(t, w, TransformFabric, 2)
 	for _, p := range w.Positions {
-		if a, b := composer.Z(fengine.Point{P: p}, env), again.Z(fengine.Point{P: p}, env); a != b {
+		if a, b := composer.Z(query(p), env), again.Z(query(p), env); a != b {
 			t.Fatalf("same stack rebuilt gave %v then %v", a, b)
 		}
 	}
@@ -337,7 +342,7 @@ func TestTransformFabricAlongLateralBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range w.Positions {
-		if z := zero.Z(fengine.Point{P: p}, env); z != 0 {
+		if z := zero.Z(query(p), env); z != 0 {
 			t.Fatalf("zeroed fabric gave %v, want 0", z)
 		}
 	}
@@ -369,12 +374,12 @@ func TestFloodBasaltDomes(t *testing.T) {
 	if length := lengthVec(centre); math.Abs(length-1) > 1e-12 {
 		t.Fatalf("province centre is not a unit vector: %v", centre)
 	}
-	z := composer.Z(fengine.Point{P: centre}, env)
+	z := composer.Z(query(centre), env)
 	if !(z > 0) {
 		t.Fatalf("dome centre gave %v, want a rise", z)
 	}
 	_, again := stack(t, w, FloodBasalt, seed)
-	if a, b := z, again.Z(fengine.Point{P: centre}, env); a != b {
+	if a, b := z, again.Z(query(centre), env); a != b {
 		t.Fatalf("same seed rebuilt gave %v then %v", a, b)
 	}
 
@@ -386,8 +391,56 @@ func TestFloodBasaltDomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range w.Positions {
-		if got := none.Z(fengine.Point{P: p}, env); got != 0 {
+		if got := none.Z(query(p), env); got != 0 {
 			t.Fatalf("zero provinces gave %v, want 0", got)
 		}
+	}
+}
+
+// TestFeatureBoundsContainEffect checks that each layer's declared bounding
+// cap contains every sample where the layer has an effect, and that each
+// declares a positive band limit.
+func TestFeatureBoundsContainEffect(t *testing.T) {
+	w := tinyWorld(t)
+	env, err := fengine.NewEnv(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name        string
+		constructor fengine.Constructor
+	}{
+		{AndeanBelt, newOrogenyBelt(yaee.OrogenyAndean)},
+		{HimalayanBelt, newOrogenyBelt(yaee.OrogenyHimalayan)},
+		{OceanRidge, newOceanRidge},
+		{CollisionBelt, newCollisionBelt},
+		{RiftRelief, newRiftRelief},
+		{ArcVolcanoes, newArcVolcanoes},
+		{FloodBasalt, newFloodBasalt},
+		{TransformFabric, newTransformFabric},
+		{IntracratonicBasin, newIntracratonicBasin},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			feature, err := tt.constructor(w, 5, fengine.Params{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			bounds := feature.Bounds()
+			effect := false
+			for _, p := range w.Positions {
+				m := feature.Eval(query(p), env)
+				if m.Influence == 0 && m.DZ == 0 {
+					continue
+				}
+				effect = true
+				if !bounds.Contains(p) {
+					t.Fatalf("effect %+v at %v lies outside the bounds %+v", m, p, bounds)
+				}
+			}
+			if effect && !(feature.ScaleKm() > 0) {
+				t.Errorf("ScaleKm = %v, want a positive wavelength", feature.ScaleKm())
+			}
+		})
 	}
 }

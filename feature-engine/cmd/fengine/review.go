@@ -137,10 +137,15 @@ They are cues, not terrain.</p>
 			continue
 		}
 		info, _ := fengine.Info(layer.Type)
+		mode := layer.Mode
+		if mode == "" {
+			mode = "add"
+		}
 		fmt.Fprintf(&b, `<section class="layer"><h3>%s</h3>
 <p>%s</p>
+<p><b>Stack:</b> weight %g, mode %s. Entries are applied in this order.</p>
 <p><b>What to look for:</b> %s</p>
-`, html.EscapeString(layer.Type), html.EscapeString(info.Summary), html.EscapeString(info.LookFor))
+`, html.EscapeString(layer.Type), html.EscapeString(info.Summary), layer.Weight, html.EscapeString(mode), html.EscapeString(info.LookFor))
 		if info.Term != "" {
 			if info.Link != "" {
 				fmt.Fprintf(&b, "<p><b>Reference:</b> <a href=%q>%s</a> (or search %q)</p>\n",

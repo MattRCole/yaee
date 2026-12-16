@@ -14,7 +14,11 @@
 // as folds of the surface.
 package fengine
 
-import "github.com/maloquacious/yaee"
+import (
+	"math"
+
+	"github.com/maloquacious/yaee"
+)
 
 // Point is a location in a world.
 type Point struct {
@@ -26,6 +30,37 @@ type Point struct {
 	// surface and positive is into the crust. A surface-only feature
 	// ignores it.
 	Depth float64
+}
+
+// Query is a question about one direction at one level of detail.
+type Query struct {
+	Point
+
+	// SpacingKm is the distance between the queried points, in km: the
+	// level of detail. A feature whose shortest wavelength is below twice
+	// this is left out. 0 asks for the finest detail the stack has.
+	SpacingKm float64
+}
+
+// Cap is a spherical cap: the directions within Radius radians of Center.
+// Radius Pi is the whole sphere. A zero cap contains nothing.
+type Cap struct {
+	// Center is a unit direction; it is ignored when Radius is Pi.
+	Center [3]float64
+
+	// Radius is the angular radius in radians, from 0 to Pi.
+	Radius float64
+}
+
+// WholeSphere returns a cap that contains every direction.
+func WholeSphere() Cap { return Cap{Radius: math.Pi} }
+
+// Contains reports whether p, a unit direction, lies in the cap.
+func (c Cap) Contains(p [3]float64) bool {
+	if c.Radius >= math.Pi {
+		return true
+	}
+	return c.Center[0]*p[0]+c.Center[1]*p[1]+c.Center[2]*p[2] >= math.Cos(c.Radius)
 }
 
 // Modifier is one feature's contribution at a point.
@@ -43,9 +78,19 @@ type Feature interface {
 	// Name is the registered type name, such as "andean_belt".
 	Name() string
 
-	// Eval returns the feature's height modifier at p. It must not change
-	// env or any state the feature keeps between calls.
-	Eval(p Point, env *Env) Modifier
+	// Eval returns the feature's height modifier at q. It applies its own
+	// band limit, from q.SpacingKm, before any non-linear step. It must not
+	// change env or any state the feature keeps between calls.
+	Eval(q Query, env *Env) Modifier
+
+	// ScaleKm is the shortest wavelength, in km, of the feature's principal
+	// shape. 0 means it has no band limit. The composer drops the feature
+	// when ScaleKm is below twice the query spacing. Detail finer than the
+	// principal shape, such as noise octaves, is banded inside Eval.
+	ScaleKm() float64
+
+	// Bounds is a cap outside which the feature's Influence is 0.
+	Bounds() Cap
 }
 
 // Env is the shared, read-only context of one world.

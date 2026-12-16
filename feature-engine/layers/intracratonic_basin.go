@@ -49,6 +49,7 @@ func init() {
 
 // intracratonicBasin sinks a few broad bowls.
 type intracratonicBasin struct {
+	extent
 	centres     [][3]float64
 	radii       []float64 // km
 	depths      []float64 // km
@@ -94,13 +95,18 @@ func newIntracratonicBasin(world *yaee.World, seed uint64, params fengine.Params
 		layer.centres = basinCentres(seed, count, layer.crust, coast, world.Positions,
 			layer.radii, 2*maxRadius/world.Config.Radius)
 	}
+	layer.extent = extent{
+		scaleKm: min(2*rimWidth, 2*layer.featureSize),
+		bounds:  capOfCentres(layer.centres, maxRadius/world.Config.Radius, marginRadians(world)),
+	}
 	return layer, nil
 }
 
 // basinCentres returns count deterministic continental sample positions for
 // seed, at least minAngle radians apart and at least each basin's radius from
-// the nearest coast. The margin relaxes deterministically if no such sample
-// fits. It returns none when the world has no continental sample.
+// the nearest coast. The margin and the separation relax deterministically if
+// no such sample fits, and are dropped after a bounded number of attempts. It
+// returns none when the world has no continental sample.
 func basinCentres(seed uint64, count int, crust []uint8, coast []float64, positions [][3]float64, radii []float64, minAngle float64) [][3]float64 {
 	if count == 0 || len(crust) == 0 {
 		return nil
@@ -115,7 +121,7 @@ func basinCentres(seed uint64, count int, crust []uint8, coast []float64, positi
 		return nil
 	}
 	centres := make([][3]float64, 0, count)
-	attempt := 0
+	attempt, marginSpent, angleSpent := 0, 0, 0
 	margin := 1.0
 	for len(centres) < count {
 		u := hash01(seed, int64(attempt), 6, 0)
@@ -123,7 +129,7 @@ func basinCentres(seed uint64, count int, crust []uint8, coast []float64, positi
 		at := land[min(len(land)-1, int(u*float64(len(land))))]
 		if coast != nil && coast[at] < radii[len(centres)]*margin {
 			if attempt > 20*count {
-				margin *= 0.8
+				margin = relax(margin, &marginSpent)
 				attempt = 0
 			}
 			continue
@@ -138,7 +144,7 @@ func basinCentres(seed uint64, count int, crust []uint8, coast []float64, positi
 		}
 		if !far {
 			if attempt > 20*count {
-				minAngle *= 0.8
+				minAngle = relax(minAngle, &angleSpent)
 				attempt = 0
 			}
 			continue
@@ -193,7 +199,7 @@ func coastDistances(world *yaee.World, crust []uint8) []float64 {
 func (i *intracratonicBasin) Name() string { return IntracratonicBasin }
 
 // Eval returns the bowl and rim at p, limited to continental crust.
-func (i *intracratonicBasin) Eval(p fengine.Point, env *fengine.Env) fengine.Modifier {
+func (i *intracratonicBasin) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	corners, weights := env.SampleWeights(p.P)
 	land := 1.0
 	if i.crust != nil {
@@ -226,6 +232,6 @@ func (i *intracratonicBasin) Eval(p fengine.Point, env *fengine.Env) fengine.Mod
 	if !(best > 0) {
 		return fengine.Modifier{}
 	}
-	dz *= (1 + i.roughness*i.noise.at(p.P, radius, i.featureSize)) * land
+	dz *= (1 + i.roughness*i.noise.at(p.P, radius, i.featureSize, p.SpacingKm)) * land
 	return fengine.Modifier{DZ: dz, Influence: best * land}
 }
