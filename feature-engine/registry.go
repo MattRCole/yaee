@@ -18,21 +18,22 @@ type Params map[string]float64
 // configuration file can list, tune, disable, and reorder layers.
 type Layer struct {
 	// Type is the registered feature type name.
-	Type string
+	Type string `json:"type"`
 
-	// Enabled includes the layer in the stack when true.
-	Enabled bool
+	// Enabled includes the layer in the stack when true. A stack file must
+	// state it: an omitted member is false.
+	Enabled bool `json:"enabled"`
 
 	// Weight multiplies the feature's height modifier. 1 is the normal
 	// value; 0 contributes nothing and a negative value subtracts.
-	Weight float64
+	Weight float64 `json:"weight"`
 
 	// Seed selects the feature's random detail. The same seed and world
 	// give the same output.
-	Seed uint64
+	Seed uint64 `json:"seed"`
 
 	// Params are the feature's tuning values.
-	Params Params
+	Params Params `json:"params,omitempty"`
 }
 
 // Constructor builds one feature for one world. It reads whatever it needs
@@ -64,6 +65,45 @@ func Types() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// ParamSpec describes one tunable parameter of a feature type, for review
+// tooling and documentation.
+type ParamSpec struct {
+	Name    string  // the key in Params
+	Default float64 // the value used when Params omits it
+	Min     float64 // suggested slider minimum
+	Max     float64 // suggested slider maximum
+	Doc     string  // one line: unit and meaning
+}
+
+// FeatureInfo describes a feature type: what it models, what a reviewer
+// should look for, and its parameters.
+type FeatureInfo struct {
+	Summary string      // what the feature does
+	LookFor string      // what a reviewer should see when it works
+	Term    string      // a search term for the real-world feature
+	Link    string      // an optional reference URL
+	Params  []ParamSpec // tunable parameters
+}
+
+var infos = make(map[string]FeatureInfo)
+
+// Describe records review metadata for a registered feature type. A layer
+// package calls it from init, after Register. It panics for an unregistered
+// type, which is a programming error in the layer package.
+func Describe(name string, info FeatureInfo) {
+	if _, ok := registry[name]; !ok {
+		panic("fengine: Describe of unregistered feature type: " + name)
+	}
+	infos[name] = info
+}
+
+// Info returns the review metadata of a feature type. ok is false when the
+// type has none.
+func Info(name string) (info FeatureInfo, ok bool) {
+	info, ok = infos[name]
+	return info, ok
 }
 
 // Build constructs the enabled layers as one Composer, keeping their order.

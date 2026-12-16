@@ -20,7 +20,23 @@ import (
 // nothing. A max_age_my of 0 keeps full strength at any age.
 const AndeanBelt = "andean_belt"
 
-func init() { fengine.Register(AndeanBelt, newAndeanBelt) }
+func init() {
+	fengine.Register(AndeanBelt, newAndeanBelt)
+	fengine.Describe(AndeanBelt, fengine.FeatureInfo{
+		Summary: "Raises a noisy ridge over continental crust whose last mountain building was " +
+			"Andean, meaning an oceanic plate subducted beneath it. The ridge fades as the orogeny ages.",
+		LookFor: "Elongated belts along convergent margins rather than round blobs; strongest on young " +
+			"Andean margins; broken, irregular texture from the noise rather than a perfectly smooth dome.",
+		Term: "Andean orogeny",
+		Link: "https://en.wikipedia.org/wiki/Andean_orogeny",
+		Params: []fengine.ParamSpec{
+			{Name: "amplitude_km", Default: 2, Min: 0, Max: 8, Doc: "km; peak rise where the mask is 1"},
+			{Name: "roughness", Default: 0.35, Min: 0, Max: 1, Doc: "share of the amplitude the noise may add or remove"},
+			{Name: "feature_size_km", Default: 800, Min: 100, Max: 5000, Doc: "km; approximate size of the noise features"},
+			{Name: "max_age_my", Default: 200, Min: 0, Max: 500, Doc: "My; orogeny age at which the belt has faded to nothing, 0 to never fade"},
+		},
+	})
+}
 
 // andeanBelt raises the surface where YAEE's last orogeny was Andean.
 type andeanBelt struct {

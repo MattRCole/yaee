@@ -6,16 +6,16 @@
 //
 //	fengine layers
 //	fengine eval -in world.yaee -lat 10 -lon 20 [-depth 0]
-//	fengine render -in world.yaee -out features.png [-width 2048 -height 1024]
+//	fengine render -in world.yaee -out features.png [-split]
+//	fengine stats -in world.yaee
+//	fengine diff -in world.yaee -a stack-a.json -b stack-b.json -out diff.png
+//
+// Every command that builds a stack accepts -stack, -param, -weight, and
+// -disable.
 package main
 
 import (
-	"encoding/json"
-	"flag"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
 	"math"
 	"os"
 
@@ -35,9 +35,15 @@ func main() {
 			fmt.Println(name)
 		}
 	case "eval":
-		eval(os.Args[2:])
+		evalCommand(os.Args[2:])
 	case "render":
-		render(os.Args[2:])
+		renderCommand(os.Args[2:])
+	case "stats":
+		statsCommand(os.Args[2:])
+	case "diff":
+		diffCommand(os.Args[2:])
+	case "review":
+		reviewCommand(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -53,22 +59,24 @@ func usage() {
 Usage:
   fengine layers
   fengine eval -in world.yaee -lat 10 -lon 20 [-depth 0]
-  fengine render -in world.yaee -out features.png [-width 2048 -height 1024]
+  fengine render -in world.yaee -out features.png [-split]
+  fengine stats -in world.yaee
+  fengine diff -in world.yaee -a stack-a.json -b stack-b.json -out diff.png
+  fengine review -in world.yaee -out review.html
 
 layers lists the registered feature types. eval prints the composed height
-modifier at one latitude and longitude as JSON. render draws the modifier as
-an equirectangular image: warm colours raise, cool colours lower.
-`)
-}
+modifier at one latitude and longitude as JSON. render draws the modifier as an
+equirectangular image: warm colours raise, cool colours lower. With -split it
+also writes one image per layer. stats prints per-layer coverage and strength.
+diff draws the change from stack A to stack B. review writes a self-contained
+HTML page with context maps, intensity sweeps, globe views, and stats.
 
-// defaultStack is the layer stack used until configurations are read from files.
-func defaultStack(world *yaee.World) []fengine.Layer {
-	return []fengine.Layer{{
-		Type:    "andean_belt",
-		Enabled: true,
-		Weight:  1,
-		Seed:    world.Config.Seed,
-	}}
+Every command that builds a stack accepts:
+  -stack file.json    layer stack to use instead of the built-in default
+  -param type.name=v  set one layer parameter (repeatable)
+  -weight type=v      set one layer weight (repeatable)
+  -disable type       leave one layer out (repeatable)
+`)
 }
 
 func loadWorld(path string) *yaee.World {
@@ -84,101 +92,12 @@ func loadWorld(path string) *yaee.World {
 	return w
 }
 
-func loadComposer(path string) (*yaee.World, *fengine.Env, *fengine.Composer) {
-	w := loadWorld(path)
+func loadEnv(w *yaee.World) *fengine.Env {
 	env, err := fengine.NewEnv(w)
 	if err != nil {
 		fail(err)
 	}
-	composer, err := fengine.Build(w, defaultStack(w))
-	if err != nil {
-		fail(err)
-	}
-	return w, env, composer
-}
-
-func eval(args []string) {
-	fs := flag.NewFlagSet("eval", flag.ExitOnError)
-	in := fs.String("in", "", "world datafile to read (required)")
-	lat := fs.Float64("lat", 0, "latitude in degrees, north positive")
-	lon := fs.Float64("lon", 0, "longitude in degrees, east positive")
-	depth := fs.Float64("depth", 0, "depth below the surface in km")
-	_ = fs.Parse(args)
-	if *in == "" {
-		fail(fmt.Errorf("eval needs -in"))
-	}
-	_, env, composer := loadComposer(*in)
-	p := fengine.Point{P: direction(*lat, *lon), Depth: *depth}
-	result := composer.Evaluate(p, env)
-
-	type contribution struct {
-		Feature   string  `json:"feature"`
-		Weight    float64 `json:"weight"`
-		DZKm      float64 `json:"dz_km"`
-		Influence float64 `json:"influence"`
-	}
-	out := struct {
-		Latitude      float64        `json:"latitude_deg"`
-		Longitude     float64        `json:"longitude_deg"`
-		DepthKm       float64        `json:"depth_km"`
-		ZKm           float64        `json:"z_km"`
-		Contributions []contribution `json:"contributions"`
-	}{Latitude: *lat, Longitude: *lon, DepthKm: *depth, ZKm: result.Z}
-	for _, c := range result.Contributions {
-		out.Contributions = append(out.Contributions, contribution{
-			Feature: c.Feature, Weight: c.Weight, DZKm: c.DZ, Influence: c.Influence,
-		})
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(out); err != nil {
-		fail(err)
-	}
-}
-
-func render(args []string) {
-	fs := flag.NewFlagSet("render", flag.ExitOnError)
-	in := fs.String("in", "", "world datafile to read (required)")
-	out := fs.String("out", "", "PNG file to write (required)")
-	width := fs.Int("width", 2048, "image width in pixels")
-	height := fs.Int("height", 1024, "image height in pixels")
-	_ = fs.Parse(args)
-	if *in == "" || *out == "" {
-		fail(fmt.Errorf("render needs -in and -out"))
-	}
-	if *width < 2 || *height < 2 {
-		fail(fmt.Errorf("width and height must be at least 2"))
-	}
-	_, env, composer := loadComposer(*in)
-
-	values := make([]float64, *width**height)
-	peak := 0.0
-	for y := range *height {
-		lat := 90 - (float64(y)+0.5)*180/float64(*height)
-		for x := range *width {
-			lon := -180 + (float64(x)+0.5)*360/float64(*width)
-			v := composer.Z(fengine.Point{P: direction(lat, lon)}, env)
-			values[y**width+x] = v
-			peak = max(peak, math.Abs(v))
-		}
-	}
-	if peak == 0 {
-		peak = 1
-	}
-	img := image.NewRGBA(image.Rect(0, 0, *width, *height))
-	for y := range *height {
-		for x := range *width {
-			img.SetRGBA(x, y, ramp(values[y**width+x], peak))
-		}
-	}
-	f, err := os.Create(*out)
-	if err != nil {
-		fail(err)
-	}
-	defer f.Close()
-	if err := png.Encode(f, img); err != nil {
-		fail(err)
-	}
+	return env
 }
 
 // direction returns the unit vector at the latitude and longitude, in degrees:
@@ -189,21 +108,14 @@ func direction(lat, lon float64) [3]float64 {
 	return [3]float64{c * math.Cos(lambda), c * math.Sin(lambda), math.Sin(phi)}
 }
 
-// ramp maps a value in [-peak, peak] to a colour: warm for raising features,
-// cool for lowering ones, nearly black at zero.
-func ramp(v, peak float64) color.RGBA {
-	t := math.Min(1, math.Abs(v)/peak)
-	blend := func(a, b color.RGBA) color.RGBA {
-		mix := func(x, y uint8) uint8 { return uint8(float64(x) + (float64(y)-float64(x))*t) }
-		return color.RGBA{mix(a.R, b.R), mix(a.G, b.G), mix(a.B, b.B), 255}
-	}
-	if v > 0 {
-		return blend(color.RGBA{40, 24, 12, 255}, color.RGBA{235, 175, 95, 255})
-	}
-	if v < 0 {
-		return blend(color.RGBA{10, 20, 45, 255}, color.RGBA{90, 170, 235, 255})
-	}
-	return color.RGBA{8, 8, 10, 255}
+// multiFlag collects the values of a repeated flag.
+type multiFlag []string
+
+func (m *multiFlag) String() string { return fmt.Sprint([]string(*m)) }
+
+func (m *multiFlag) Set(value string) error {
+	*m = append(*m, value)
+	return nil
 }
 
 func fail(err error) {

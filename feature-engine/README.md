@@ -55,22 +55,52 @@ cd feature-engine
 go run ./cmd/fengine layers
 go run ./cmd/fengine eval -in ../tmp/world.yaee -lat 10 -lon 20
 go run ./cmd/fengine render -in ../tmp/world.yaee -out ../tmp/features.png
+go run ./cmd/fengine stats -in ../tmp/world.yaee
+go run ./cmd/fengine review -in ../tmp/world.yaee -out ../tmp/review.html
 ```
 
 `eval` prints JSON: the total height modifier and one contribution per feature
 that had an effect. `render` draws the modifier as an equirectangular PNG,
-warm colours raising and cool colours lowering.
+warm colours raising and cool colours lowering; `-split` also writes one image
+per layer. `stats` prints per-layer coverage, strength, and share. `diff` takes
+two stack files (`-a`, `-b`) and draws the change.
+
+`review` writes a self-contained HTML page for a person: context maps (crust,
+plates, orogeny, events), the composite map, orthographic globe views, and for
+each layer an intensity sweep with a slider. The slider swaps pre-rendered
+images (×0.5, ×1, ×2, ×4, ×8), and a checkbox shows each variant alone or
+combined with every other layer. Each layer section states what to look for and
+a reference term, with its parameter table and stats.
+
+## Stacks
+
+A stack is a JSON array of layers. `-stack` reads one; `-param`,
+`-weight`, and `-disable` change it on the command line.
+
+```json
+[
+  {"type": "andean_belt", "enabled": true, "weight": 1, "seed": 42,
+   "params": {"amplitude_km": 2, "roughness": 0.35}}
+]
+```
+
+`enabled` must be stated: an omitted member is false. A layer's `params` are
+merged into its defaults by the feature.
 
 ## Adding a layer
 
 1. Add a file under `layers/` with a constructor:
    `func newFeature(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error)`.
 2. Register it in `init` with `fengine.Register("feature_name", newFeature)`.
-3. Read tunable numbers from `params` with defaults, and document them on the
+3. Describe it in the same `init` with `fengine.Describe`: a summary, what a
+   reviewer should look for, a reference term and optional link, and the
+   parameter specs (`ParamSpec`: name, default, suggested range, meaning) that
+   the review page shows.
+4. Read tunable numbers from `params` with defaults, and document them on the
    type constant.
-4. Mask using world context (tectonic settings, stable IDs, event records,
+5. Mask using world context (tectonic settings, stable IDs, event records,
    material cohorts), never the sign of elevation alone.
-5. Test that the mask selects, that the feature is deterministic, and that a
+6. Test that the mask selects, that the feature is deterministic, and that a
    zero mask gives a zero modifier.
 
 Masks and parameters belong to the feature; the composer only sums weighted
