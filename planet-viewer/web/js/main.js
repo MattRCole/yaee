@@ -95,10 +95,16 @@ async function start() {
   }
 
   let colorMix = 1;
+  let exaggeration = EXAGGERATION;
   const ui = initUI({
     onModeChange: mode => { camera.setMode(mode); requestDraw(); },
     onReset: () => { camera.reset(); requestDraw(); },
-    onColorMix: value => { colorMix = value; requestDraw(); }
+    onColorMix: value => { colorMix = value; requestDraw(); },
+    onExaggeration: value => {
+      exaggeration = value;
+      camera.exaggeration = value;
+      requestDraw();
+    }
   });
   const manager = new TileManager(gl, program, {
     meta, mock, n, onUpdate: requestDraw
@@ -240,7 +246,7 @@ async function start() {
 
     gl.uniformMatrix4fv(uniforms.uOrbitMvp, false, frame.orbitMvp);
     gl.uniformMatrix4fv(uniforms.uLocalMvp, false, frame.localMvp);
-    gl.uniform1f(uniforms.uExaggeration, EXAGGERATION);
+    gl.uniform1f(uniforms.uExaggeration, exaggeration);
     gl.uniform1f(uniforms.uRadiusKm, meta.radius_km || 6370);
     gl.uniform1f(uniforms.uLocalBlend, frame.localBlend);
     gl.uniform3fv(uniforms.uFocus, frame.frame.focus);

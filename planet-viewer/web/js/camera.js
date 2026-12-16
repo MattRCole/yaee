@@ -25,8 +25,10 @@ function defaultPose() {
   };
 }
 
-function minimumAltitudeKm() {
-  return Math.max(1, MAX_ELEVATION_KM * EXAGGERATION + 1);
+// minimumAltitudeKm keeps the eye above the tallest terrain, which the
+// exaggeration scales.
+function minimumAltitudeKm(exaggeration) {
+  return Math.max(1, MAX_ELEVATION_KM * exaggeration + 1);
 }
 
 function clampOrbitFocus(focus) {
@@ -146,6 +148,8 @@ export function pickPosition(frame, ndcX, ndcY) {
 export class Camera {
   constructor(radiusKm = DEFAULT_RADIUS_KM) {
     this.radiusKm = radiusKm;
+    // exaggeration scales the drawn relief; main.js changes it from a slider.
+    this.exaggeration = EXAGGERATION;
     this.pose = defaultPose();
     this.mode = "orbit";
     this.blend = 0;
@@ -190,7 +194,7 @@ export class Camera {
     const speed = shiftKey ? 5 : 1;
     this.pose.altitudeKm = clamp(
       this.pose.altitudeKm * Math.exp(deltaY * 0.001 * speed),
-      minimumAltitudeKm(),
+      minimumAltitudeKm(this.exaggeration),
       19 * this.radiusKm
     );
     this.updateAutomaticMode();
@@ -200,7 +204,7 @@ export class Camera {
     const speed = shiftKey ? 5 : 1;
     this.pose.altitudeKm = clamp(
       this.pose.altitudeKm * Math.exp(direction * 0.35 * deltaSeconds * speed),
-      minimumAltitudeKm(),
+      minimumAltitudeKm(this.exaggeration),
       19 * this.radiusKm
     );
     this.updateAutomaticMode();
