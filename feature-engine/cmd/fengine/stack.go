@@ -22,6 +22,7 @@ func defaultStack(w *yaee.World) []fengine.Layer {
 		{Type: "himalayan_belt", Enabled: true, Weight: 1, Seed: seed + 1},
 		{Type: "ocean_ridge", Enabled: true, Weight: 1, Seed: seed + 2},
 		{Type: "collision_belt", Enabled: true, Weight: 1, Seed: seed + 3},
+		{Type: "rift_relief", Enabled: true, Weight: 1, Seed: seed + 4},
 	}
 }
 

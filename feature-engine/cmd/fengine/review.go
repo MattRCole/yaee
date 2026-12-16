@@ -102,6 +102,7 @@ These are procedural candidates from a YAEE world, not geological evidence.</p>
 
 	cw, ch := max(64, width/2), max(32, height/2)
 	crustURI := dataURI(crustMap(w, env, cw, ch))
+	plateURI := dataURI(plateMap(w, env, cw, ch))
 	fmt.Fprintf(&b, `<h2>Context maps</h2>
 <p class="note">These show YAEE's model state so you can judge whether a feature sits somewhere plausible.
 They are cues, not terrain.</p>
@@ -113,7 +114,7 @@ They are cues, not terrain.</p>
 </div>
 `,
 		crustURI,
-		dataURI(plateMap(w, env, cw, ch)),
+		plateURI,
 		dataURI(orogenyMap(w, env, cw, ch)),
 		dataURI(eventsMap(w, cw, ch)))
 
@@ -178,7 +179,7 @@ They are cues, not terrain.</p>
 				contextPeak = max(contextPeak, math.Abs(contextBase[i]+(mult-1)*v))
 			}
 		}
-		fmt.Fprintf(&b, `<p class="note">The sweep is at %d × %d, half the main map. Slider: this layer alone at different intensities; checkbox: the same change combined with every other layer. Fade the continent overlay to see where the feature sits.</p>
+		fmt.Fprintf(&b, `<p class="note">The sweep is at %d × %d, half the main map. Slider: this layer alone at different intensities; checkbox: the same change combined with every other layer. Fade the continent or plate overlay to see where the feature sits.</p>
 <div class="viewer"><div class="sweep" id="sweep-%s">`, sw, sh, layer.Type)
 		for j, mult := range sweepMultipliers {
 			style := "display:none"
@@ -200,14 +201,17 @@ They are cues, not terrain.</p>
 			fmt.Fprintf(&b, `<img src="%s" data-mode="context" data-index="%d" data-mult="%g" style="display:none">`,
 				dataURI(valuesImageWithPeak(context, sw, sh, contextPeak)), j, mult)
 		}
-		fmt.Fprintf(&b, `</div><img class="overlay" id="overlay-%s" src="%s" alt="continent overlay"></div>
-`, layer.Type, crustURI)
+		fmt.Fprintf(&b, `</div>
+<img class="overlay" id="overlay-%s" src="%s" alt="continent overlay">
+<img class="overlay" id="overlay-plates-%s" src="%s" alt="plate overlay"></div>
+`, layer.Type, crustURI, layer.Type, plateURI)
 		fmt.Fprintf(&b, `<input type="range" id="slider-%s" min="0" max="%d" value="1" oninput="showSweep('%s')">
 <label><input type="checkbox" id="mode-%s" onchange="showSweep('%s')"> show combined with all other layers</label>
 <label>continent overlay: <input type="range" min="0" max="100" value="0" oninput="document.getElementById('overlay-%s').style.opacity = this.value / 100"></label>
+<label>plate overlay: <input type="range" min="0" max="100" value="0" oninput="document.getElementById('overlay-plates-%s').style.opacity = this.value / 100"></label>
 <p>Intensity: <span id="mult-%s">×1</span>, <span id="mode-label-%s">alone</span>. The slider swaps pre-rendered images.</p>
 </section>
-`, layer.Type, len(sweepMultipliers)-1, layer.Type, layer.Type, layer.Type, layer.Type, layer.Type, layer.Type)
+`, layer.Type, len(sweepMultipliers)-1, layer.Type, layer.Type, layer.Type, layer.Type, layer.Type, layer.Type, layer.Type)
 	}
 
 	b.WriteString(`<h2>Stats over the native samples</h2>

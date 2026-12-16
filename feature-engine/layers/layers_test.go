@@ -59,7 +59,7 @@ func stack(t *testing.T, w *yaee.World, typ string, seed uint64) (*fengine.Env, 
 }
 
 func TestFeatureTypesAreRegistered(t *testing.T) {
-	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt} {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief} {
 		if !slices.Contains(fengine.Types(), typ) {
 			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
 		}
@@ -165,5 +165,55 @@ func TestCollisionBeltUsesFootprint(t *testing.T) {
 	// unaffected sample is required to be negligible, not exactly zero.
 	if z := composer.Z(fengine.Point{P: w.Positions[2]}, env); z > 1e-9 {
 		t.Fatalf("sample without a footprint gave %v, want ~0", z)
+	}
+}
+
+func TestRiftReliefNeedsDivergence(t *testing.T) {
+	w := tinyWorld(t)
+	for i := range w.PlateMotions {
+		w.PlateMotions[i].AngularSpeed = 0
+	}
+	env, composer := stack(t, w, RiftRelief, 4)
+	for _, p := range w.Positions {
+		if z := composer.Z(fengine.Point{P: p}, env); z != 0 {
+			t.Fatalf("motionless plates gave rift relief %v, want 0", z)
+		}
+	}
+}
+
+func TestRiftReliefAlongDivergentBoundary(t *testing.T) {
+	w := tinyWorld(t)
+	w.PlateMotions[0] = yaee.PlateMotion{Axis: [3]float64{0, 0, 1}}
+	w.PlateMotions[1] = yaee.PlateMotion{Axis: [3]float64{0, 0, 1}, AngularSpeed: 0.01}
+	env, composer := stack(t, w, RiftRelief, 4)
+
+	lowest := 0.0
+	for _, p := range w.Positions {
+		lowest = min(lowest, composer.Z(fengine.Point{P: p}, env))
+	}
+	if !(lowest < 0) {
+		t.Fatalf("divergent boundary gave no trough: lowest %v", lowest)
+	}
+
+	// Same seed and parameters give the same profile.
+	_, again := stack(t, w, RiftRelief, 4)
+	for _, p := range w.Positions {
+		if a, b := composer.Z(fengine.Point{P: p}, env), again.Z(fengine.Point{P: p}, env); a != b {
+			t.Fatalf("same stack rebuilt gave %v then %v", a, b)
+		}
+	}
+
+	// With both relief components at zero the layer changes nothing.
+	zero, err := fengine.Build(w, []fengine.Layer{{
+		Type: RiftRelief, Enabled: true, Weight: 1, Seed: 4,
+		Params: fengine.Params{"valley_depth_km": 0, "shoulder_height_km": 0},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range w.Positions {
+		if z := zero.Z(fengine.Point{P: p}, env); z != 0 {
+			t.Fatalf("zeroed rift relief gave %v, want 0", z)
+		}
 	}
 }
