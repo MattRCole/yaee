@@ -50,6 +50,30 @@ returns JSON:
 
     {"radius_km": 6370, "max_level": 9, "default_n": 64, "max_n": 256}
 
+    GET /facts?lat={lat}&lon={lon}
+
+returns JSON: the facts whose region covers the point, nearest region centre
+first, at most 20, as an empty list when none does:
+
+    [
+      {
+        "id": "andean_belt#123456",
+        "feature": "andean_belt",
+        "lat": -12.3, "lon": 45.6,
+        "radius_km": 812.4,
+        "area_km2": 1234567,
+        "dz_min_km": 0.02, "dz_max_km": 1.8, "dz_mean_km": 0.7,
+        "influence_max": 0.95
+      }
+    ]
+
+A fact is one connected region of one layer's influence, found on the world's
+samples. `id` is derived from its content and is stable across runs of the same
+artifact; `lat` and `lon` are its centre; `radius_km` bounds the region;
+`area_km2` is its area; the `dz_*_km` members are the range and mean of its
+height modifier, and `influence_max` is its strongest mask. A malformed `lat`
+or `lon` is `400`.
+
 ## Tile bytes
 
 Little endian.

@@ -88,9 +88,14 @@ func run(args []string) error {
 type server struct {
 	env      *fengine.Env
 	composer *fengine.Composer
-	radius   float64 // sphere radius at sea level, in km
-	maxLevel int
-	defaultN int
+	stack    []fengine.Layer
+	facts    []fact
+	// regionMaps holds, per enabled layer, the fact of each sample or -1.
+	// It makes a point query exact where a bounding cap would be loose.
+	regionMaps [][]int32
+	radius     float64 // sphere radius at sea level, in km
+	maxLevel   int
+	defaultN   int
 }
 
 // newServer reads the world out of a packed artifact and builds the shared
@@ -112,13 +117,19 @@ func newServer(artifact fengine.Artifact, maxLevel, defaultN int) (*server, erro
 	if err != nil {
 		return nil, fmt.Errorf("build layer stack: %w", err)
 	}
-	return &server{
+	s := &server{
 		env:      env,
 		composer: composer,
+		stack:    artifact.Stack,
 		radius:   world.Config.Radius,
 		maxLevel: maxLevel,
 		defaultN: defaultN,
-	}, nil
+	}
+	if err := s.extractFacts(); err != nil {
+		return nil, fmt.Errorf("extract facts: %w", err)
+	}
+	log.Printf("%d facts from %d layers", len(s.facts), len(artifact.Stack))
+	return s, nil
 }
 
 // routes returns the HTTP handler: the tile and metadata endpoints, and the
@@ -128,6 +139,7 @@ func (s *server) routes(web string) http.Handler {
 	mux.HandleFunc("/tile", s.handleTile)
 	mux.HandleFunc("/tile/", s.handleTile)
 	mux.HandleFunc("/meta", s.handleMeta)
+	mux.HandleFunc("/facts", s.handleFacts)
 	mux.Handle("/", http.FileServer(http.Dir(web)))
 	return mux
 }

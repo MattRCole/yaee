@@ -23,6 +23,12 @@ import (
 // tile's heights carry a non-zero modifier.
 func testServer(t *testing.T) *server {
 	t.Helper()
+	return testServerWith(t, []fengine.Layer{{Type: "ocean_ridge", Enabled: true, Weight: 1, Seed: 5}})
+}
+
+// testServerWith is testServer with a chosen layer stack.
+func testServerWith(t *testing.T, layers []fengine.Layer) *server {
+	t.Helper()
 	cfg := yaee.DefaultConfig()
 	cfg.SampleSpacing = 10000
 	cfg.Duration = 0
@@ -60,7 +66,7 @@ func testServer(t *testing.T) *server {
 	}
 	artifact := fengine.Artifact{
 		World: datafile.Bytes(),
-		Stack: []fengine.Layer{{Type: "ocean_ridge", Enabled: true, Weight: 1, Seed: 5}},
+		Stack: layers,
 	}
 	packed, err := artifact.Encode()
 	if err != nil {
