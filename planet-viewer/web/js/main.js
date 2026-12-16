@@ -13,7 +13,7 @@ const MOCK_META = { radius_km: 6370, max_level: 5, default_n: 64, max_n: 256 };
 const SHIFT_SPEED = 5;
 const UNIFORM_NAMES = [
   "uOrbitMvp", "uLocalMvp", "uExaggeration", "uRadiusKm", "uLocalBlend", "uFocus",
-  "uEast", "uNorth", "uLocalLimit", "uTerrainShading", "uCavity", "uKeyLight"
+  "uEast", "uNorth", "uLocalLimit", "uTerrainShading", "uCavity", "uColorMix", "uKeyLight"
 ];
 
 async function fetchMeta() {
@@ -89,9 +89,11 @@ async function start() {
     if (!drawPending) drawPending = requestAnimationFrame(draw);
   }
 
+  let colorMix = 1;
   const ui = initUI({
     onModeChange: mode => { camera.setMode(mode); requestDraw(); },
-    onReset: () => { camera.reset(); requestDraw(); }
+    onReset: () => { camera.reset(); requestDraw(); },
+    onColorMix: value => { colorMix = value; requestDraw(); }
   });
   const manager = new TileManager(gl, program, {
     meta, mock, n, onUpdate: requestDraw
@@ -224,6 +226,7 @@ async function start() {
     gl.uniform1f(uniforms.uLocalLimit, radians(35));
     gl.uniform1f(uniforms.uTerrainShading, 1.0);
     gl.uniform1f(uniforms.uCavity, 1.0);
+    gl.uniform1f(uniforms.uColorMix, colorMix);
     gl.uniform3fv(uniforms.uKeyLight, frame.keyLight);
 
     for (const node of manager.leaves) {

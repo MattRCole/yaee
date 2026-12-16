@@ -50,12 +50,15 @@ uniform float uLocalBlend;
 uniform float uLocalLimit;
 uniform float uTerrainShading;
 uniform float uCavity;
+uniform float uColorMix;
 uniform vec3 uKeyLight;
 out vec4 outColor;
 ${elevationColorGLSL()}
 void main() {
   if (uLocalBlend > 0.5 && vAngularDistance > uLocalLimit) discard;
-  vec3 color = elevationColor(vHeight);
+  // uColorMix fades the hypsometric ramp out to neutral grey, so shape and
+  // shading can be inspected without the colour.
+  vec3 color = mix(vec3(0.8), elevationColor(vHeight), uColorMix);
   vec3 radial = normalize(vNormal);
   vec3 terrainNormal = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
   if (dot(terrainNormal, radial) < 0.0) terrainNormal = -terrainNormal;

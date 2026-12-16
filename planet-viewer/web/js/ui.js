@@ -14,11 +14,13 @@ const LEGEND_TICKS = [
   [8, "8"]
 ];
 
-export function initUI({ onModeChange, onReset }) {
+export function initUI({ onModeChange, onReset, onColorMix }) {
   const modeButtons = {
     orbit: document.getElementById("mode-orbit"),
     local: document.getElementById("mode-local")
   };
+  const colorMix = document.getElementById("colorMix");
+  colorMix.addEventListener("input", () => onColorMix(Number(colorMix.value)));
   const status = document.getElementById("status");
   const cameraState = document.getElementById("cameraState");
   const legend = document.getElementById("legend");
