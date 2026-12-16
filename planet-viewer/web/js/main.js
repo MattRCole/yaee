@@ -7,6 +7,7 @@ import { TileManager, mockHeight } from "./tiles.js";
 import { initUI, initFeatureControls } from "./ui.js";
 import { initTuner } from "./tuner.js";
 import { featureColor } from "./color.js";
+import { createScaleBar } from "./scale.js";
 import { FACTS_BASE_URL, createFactWindow, fetchFacts, mockFacts } from "./facts.js";
 
 const FALLBACK_META = { radius_km: 6370, max_level: 9, default_n: 64, max_n: 256 };
@@ -87,6 +88,7 @@ async function start() {
   }
 
   const camera = new Camera(meta.radius_km || 6370);
+  const scaleBar = createScaleBar();
   let drawPending = 0;
   function requestDraw() {
     if (!drawPending) drawPending = requestAnimationFrame(draw);
@@ -259,6 +261,7 @@ async function start() {
     }
     gl.bindVertexArray(null);
 
+    scaleBar.update(frame, canvas.clientWidth, canvas.clientHeight, meta.radius_km || 6370);
     ui.setCameraState(camera.describe());
     ui.setStatus(statusText(stats, n));
     if (lastMode !== camera.mode) {
