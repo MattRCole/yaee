@@ -63,7 +63,7 @@ first, at most 20, as an empty list when none does:
         "radius_km": 812.4,
         "area_km2": 1234567,
         "dz_min_km": 0.02, "dz_max_km": 1.8, "dz_mean_km": 0.7,
-        "influence_max": 0.95
+        "influence_max": 0.95, "influence_here": 0.82
       }
     ]
 
@@ -71,8 +71,9 @@ A fact is one connected region of one layer's influence, found on the world's
 samples. `id` is derived from its content and is stable across runs of the same
 artifact; `lat` and `lon` are its centre; `radius_km` bounds the region;
 `area_km2` is its area; the `dz_*_km` members are the range and mean of its
-height modifier, and `influence_max` is its strongest mask. A malformed `lat`
-or `lon` is `400`.
+height modifier, `influence_max` is its strongest mask, and `influence_here`
+is its mask at the queried point. Records come strongest where the query
+stands first. A malformed `lat` or `lon` is `400`.
 
 ## Tile bytes
 

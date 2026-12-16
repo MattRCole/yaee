@@ -37,6 +37,9 @@ type fact struct {
 	DZMaxKm      float64 `json:"dz_max_km"`
 	DZMeanKm     float64 `json:"dz_mean_km"`
 	InfluenceMax float64 `json:"influence_max"`
+	// InfluenceHere is the layer's mask at the queried point, filled per
+	// request; it is 0 in the stored record.
+	InfluenceHere float64 `json:"influence_here"`
 
 	cap fengine.Cap
 }
@@ -70,6 +73,11 @@ func (s *server) extractFacts() error {
 				influence[i] = r.Contributions[0].Influence
 			}
 		}
+		quantized := make([]uint8, n)
+		for i, v := range influence {
+			quantized[i] = uint8(math.Round(min(1, max(0, v)) * 255))
+		}
+		s.influences = append(s.influences, quantized)
 		region := make([]int32, n)
 		for i := range region {
 			region[i] = -1
@@ -155,20 +163,32 @@ func (s *server) handleFacts(w http.ResponseWriter, r *http.Request) {
 	sample := s.env.NearestSample(p)
 	type hit struct {
 		fact  fact
+		here  float64
 		angle float64
 	}
 	hits := make([]hit, 0, 8)
 	seen := make(map[int32]bool)
-	for _, regions := range s.regionMaps {
+	for layer, regions := range s.regionMaps {
 		id := regions[sample]
 		if id < 0 || seen[id] {
 			continue
 		}
 		seen[id] = true
 		f := s.facts[id]
-		hits = append(hits, hit{fact: f, angle: angleBetween(f.cap.Center, p)})
+		here := 0.0
+		if layer < len(s.influences) {
+			here = float64(s.influences[layer][sample]) / 255
+		}
+		f.InfluenceHere = here
+		hits = append(hits, hit{fact: f, here: here, angle: angleBetween(f.cap.Center, p)})
 	}
-	sort.Slice(hits, func(i, j int) bool { return hits[i].angle < hits[j].angle })
+	// Strongest where the query stands first; then nearest centre.
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].here != hits[j].here {
+			return hits[i].here > hits[j].here
+		}
+		return hits[i].angle < hits[j].angle
+	})
 	if len(hits) > maxFactHits {
 		hits = hits[:maxFactHits]
 	}

@@ -93,6 +93,10 @@ type server struct {
 	// regionMaps holds, per enabled layer, the fact of each sample or -1.
 	// It makes a point query exact where a bounding cap would be loose.
 	regionMaps [][]int32
+	// influences holds the same layers' mask at each sample, quantized to
+	// 255 levels, so a query can rank facts by their strength where it
+	// stands rather than by a region-wide maximum.
+	influences [][]uint8
 	radius     float64 // sphere radius at sea level, in km
 	maxLevel   int
 	defaultN   int
