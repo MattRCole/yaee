@@ -21,6 +21,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sync/atomic"
 
 	"github.com/maloquacious/yaee"
 	"github.com/maloquacious/yaee/feature-engine"
@@ -86,9 +87,11 @@ func run(args []string) error {
 // server holds one loaded world and the read-only state every tile request
 // shares. Env and Composer are safe for concurrent use once built.
 type server struct {
-	env      *fengine.Env
-	composer *fengine.Composer
-	stack    []fengine.Layer
+	env *fengine.Env
+	// snapshot is the live layer stack and its composed program. The tuner
+	// replaces it whole, and each request reads it once.
+	snapshot atomic.Pointer[stackSnapshot]
+	stack    []fengine.Layer // the packed stack, which the facts came from
 	facts    []fact
 	// regionMaps holds, per enabled layer, the fact of each sample or -1.
 	// It makes a point query exact where a bounding cap would be loose.
@@ -123,12 +126,12 @@ func newServer(artifact fengine.Artifact, maxLevel, defaultN int) (*server, erro
 	}
 	s := &server{
 		env:      env,
-		composer: composer,
 		stack:    artifact.Stack,
 		radius:   world.Config.Radius,
 		maxLevel: maxLevel,
 		defaultN: defaultN,
 	}
+	s.snapshot.Store(&stackSnapshot{layers: artifact.Stack, composer: composer})
 	if err := s.extractFacts(); err != nil {
 		return nil, fmt.Errorf("extract facts: %w", err)
 	}
@@ -144,6 +147,7 @@ func (s *server) routes(web string) http.Handler {
 	mux.HandleFunc("/tile/", s.handleTile)
 	mux.HandleFunc("/meta", s.handleMeta)
 	mux.HandleFunc("/facts", s.handleFacts)
+	mux.HandleFunc("/stack", s.handleStack)
 	mux.Handle("/", http.FileServer(http.Dir(web)))
 	return mux
 }

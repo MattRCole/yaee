@@ -113,6 +113,7 @@ export class TileManager {
     this.meshCount = 0;
     this.failedCount = 0;
     this.frameNumber = 0;
+    this.generation = 0;
     this.leaves = [];
     this.roots = [this.node(0, 0, 0), this.node(0, 1, 0)];
   }
@@ -157,11 +158,15 @@ export class TileManager {
       if (node.mesh || node.loading) continue;
       node.loading = true;
       this.pendingCount++;
+      const generation = this.generation;
       const load = this.mock
         ? Promise.resolve(mockTile(node.z, node.x, node.y, this.n))
         : fetchTile(this.baseUrl, node.z, node.x, node.y, this.n);
       load
         .then(tile => {
+          // A load that started before a stack change is stale: drop it and
+          // let the next update request the tile again.
+          if (generation !== this.generation) return;
           node.mesh = createTileMesh(this.gl, this.program, tile);
           this.meshCount++;
         })
@@ -198,6 +203,23 @@ export class TileManager {
       eye[2] - node.center[2]
     ]));
     return node.angularRadius * viewportHeight / (distance * Math.tan(FOV_Y / 2));
+  }
+
+  // invalidate drops every cached mesh and ignores loads already in flight,
+  // so the next update refetches the tiles with the current stack.
+  invalidate() {
+    this.generation++;
+    for (const node of this.nodes.values()) {
+      if (node.mesh) {
+        deleteTileMesh(this.gl, node.mesh);
+        node.mesh = null;
+      }
+      node.split = false;
+      node.queued = false;
+    }
+    this.queue = [];
+    this.meshCount = 0;
+    this.leaves = [];
   }
 
   evict(leaves, needed) {

@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/maloquacious/yaee"
@@ -155,7 +156,7 @@ func TestTileHeaderAndHeights(t *testing.T) {
 		if !ok {
 			t.Fatalf("world has no %s attribute", yaee.AttrElevation)
 		}
-		dz := s.composer.Z(fengine.Query{Point: fengine.Point{P: p}, SpacingKm: spacing}, s.env)
+		dz := s.composer().Z(fengine.Query{Point: fengine.Point{P: p}, SpacingKm: spacing}, s.env)
 		if dz == 0 {
 			t.Fatalf("vertex (%d, %d): the feature stack gave no modifier", v.row, v.col)
 		}
@@ -221,6 +222,59 @@ func TestTileErrors(t *testing.T) {
 		if rec.Code != tt.code {
 			t.Errorf("%s: status %d, want %d (%q)", tt.target, rec.Code, tt.code, rec.Body.String())
 		}
+	}
+}
+
+func TestStackEndpoint(t *testing.T) {
+	s := testServer(t)
+	routes := s.routes(t.TempDir())
+
+	// GET returns the packed stack.
+	getRec := httptest.NewRecorder()
+	routes.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/stack", nil))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET /stack: status %d, body %q", getRec.Code, getRec.Body.String())
+	}
+	var packed []fengine.Layer
+	if err := json.Unmarshal(getRec.Body.Bytes(), &packed); err != nil {
+		t.Fatal(err)
+	}
+	if len(packed) != 1 || packed[0].Type != "ocean_ridge" {
+		t.Fatalf("GET /stack = %+v, want the packed ocean_ridge layer", packed)
+	}
+
+	// The tile at one point before and after a PUT with weight 0.
+	target := "/tile/2/1/1?n=16"
+	before := get(t, s.handleTile, target).Body.Bytes()
+	zeroed := []fengine.Layer{{Type: "ocean_ridge", Enabled: true, Weight: 0, Seed: 5}}
+	body, _ := json.Marshal(zeroed)
+	putRec := httptest.NewRecorder()
+	routes.ServeHTTP(putRec, httptest.NewRequest(http.MethodPut, "/stack", bytes.NewReader(body)))
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /stack: status %d, body %q", putRec.Code, putRec.Body.String())
+	}
+	after := get(t, s.handleTile, target).Body.Bytes()
+	if bytes.Equal(before, after) {
+		t.Error("a zeroed layer did not change the tile")
+	}
+
+	// Bad requests are rejected and leave the stack alone.
+	for _, tt := range []struct {
+		method, target, body string
+		want                 int
+	}{
+		{http.MethodPut, "/stack", "not json", http.StatusBadRequest},
+		{http.MethodPut, "/stack", `[{"type":"no_such_feature","enabled":true}]`, http.StatusBadRequest},
+		{http.MethodPost, "/stack", "[]", http.StatusBadRequest},
+	} {
+		rec := httptest.NewRecorder()
+		routes.ServeHTTP(rec, httptest.NewRequest(tt.method, tt.target, strings.NewReader(tt.body)))
+		if rec.Code != tt.want {
+			t.Errorf("%s %s %q: status %d, want %d", tt.method, tt.target, tt.body, rec.Code, tt.want)
+		}
+	}
+	if got := len(s.snapshot.Load().layers); got != 1 {
+		t.Errorf("rejected requests changed the stack: %d layers", got)
 	}
 }
 

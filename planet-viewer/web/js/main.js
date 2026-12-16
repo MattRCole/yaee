@@ -5,6 +5,7 @@ import { VERTEX_SHADER, FRAGMENT_SHADER } from "./shaders.js";
 import { createProgram } from "./buffers.js";
 import { TileManager, mockHeight } from "./tiles.js";
 import { initUI } from "./ui.js";
+import { initTuner } from "./tuner.js";
 import { FACTS_BASE_URL, createFactWindow, fetchFacts, mockFacts } from "./facts.js";
 
 const FALLBACK_META = { radius_km: 6370, max_level: 9, default_n: 64, max_n: 256 };
@@ -98,6 +99,12 @@ async function start() {
   const manager = new TileManager(gl, program, {
     meta, mock, n, onUpdate: requestDraw
   });
+  if (!mock) {
+    await initTuner({
+      onApply: () => { manager.invalidate(); requestDraw(); },
+      onStatus: text => ui.setStatus(text)
+    });
+  }
   const uniforms = Object.fromEntries(UNIFORM_NAMES.map(
     name => [name, gl.getUniformLocation(program, name)]
   ));

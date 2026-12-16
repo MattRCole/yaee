@@ -4,9 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { TileManager } from "../js/tiles.js";
 
-// stubGL stands in for WebGL2 and counts VAOs, one per loaded tile.
+// stubGL stands in for WebGL2 and counts VAOs, one per loaded tile, and the
+// VAOs deleted.
 function stubGL() {
-  const counters = { meshes: 0 };
+  const counters = { meshes: 0, deleted: 0 };
   const gl = {
     ARRAY_BUFFER: 1, ELEMENT_ARRAY_BUFFER: 2, STATIC_DRAW: 3, FLOAT: 4,
     createVertexArray() { counters.meshes++; return {}; },
@@ -17,7 +18,7 @@ function stubGL() {
     getAttribLocation() { return -1; },
     enableVertexAttribArray() {},
     vertexAttribPointer() {},
-    deleteVertexArray() {},
+    deleteVertexArray() { counters.deleted++; },
     deleteBuffer() {}
   };
   return { gl, counters };
@@ -58,4 +59,23 @@ test("a tight mesh cache does not churn the local view", async () => {
   // Level 5 keeps the test fast; the churn is in the split/evict loop, not the depth.
   const created = await run({ n: 64, frames: 60, maxCachedMeshes: 6, view: local, level: 5 });
   assert.equal(created.at(-1), created.at(-11), "tiles were reloaded in a loop");
+});
+
+test("invalidate drops every mesh and the tiles are fetched again", async () => {
+  const { gl, counters } = stubGL();
+  const manager = new TileManager(gl, {}, { meta, mock: true, n: 64, maxCachedMeshes: 400 });
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  for (let frame = 0; frame < 40; frame++) {
+    manager.update(orbit);
+    await tick();
+  }
+  const loaded = counters.meshes;
+  assert.ok(loaded > 0, "nothing was loaded before invalidating");
+  manager.invalidate();
+  assert.equal(counters.deleted, loaded, "invalidate did not delete every mesh");
+  for (let frame = 0; frame < 40; frame++) {
+    manager.update(orbit);
+    await tick();
+  }
+  assert.ok(counters.meshes > loaded, "the tiles were not fetched again");
 });

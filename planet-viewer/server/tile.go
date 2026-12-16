@@ -147,7 +147,7 @@ func (s *server) tile(z int, x, y uint64, n int) ([]byte, error) {
 			if !ok {
 				return nil, fmt.Errorf("world has no %s attribute", yaee.AttrElevation)
 			}
-			dz := s.composer.Z(fengine.Query{Point: fengine.Point{P: p}, SpacingKm: spacing}, s.env)
+			dz := s.composer().Z(fengine.Query{Point: fengine.Point{P: p}, SpacingKm: spacing}, s.env)
 			binary.LittleEndian.PutUint32(data[offset:], math.Float32bits(float32(base+dz)))
 			offset += 4
 		}
