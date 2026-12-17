@@ -26,10 +26,10 @@ const (
 // Samples with no distance are -1. Only the latest interval is used: earlier
 // ones are event-time geometry that later motion has moved away.
 //
-// The distance is the shortest path over the sample mesh with each edge
-// weighted by its great-circle length, not a count of hops: equal-hop contours
-// on a triangular lattice are hexagons, which showed as hexagonal banding in
-// the narrow profiles drawn from this field.
+// The value is the exact great-circle distance to the nearest front vertex:
+// the search over the mesh only decides which vertex is nearest. Counting
+// hops, or summing mesh edges, follows the triangular lattice's hexagonal
+// metric, which banded the narrow profiles drawn from this field.
 //
 // The side is decided by stable plate identities: a sample is on the chosen
 // side when its final plate's lineage identity is the record's Downgoing or
@@ -132,6 +132,10 @@ func frontDistance(env *fengine.Env, side frontSide) []float64 {
 		km[i] = math.Inf(1)
 	}
 	key := make([]int32, n)
+	source := make([]int32, n)
+	for i := range source {
+		source[i] = -1
+	}
 	queue := &distanceQueue{}
 	for _, sd := range seeds {
 		if km[sd.sample] == 0 {
@@ -139,10 +143,14 @@ func frontDistance(env *fengine.Env, side frontSide) []float64 {
 		}
 		km[sd.sample] = 0
 		key[sd.sample] = sd.key
+		source[sd.sample] = sd.sample
 		heap.Push(queue, distanceEntry{sample: sd.sample})
 	}
 	heap.Init(queue)
 	radius := env.Radius()
+	// The shortest path only assigns each sample its nearest front vertex:
+	// the path length itself follows the mesh's hexagonal metric, so the
+	// value written is the exact great-circle distance to that vertex.
 	for queue.Len() > 0 {
 		e := heap.Pop(queue).(distanceEntry)
 		i := e.sample
@@ -165,17 +173,78 @@ func frontDistance(env *fengine.Env, side frontSide) []float64 {
 			if next := e.km + edge; next < km[j] {
 				km[j] = next
 				key[j] = key[i]
+				source[j] = source[i]
 				heap.Push(queue, distanceEntry{km: next, sample: j})
 			}
 		}
 	}
 
-	for i, d := range km {
-		if !math.IsInf(d, 1) {
-			distance[i] = d
+	for i := range km {
+		if source[i] < 0 {
+			continue
 		}
+		if int(source[i]) == i {
+			distance[i] = 0
+			continue
+		}
+		distance[i] = radius * math.Acos(clampDot(dotVec(world.Positions[i], world.Positions[source[i]])))
 	}
 	return distance
+}
+
+// boundaryDistance returns, for every reached sample, the distance in km to
+// the nearest sample outside the reached set. It is +Inf for every sample
+// when the reached set is the whole sphere. Layers use it to fade out before
+// the edge of a plate instead of being cut off there.
+//
+// A boundary sample whose front distance is below skipBelow is not a seed:
+// that edge is the front itself, where the layer is anchored, not a seam it
+// should fade away from.
+func boundaryDistance(env *fengine.Env, reached []bool, front []float64, skipBelow float64) []float64 {
+	world := env.World
+	n := world.NumSamples()
+	dist := make([]float64, n)
+	for i := range dist {
+		dist[i] = math.Inf(1)
+	}
+	offsets, neighbours := env.Neighbours()
+	queue := &distanceQueue{}
+	for i := range n {
+		if !reached[i] || front[i] < skipBelow {
+			continue
+		}
+		for k := offsets[i]; k < offsets[i+1]; k++ {
+			if !reached[neighbours[k]] {
+				dist[i] = 0
+				heap.Push(queue, distanceEntry{sample: int32(i)})
+				break
+			}
+		}
+	}
+	if queue.Len() == 0 {
+		return dist
+	}
+	heap.Init(queue)
+	radius := env.Radius()
+	for queue.Len() > 0 {
+		e := heap.Pop(queue).(distanceEntry)
+		i := e.sample
+		if e.km > dist[i] {
+			continue
+		}
+		for k := offsets[i]; k < offsets[i+1]; k++ {
+			j := neighbours[k]
+			if !reached[j] {
+				continue
+			}
+			edge := radius * math.Acos(clampDot(dotVec(world.Positions[i], world.Positions[j])))
+			if next := e.km + edge; next < dist[j] {
+				dist[j] = next
+				heap.Push(queue, distanceEntry{km: next, sample: j})
+			}
+		}
+	}
+	return dist
 }
 
 // clampDot keeps a dot product of unit vectors inside acos's domain.
