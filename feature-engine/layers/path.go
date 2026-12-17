@@ -24,16 +24,18 @@ type pathContext struct {
 	radius float64
 	env    *fengine.Env
 	points [][3]float64
-	next   []int32 // per point: the following point of the same path, or -1
+	next   []int32   // per point: the following point of the same path, or -1
+	normal []float64 // per point: boundary normal speed in km/My, when flags says so
+	flags  []uint8   // per point: frame availability, as BoundaryKinematicSample
 	tree   *pointTree
 }
 
 // pathContextParams are the tunables of newPathContext.
 type pathContextParams struct {
-	DenseKm       float64 // spacing of the dense polyline
-	SmoothKm      float64 // half-window of the arc-length low-pass
+	DenseKm        float64 // spacing of the dense polyline
+	SmoothKm       float64 // half-window of the arc-length low-pass
 	NoiseAmplitude float64 // km, displacement of the coarsest octave
-	NoiseSize     float64 // km, wavelength of the coarsest octave
+	NoiseSize      float64 // km, wavelength of the coarsest octave
 }
 
 // newPathContext builds the dense, smoothed, re-detailed form of every path
@@ -48,11 +50,16 @@ func newPathContext(env *fengine.Env, kind yaee.PathKind, seed uint64, p pathCon
 	}
 	noise := newValueNoise(seed)
 	c := &pathContext{radius: env.Radius(), env: env}
-	for _, path := range world.Paths {
+	// Boundary kinematics is per path and control; index it by path.
+	kinematics := make(map[uint32][]yaee.BoundaryKinematicSample)
+	for _, record := range world.BoundaryKinematics {
+		kinematics[record.PathIndex] = record.Samples
+	}
+	for pathIndex, path := range world.Paths {
 		if path.Kind != kind || len(path.Controls) < 2 {
 			continue
 		}
-		dense := samplePath(path, c.radius, p.DenseKm)
+		dense, controls := samplePath(path, c.radius, p.DenseKm)
 		if len(dense) < 2 {
 			continue
 		}
@@ -61,12 +68,19 @@ func newPathContext(env *fengine.Env, kind yaee.PathKind, seed uint64, p pathCon
 		start := len(c.points)
 		c.points = append(c.points, dense...)
 		c.next = append(c.next, make([]int32, len(dense))...)
+		c.normal = append(c.normal, make([]float64, len(dense))...)
+		c.flags = append(c.flags, make([]uint8, len(dense))...)
+		samples := kinematics[uint32(pathIndex)]
 		for i := range dense {
 			c.next[start+i] = -1
 			if i+1 < len(dense) {
 				c.next[start+i] = int32(start + i + 1)
 			} else if path.Closed {
 				c.next[start+i] = int32(start)
+			}
+			if control := controls[i]; int(control) < len(samples) {
+				c.normal[start+i] = samples[control].NormalSpeed
+				c.flags[start+i] = samples[control].Flags
 			}
 		}
 	}
@@ -77,10 +91,12 @@ func newPathContext(env *fengine.Env, kind yaee.PathKind, seed uint64, p pathCon
 }
 
 // samplePath evaluates a path's Hermite spline at about spacingKm between
-// points. The curve is the document's: H(t) for one interval, normalized.
-func samplePath(path yaee.Path, radius, spacingKm float64) [][3]float64 {
+// points. The curve is the document's: H(t) for one interval, normalized. It
+// also returns, for every point, the control index that starts its interval.
+func samplePath(path yaee.Path, radius, spacingKm float64) ([][3]float64, []int32) {
 	controls := path.Controls
 	var points [][3]float64
+	var controlOf []int32
 	intervals := len(controls) - 1
 	if path.Closed {
 		intervals = len(controls)
@@ -92,12 +108,14 @@ func samplePath(path yaee.Path, radius, spacingKm float64) [][3]float64 {
 		for s := range steps {
 			t := float64(s) / float64(steps)
 			points = append(points, hermitePoint(p0, m0, p1, m1, t))
+			controlOf = append(controlOf, int32(i))
 		}
 	}
 	if !path.Closed {
 		points = append(points, controls[len(controls)-1].Position)
+		controlOf = append(controlOf, int32(len(controls)-1))
 	}
-	return points
+	return points, controlOf
 }
 
 // hermitePoint is the spherical cubic Hermite H(t), normalized, from the
@@ -201,15 +219,14 @@ func renoisePolyline(points [][3]float64, noise valueNoise, radius float64, p pa
 	return out
 }
 
-// distance returns the distance in km to the path, positive on land and
-// negative at sea. It is +Inf when the world has no path of the kind.
-func (c *pathContext) distance(p [3]float64) float64 {
+// nearest returns the nearest dense point's index and its distance in km.
+func (c *pathContext) nearest(p [3]float64) (int32, float64) {
 	if c.tree == nil {
-		return math.Inf(1)
+		return -1, math.Inf(1)
 	}
 	index, chord := c.tree.nearest(p)
 	if index < 0 {
-		return math.Inf(1)
+		return -1, math.Inf(1)
 	}
 	// The nearest dense point bounds the nearest point on its segments.
 	best := chord
@@ -219,7 +236,47 @@ func (c *pathContext) distance(p [3]float64) float64 {
 		}
 		best = min(best, distanceToSegment(p, c.points[index], c.points[j]))
 	}
-	km := c.radius * 2 * math.Asin(min(1, best/2))
+	return index, c.radius * 2 * math.Asin(min(1, best/2))
+}
+
+// tangent returns the unit direction of the path at a dense point.
+func (c *pathContext) tangent(index int32) [3]float64 {
+	if index < 0 {
+		return [3]float64{}
+	}
+	if j := c.next[index]; j >= 0 {
+		return normalizeVec([3]float64{
+			c.points[j][0] - c.points[index][0],
+			c.points[j][1] - c.points[index][1],
+			c.points[j][2] - c.points[index][2],
+		})
+	}
+	if index > 0 {
+		return normalizeVec([3]float64{
+			c.points[index][0] - c.points[index-1][0],
+			c.points[index][1] - c.points[index-1][1],
+			c.points[index][2] - c.points[index-1][2],
+		})
+	}
+	return [3]float64{}
+}
+
+// motion returns the boundary's normal speed at a dense point in km/My and
+// whether the normal frame is available. Negative is convergence.
+func (c *pathContext) motion(index int32) (float64, bool) {
+	if index < 0 || index >= int32(len(c.flags)) || c.flags[index]&yaee.BoundaryKinematicsNormalAvailable == 0 {
+		return 0, false
+	}
+	return c.normal[index], true
+}
+
+// distance returns the distance in km to the path, positive on land and
+// negative at sea. It is +Inf when the world has no path of the kind.
+func (c *pathContext) distance(p [3]float64) float64 {
+	index, km := c.nearest(p)
+	if index < 0 {
+		return math.Inf(1)
+	}
 	sign := 1.0
 	if elevation := c.env.World.Attribute(yaee.AttrElevation); elevation != nil && elevation.Type == yaee.Float64 {
 		if elevation.Float64s[c.env.NearestSample(p)] < 0 {

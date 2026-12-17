@@ -532,6 +532,72 @@ func TestFoldBeltFollowsTheFoldCue(t *testing.T) {
 	}
 }
 
+// TestFoldBeltUsesBoundaryMotion: a plate boundary with recorded convergence
+// changes the belt.
+func TestFoldBeltUsesBoundaryMotion(t *testing.T) {
+	w := tinyWorld(t)
+	w.PlateLineage = &yaee.PlateLineage{FinalPlates: []uint64{100, 200}}
+	plate := w.Attribute(yaee.AttrPlate)
+	for i := range plate.Int32s {
+		if i < len(plate.Int32s)/2 {
+			plate.Int32s[i] = 0
+		} else {
+			plate.Int32s[i] = 1
+		}
+	}
+	fold := w.Attribute(yaee.AttrFoldDirection)
+	for i, p := range w.Positions {
+		axis := normalizeVec(crossVec(p, [3]float64{0, 0, 1}))
+		f := crossVec(axis, p)
+		for k := range 3 {
+			fold.Float64s[3*i+k] = f[k] * 5
+		}
+	}
+	w.SubductionFrontHistory = []yaee.SubductionFrontSnapshot{{
+		Type:               yaee.SubductionFrontTypeSubductionFront,
+		StartTime:          0,
+		EndTime:            1,
+		OverridingIdentity: 200,
+		DowngoingIdentity:  100,
+		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[1]}},
+	}}
+	w.Paths, w.BoundaryKinematics = nil, nil
+	env, composer := stack(t, w, FoldBelt, 9)
+	before := make([]float64, len(w.Positions))
+	for i, p := range w.Positions {
+		before[i] = composer.Z(query(p), env)
+	}
+
+	controls := []yaee.SplineControl{
+		{Position: w.Positions[0]}, {Position: w.Positions[1]}, {Position: w.Positions[2]},
+	}
+	w.Paths = []yaee.Path{{
+		Kind: yaee.PathPlateBoundary, PlateA: 0, PlateB: 1,
+		StartJunction: -1, EndJunction: -1, Controls: controls,
+	}}
+	samples := make([]yaee.BoundaryKinematicSample, len(controls))
+	for k := range samples {
+		samples[k] = yaee.BoundaryKinematicSample{
+			Position:    controls[k].Position,
+			Normal:      normalizeVec(crossVec(controls[k].Position, [3]float64{0, 0, 1})),
+			NormalSpeed: -100,
+			Flags:       yaee.BoundaryKinematicsNormalAvailable,
+		}
+	}
+	w.BoundaryKinematics = []yaee.BoundaryPathKinematics{{PathIndex: 0, Samples: samples}}
+	env, composer = stack(t, w, FoldBelt, 9)
+	changed := false
+	for i, p := range w.Positions {
+		if composer.Z(query(p), env) != before[i] {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		t.Fatal("the boundary's motion changed nothing")
+	}
+}
+
 func TestTrenchNeedsFronts(t *testing.T) {
 	w := tinyWorld(t)
 	env, composer := stack(t, w, Trench, 3)

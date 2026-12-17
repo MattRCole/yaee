@@ -346,6 +346,11 @@ Rules:
 - Renoising is band-limited like every other noise: no octave below twice the
   query spacing.
 
+The first consumer is `fold_belt`: within `boundary_reach_km` of a plate
+boundary, the smoothed boundary tangent steers the fold axis, and the
+boundary's recorded normal speed sets the belt's strength (negative is
+convergence).
+
 ## Cue inventory
 
 What the layers read today: `plate`, `crust_type`, `oceanic_age`,

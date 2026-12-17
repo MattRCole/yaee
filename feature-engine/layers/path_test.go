@@ -125,6 +125,9 @@ func TestPathContextDistance(t *testing.T) {
 	if got := context.distance(w.Paths[0].Controls[3].Position); math.Abs(got) > 5 {
 		t.Errorf("distance on the path = %v km, want near 0", got)
 	}
+	if index, _ := context.nearest(w.Paths[0].Controls[3].Position); lengthVec(context.tangent(index)) < 0.5 {
+		t.Error("the tangent at a path point is not a unit direction")
+	}
 	for i := range elevation.Float64s {
 		elevation.Float64s[i] = -1
 	}
@@ -139,6 +142,41 @@ func TestPathContextDistance(t *testing.T) {
 	}
 	if a, b := context.distance(centre), noised.distance(centre); math.Abs(a-b) < 0.5 {
 		t.Errorf("renoising changed the centre distance by %v km, want a visible change", math.Abs(a-b))
+	}
+}
+
+// TestPathContextMotion: boundary kinematics is carried per control and read
+// back at a nearby dense point.
+func TestPathContextMotion(t *testing.T) {
+	w := tinyWorld(t)
+	path := circlePath([3]float64{1, 0, 0}, 2*math.Pi/180, 8)
+	path.Kind = yaee.PathPlateBoundary
+	path.PlateA, path.PlateB = 0, 1
+	w.Paths = []yaee.Path{path}
+	samples := make([]yaee.BoundaryKinematicSample, len(path.Controls))
+	for k := range samples {
+		samples[k] = yaee.BoundaryKinematicSample{
+			Position:    path.Controls[k].Position,
+			Normal:      normalizeVec(crossVec(path.Controls[k].Position, [3]float64{0, 0, 1})),
+			NormalSpeed: -50,
+			Flags:       yaee.BoundaryKinematicsNormalAvailable,
+		}
+	}
+	w.BoundaryKinematics = []yaee.BoundaryPathKinematics{{PathIndex: 0, Samples: samples}}
+	env, err := fengine.NewEnv(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	context, err := newPathContext(env, yaee.PathPlateBoundary, 1, pathContextParams{DenseKm: 5, SmoothKm: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, km := context.nearest(path.Controls[2].Position)
+	if km > 5 {
+		t.Fatalf("nearest point is %v km away, want under 5", km)
+	}
+	if speed, ok := context.motion(index); !ok || speed != -50 {
+		t.Fatalf("motion = %v, %v, want -50 km/My available", speed, ok)
 	}
 }
 

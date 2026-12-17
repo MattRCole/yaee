@@ -28,7 +28,8 @@ import (
 // segment_depth (0.6), variation (0.4), character_size_km (1600),
 // vergence (0.6), echelon (0.5), valley_fraction (0.5), crack_amplitude (0.6),
 // crack_size_km (250), flaw_size_km (1200), flaw_bend (0.5), stress_km (500),
-// edge_taper_km (150), max_fold_km (500).
+// boundary_reach_km (300), boundary_speed_km_per_my (100), edge_taper_km (150),
+// max_fold_km (500).
 const FoldBelt = "fold_belt"
 
 // foldRatios are the wavelengths of the fold train relative to the base ridge
@@ -64,6 +65,8 @@ func init() {
 			{Name: "flaw_size_km", Default: 1200, Min: 100, Max: 5000, Doc: "km; size of the inherited-weakness field"},
 			{Name: "flaw_bend", Default: 0.5, Min: 0, Max: 2, Doc: "cycles the weakness field bends the fold phase"},
 			{Name: "stress_km", Default: 500, Min: 50, Max: 5000, Doc: "km of recorded shortening at which the belt is at full strength"},
+			{Name: "boundary_reach_km", Default: 300, Min: 0, Max: 2000, Doc: "km; distance from a plate boundary over which its smoothed direction steers the fold axis"},
+			{Name: "boundary_speed_km_per_my", Default: 100, Min: 1, Max: 500, Doc: "km/My of convergence at which a boundary is at full strength"},
 			{Name: "edge_taper_km", Default: 150, Min: 0, Max: 1000, Doc: "km; fade to zero before the overriding plate's edge; 0 disables the fade"},
 			{Name: "max_fold_km", Default: 500, Min: 50, Max: 5000, Doc: "km; fold-direction length (100 km per unit) at which the fold gate is 1"},
 		},
@@ -91,8 +94,11 @@ type foldBelt struct {
 	vergence       float64 // -1 to 1
 	echelon        float64 // cycles of along-strike offset
 	crackAmplitude float64
-	crackSize      float64 // km
-	flawBend       float64 // cycles of phase bend per unit flaw
+	crackSize      float64      // km
+	flawBend       float64      // cycles of phase bend per unit flaw
+	boundary       *pathContext // smoothed plate boundaries, or nil
+	boundaryReach  float64      // km
+	boundarySpeed  float64      // km/My
 	noise          valueNoise
 }
 
@@ -127,7 +133,16 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 		crackAmplitude: param(params, "crack_amplitude", 0.6),
 		crackSize:      param(params, "crack_size_km", 250),
 		flawBend:       param(params, "flaw_bend", 0.5),
+		boundaryReach:  param(params, "boundary_reach_km", 300),
+		boundarySpeed:  param(params, "boundary_speed_km_per_my", 100),
 		noise:          newValueNoise(seed),
+	}
+	// The plate boundary is a cleaner axis source than the per-sample fold
+	// vector, and its kinematics say how hard the boundary is working.
+	if boundary, err := newPathContext(env, yaee.PathPlateBoundary, seed^0x517cc1b727220a95, pathContextParams{
+		DenseKm: 10, SmoothKm: 100, NoiseSize: 300,
+	}); err == nil {
+		b.boundary = boundary
 	}
 	peak := param(params, "peak_km", 150)
 	widthOcean := param(params, "width_ocean_km", 120)
@@ -247,6 +262,27 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	axis = normalizeVec(axis)
 	flaw, stress := interp(b.flaw), interp(b.stress)
 
+	// The smoothed plate boundary steers the axis nearby, and its recorded
+	// convergence sets how hard the belt is working.
+	strength := 1.0
+	if b.boundary != nil {
+		if index, km := b.boundary.nearest(p.P); index >= 0 {
+			if b.boundaryReach > 0 && km < b.boundaryReach {
+				w := 1 - smoothstep(0.5*b.boundaryReach, b.boundaryReach, km)
+				tangent := b.boundary.tangent(index)
+				axis = normalizeVec([3]float64{
+					(1-w)*axis[0] + w*tangent[0],
+					(1-w)*axis[1] + w*tangent[1],
+					(1-w)*axis[2] + w*tangent[2],
+				})
+			}
+			if speed, ok := b.boundary.motion(index); ok && b.boundarySpeed > 0 {
+				compression := min(1, max(0, -speed)/b.boundarySpeed)
+				strength = 0.5 + 0.5*compression
+			}
+		}
+	}
+
 	radius, spacing := env.Radius(), p.SpacingKm
 	// One long-wavelength character field per region: it shifts the phase and
 	// changes the spacing, so two belts are not the same fold sequence
@@ -299,7 +335,7 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 		profile += b.crackAmplitude * (1 - smoothstep(0.02, 0.3, math.Abs(crack)))
 	}
 
-	dz := b.amplitude * belt * (0.5 + 0.5*stress) * profile
+	dz := b.amplitude * belt * (0.5 + 0.5*stress) * strength * profile
 	return fengine.Modifier{DZ: dz, Influence: min(1, belt)}
 }
 
