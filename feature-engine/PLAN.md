@@ -339,7 +339,7 @@ Rules for every slice:
 
 Registered layers: `andean_belt`, `himalayan_belt`, `ocean_ridge`,
 `collision_belt`, `rift_relief`, `arc_volcanoes`, `flood_basalt`,
-`transform_fabric`, `intracratonic_basin`, `trench`, `forearc`.
+`transform_fabric`, `intracratonic_basin`, `trench`, `forearc`, `fold_belt`.
 
 Next in the subduction set: accretionary prism, back-arc basin, and an arc
 ridge distinct from the cones.

@@ -65,7 +65,7 @@ func query(p [3]float64) fengine.Query {
 }
 
 func TestFeatureTypesAreRegistered(t *testing.T) {
-	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench, Forearc} {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench, Forearc, FoldBelt} {
 		if !slices.Contains(fengine.Types(), typ) {
 			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
 		}
@@ -467,6 +467,66 @@ func TestFrontDistanceIsMetric(t *testing.T) {
 		if math.Abs(distance[j]-want) > 1e-9 {
 			t.Errorf("neighbour %d distance = %v, want the edge length %v", j, distance[j], want)
 		}
+	}
+}
+
+// TestStretchAlong checks that stretching divides only the component along
+// the axis, which is what elongates the fold-belt ridges.
+func TestStretchAlong(t *testing.T) {
+	got := stretchAlong([3]float64{1, 1, 0}, [3]float64{1, 0, 0}, 2)
+	want := [3]float64{0.5, 1, 0}
+	for i := range want {
+		if math.Abs(got[i]-want[i]) > 1e-12 {
+			t.Fatalf("stretchAlong = %v, want %v", got, want)
+		}
+	}
+	if got := stretchAlong([3]float64{1, 2, 3}, [3]float64{1, 0, 0}, 1); got != [3]float64{1, 2, 3} {
+		t.Fatalf("stretch 1 changed %v to %v", [3]float64{1, 2, 3}, got)
+	}
+}
+
+// TestFoldBeltFollowsTheFoldCue checks that no fold direction gives nothing,
+// a recorded direction gives relief, and the same seed rebuilds it.
+func TestFoldBeltFollowsTheFoldCue(t *testing.T) {
+	w := tinyWorld(t)
+	fold := w.Attribute(yaee.AttrFoldDirection)
+	if fold == nil {
+		t.Fatal("generated world has no fold direction")
+	}
+	for i := range fold.Float64s {
+		fold.Float64s[i] = 0
+	}
+	env, composer := stack(t, w, FoldBelt, 9)
+	for _, p := range w.Positions {
+		if z := composer.Z(query(p), env); z != 0 {
+			t.Fatalf("no fold direction gave %v, want 0", z)
+		}
+	}
+
+	// A tangent direction of length 5 is 500 km of convergence, the default
+	// full mask.
+	for i, p := range w.Positions {
+		axis := normalizeVec(crossVec(p, [3]float64{0, 0, 1}))
+		f := crossVec(axis, p)
+		for k := range 3 {
+			fold.Float64s[3*i+k] = f[k] * 5
+		}
+	}
+	env, composer = stack(t, w, FoldBelt, 9)
+	raised := 0
+	for _, p := range w.Positions {
+		if z := composer.Z(query(p), env); z > 0 {
+			raised++
+		} else if z < 0 {
+			t.Fatalf("fold belt lowered a sample by %v", -z)
+		}
+	}
+	if raised == 0 {
+		t.Fatal("a recorded fold direction raised nothing")
+	}
+	_, again := stack(t, w, FoldBelt, 9)
+	if a, b := composer.Z(query(w.Positions[0]), env), again.Z(query(w.Positions[0]), env); a != b {
+		t.Fatalf("same stack rebuilt gave %v then %v", a, b)
 	}
 }
 
