@@ -24,8 +24,8 @@ import (
 // Parameters: amplitude_km (2), peak_km (150), width_ocean_km (120),
 // width_land_km (300), max_distance_km (700), ridge_spacing_km (90),
 // warp_amplitude_km (30), warp_size_km (300), segment_size_km (800),
-// segment_depth (0.6), valley_fraction (0.5), edge_taper_km (150),
-// max_fold_km (500).
+// segment_depth (0.6), variation (0.4), character_size_km (1600),
+// valley_fraction (0.5), edge_taper_km (150), max_fold_km (500).
 const FoldBelt = "fold_belt"
 
 func init() {
@@ -46,6 +46,8 @@ func init() {
 			{Name: "warp_size_km", Default: 300, Min: 50, Max: 3000, Doc: "km; size of the phase-warping noise"},
 			{Name: "segment_size_km", Default: 800, Min: 100, Max: 5000, Doc: "km; size of the along-strike massifs"},
 			{Name: "segment_depth", Default: 0.6, Min: 0, Max: 1, Doc: "share of the belt the segmentation may remove"},
+			{Name: "variation", Default: 0.4, Min: 0, Max: 0.9, Doc: "how much each belt's ridge spacing and phase differ from its neighbours'"},
+			{Name: "character_size_km", Default: 1600, Min: 200, Max: 8000, Doc: "km; size of the region over which a belt keeps one character"},
 			{Name: "valley_fraction", Default: 0.5, Min: 0, Max: 1, Doc: "depth of a valley relative to a ridge's height"},
 			{Name: "edge_taper_km", Default: 150, Min: 0, Max: 1000, Doc: "km; fade to zero before the overriding plate's edge; 0 disables the fade"},
 			{Name: "max_fold_km", Default: 500, Min: 50, Max: 5000, Doc: "km; fold-direction length (100 km per unit) at which the fold gate is 1"},
@@ -63,6 +65,8 @@ type foldBelt struct {
 	warpAmplitude float64   // km
 	warpSize      float64   // km
 	valleyDepth   float64   // fraction of a ridge
+	variation     float64   // share the belt character may change spacing and phase
+	characterSize float64   // km
 	noise         valueNoise
 }
 
@@ -86,6 +90,8 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 		warpAmplitude: param(params, "warp_amplitude_km", 30),
 		warpSize:      param(params, "warp_size_km", 300),
 		valleyDepth:   param(params, "valley_fraction", 0.5),
+		variation:     param(params, "variation", 0.4),
+		characterSize: param(params, "character_size_km", 1600),
 		noise:         newValueNoise(seed),
 	}
 	peak := param(params, "peak_km", 150)
@@ -101,17 +107,25 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 		reached[i] = d >= 0
 	}
 	edge := boundaryDistance(env, reached, b.distance, 2*env.MeanSpacingKm())
+	foldMask := make([]float64, n)
+	for i := range n {
+		foldLength := math.Sqrt(
+			fold.Float64s[3*i]*fold.Float64s[3*i] +
+				fold.Float64s[3*i+1]*fold.Float64s[3*i+1] +
+				fold.Float64s[3*i+2]*fold.Float64s[3*i+2])
+		foldMask[i] = min(1, foldLength*100/maxFold)
+	}
+	// The per-sample fold cue is patchy; gating each sample with it chops the
+	// belt. Smoothing over the mesh turns it into connected belts, gated as a
+	// whole.
+	gate := smoothMask(env, foldMask, 15)
 	radius, sampleSpacing := env.Radius(), env.MeanSpacingKm()
 	for i, d := range b.distance {
 		if d < 0 || d > maxDistance {
 			continue
 		}
-		foldLength := math.Sqrt(
-			fold.Float64s[3*i]*fold.Float64s[3*i] +
-				fold.Float64s[3*i+1]*fold.Float64s[3*i+1] +
-				fold.Float64s[3*i+2]*fold.Float64s[3*i+2])
-		gate := min(1, foldLength*100/maxFold)
-		if gate <= 0 {
+		g := smoothstep(0.02, 0.2, gate[i])
+		if g <= 0 {
 			continue
 		}
 		width := widthLand
@@ -128,7 +142,7 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 		// Along-strike segmentation: one low-frequency noise field breaks the
 		// belt into massifs instead of a continuous wall.
 		segment := b.noise.at(world.Positions[i], radius, segmentSize, sampleSpacing)
-		b.belt[i] = envelope * gate * (1 - segmentDepth + segmentDepth*(0.5+0.5*segment))
+		b.belt[i] = envelope * g * (1 - segmentDepth + segmentDepth*(0.5+0.5*segment))
 	}
 	b.extent = extent{
 		scaleKm: ridgeSpacing,
@@ -141,7 +155,7 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 func (b *foldBelt) Name() string { return FoldBelt }
 
 // Eval interpolates the belt and its distance, warps the ridge phase, and
-// returns the ridge-minus-valley profile. It is a surface feature and ignores
+// returns the crest-and-groove profile. It is a surface feature and ignores
 // p.Depth.
 func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	corners, weights := env.SampleWeights(p.P)
@@ -163,13 +177,41 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	}
 	distance /= total
 	warp := b.warpAmplitude * b.noise.at(p.P, env.Radius(), b.warpSize, p.SpacingKm)
-	phase := (distance + warp) / b.ridgeSpacing
+	// One long-wavelength character field per region: it shifts the phase and
+	// changes the spacing, so two belts are not the same ripple sequence
+	// stamped at two places.
+	character := b.noise.at(p.P, env.Radius(), b.characterSize, p.SpacingKm)
+	spacing := max(1, b.ridgeSpacing*(1+b.variation*character))
+	phase := (distance+warp)/spacing + 0.5*(1+character)
 	frac := phase - math.Floor(phase)
 	tri := 1 - math.Abs(2*frac-1)
-	ridge := smoothstep(0.45, 1, tri)
-	valley := smoothstep(0.45, 1, 1-tri)
-	dz := b.amplitude * belt * (ridge - b.valleyDepth*valley)
+	crest := smoothstep(0.4, 1, tri)
+	trough := smoothstep(0.4, 1, 1-tri)
+	// Mostly a raised belt, cut by grooves: a zero-mean ridge-minus-valley
+	// wave leaves most of the belt too close to black to read.
+	dz := b.amplitude * belt * (0.3 + 0.7*crest - b.valleyDepth*trough)
 	return fengine.Modifier{DZ: dz, Influence: min(1, belt)}
+}
+
+// smoothMask averages a per-sample mask over the sample mesh, one pass per
+// iteration, each sample with its neighbours. It turns a patchy cue into a
+// connected region; at 25 km spacing, 15 passes reach about 100 km.
+func smoothMask(env *fengine.Env, mask []float64, iterations int) []float64 {
+	offsets, neighbours := env.Neighbours()
+	src := append([]float64(nil), mask...)
+	dst := make([]float64, len(mask))
+	for range iterations {
+		for i := range src {
+			sum, count := src[i], 1.0
+			for k := offsets[i]; k < offsets[i+1]; k++ {
+				sum += src[neighbours[k]]
+				count++
+			}
+			dst[i] = sum / count
+		}
+		src, dst = dst, src
+	}
+	return src
 }
 
 // smoothstep returns 0 below e0, 1 above e1, and a smooth Hermite curve between.
