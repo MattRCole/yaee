@@ -3,6 +3,7 @@
 package layers
 
 import (
+	"container/heap"
 	"math"
 
 	"github.com/maloquacious/yaee"
@@ -20,10 +21,15 @@ const (
 	frontOverriding
 )
 
-// frontDistance returns, for every sample, the graph distance in km to the
-// latest interval's subduction fronts, crossing only samples on the chosen
-// side. Samples with no distance are -1. Only the latest interval is used:
-// earlier ones are event-time geometry that later motion has moved away.
+// frontDistance returns, for every sample, the distance in km to the latest
+// interval's subduction fronts, crossing only samples on the chosen side.
+// Samples with no distance are -1. Only the latest interval is used: earlier
+// ones are event-time geometry that later motion has moved away.
+//
+// The distance is the shortest path over the sample mesh with each edge
+// weighted by its great-circle length, not a count of hops: equal-hop contours
+// on a triangular lattice are hexagons, which showed as hexagonal banding in
+// the narrow profiles drawn from this field.
 //
 // The side is decided by stable plate identities: a sample is on the chosen
 // side when its final plate's lineage identity is the record's Downgoing or
@@ -121,27 +127,30 @@ func frontDistance(env *fengine.Env, side frontSide) []float64 {
 		return distance
 	}
 
-	hops := make([]int32, n)
-	key := make([]int32, n)
-	for i := range hops {
-		hops[i] = -1
+	km := make([]float64, n)
+	for i := range km {
+		km[i] = math.Inf(1)
 	}
-	queue := make([]int32, 0, len(seeds))
+	key := make([]int32, n)
+	queue := &distanceQueue{}
 	for _, sd := range seeds {
-		if hops[sd.sample] >= 0 {
+		if km[sd.sample] == 0 {
 			continue
 		}
-		hops[sd.sample] = 0
+		km[sd.sample] = 0
 		key[sd.sample] = sd.key
-		queue = append(queue, sd.sample)
+		heap.Push(queue, distanceEntry{sample: sd.sample})
 	}
-	for head := 0; head < len(queue); head++ {
-		i := queue[head]
+	heap.Init(queue)
+	radius := env.Radius()
+	for queue.Len() > 0 {
+		e := heap.Pop(queue).(distanceEntry)
+		i := e.sample
+		if e.km > km[i] {
+			continue
+		}
 		for k := offsets[i]; k < offsets[i+1]; k++ {
 			j := neighbours[k]
-			if hops[j] >= 0 {
-				continue
-			}
 			if useLineage {
 				kj, ok := keyOf(j)
 				if !ok || kj != key[i] {
@@ -152,17 +161,42 @@ func frontDistance(env *fengine.Env, side frontSide) []float64 {
 					continue
 				}
 			}
-			hops[j] = hops[i] + 1
-			key[j] = key[i]
-			queue = append(queue, j)
+			edge := radius * math.Acos(clampDot(dotVec(world.Positions[i], world.Positions[j])))
+			if next := e.km + edge; next < km[j] {
+				km[j] = next
+				key[j] = key[i]
+				heap.Push(queue, distanceEntry{km: next, sample: j})
+			}
 		}
 	}
 
-	spacing := env.MeanSpacingKm()
-	for i, h := range hops {
-		if h >= 0 {
-			distance[i] = float64(h) * spacing
+	for i, d := range km {
+		if !math.IsInf(d, 1) {
+			distance[i] = d
 		}
 	}
 	return distance
+}
+
+// clampDot keeps a dot product of unit vectors inside acos's domain.
+func clampDot(v float64) float64 { return min(1, max(-1, v)) }
+
+// distanceEntry is one queued sample of the shortest-path search.
+type distanceEntry struct {
+	km     float64
+	sample int32
+}
+
+// distanceQueue is a min-heap of distanceEntry by km.
+type distanceQueue []distanceEntry
+
+func (q distanceQueue) Len() int           { return len(q) }
+func (q distanceQueue) Less(i, j int) bool { return q[i].km < q[j].km }
+func (q distanceQueue) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
+func (q *distanceQueue) Push(x any)        { *q = append(*q, x.(distanceEntry)) }
+func (q *distanceQueue) Pop() any {
+	old := *q
+	e := old[len(old)-1]
+	*q = old[:len(old)-1]
+	return e
 }

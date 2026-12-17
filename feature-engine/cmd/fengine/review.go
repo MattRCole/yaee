@@ -175,9 +175,12 @@ They are cues, not terrain. Hover a map for coordinates; right-click copies them
 		}
 		// The sweep is for shape comparison, so it runs at half the main
 		// resolution; the composite map above is the full-resolution view.
+		// It bands to the world's own sample spacing, not the image's, so a
+		// narrow layer still appears in a small review.
 		sw, sh := max(64, width/2), max(32, height/2)
-		base := evaluate(one, env, sw, sh)
-		contextBase := evaluate(composer, env, sw, sh)
+		sweepSpacing := min(2*math.Pi*env.Radius()/float64(sw), env.MeanSpacingKm())
+		base := evaluateAt(one, env, sw, sh, sweepSpacing)
+		contextBase := evaluateAt(composer, env, sw, sh, sweepSpacing)
 		// Every image of one mode shares a scale, so the slider changes
 		// brightness and coverage instead of re-normalizing each variant.
 		alonePeak := 0.0

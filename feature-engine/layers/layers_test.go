@@ -431,6 +431,45 @@ func TestForearcFollowsOverridingSide(t *testing.T) {
 	}
 }
 
+// TestFrontDistanceIsMetric checks that the distance to a front is the
+// great-circle length of the shortest path, not a count of hops: equal-hop
+// contours on a triangular lattice are hexagons, which banded the narrow
+// layers drawn from this field.
+func TestFrontDistanceIsMetric(t *testing.T) {
+	w := tinyWorld(t)
+	w.PlateLineage = &yaee.PlateLineage{FinalPlates: []uint64{100}}
+	plate := w.Attribute(yaee.AttrPlate)
+	for i := range plate.Int32s {
+		plate.Int32s[i] = 0
+	}
+	const seed = 1
+	w.SubductionFrontHistory = []yaee.SubductionFrontSnapshot{{
+		Type:               yaee.SubductionFrontTypeSubductionFront,
+		StartTime:          0,
+		EndTime:            1,
+		OverridingIdentity: 100,
+		DowngoingIdentity:  100,
+		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[seed]}},
+	}}
+	env, err := fengine.NewEnv(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	distance := frontDistance(env, frontOverriding)
+	if distance[seed] != 0 {
+		t.Fatalf("front sample distance = %v, want 0", distance[seed])
+	}
+	offsets, neighbours := env.Neighbours()
+	radius := w.Config.Radius
+	for k := offsets[seed]; k < offsets[seed+1]; k++ {
+		j := neighbours[k]
+		want := radius * math.Acos(dotVec(w.Positions[seed], w.Positions[j]))
+		if math.Abs(distance[j]-want) > 1e-9 {
+			t.Errorf("neighbour %d distance = %v, want the edge length %v", j, distance[j], want)
+		}
+	}
+}
+
 func TestTrenchNeedsFronts(t *testing.T) {
 	w := tinyWorld(t)
 	env, composer := stack(t, w, Trench, 3)

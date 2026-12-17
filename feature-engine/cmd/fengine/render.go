@@ -109,17 +109,21 @@ func checkSize(width, height int) {
 }
 
 // evaluate samples the composer on an equirectangular grid, row by row from
-// the north pole.
+// the north pole, banding features to the image's pixel spacing.
 func evaluate(composer *fengine.Composer, env *fengine.Env, width, height int) []float64 {
-	// One pixel spans this many km at the equator, the finest spacing the
-	// image resolves. It bands out features the image cannot show.
-	spacing := 2 * math.Pi * env.Radius() / float64(width)
+	return evaluateAt(composer, env, width, height, 2*math.Pi*env.Radius()/float64(width))
+}
+
+// evaluateAt is evaluate with an explicit band-limit spacing in km. A spacing
+// finer than the image's own keeps a narrow layer from being dropped just
+// because the image is small.
+func evaluateAt(composer *fengine.Composer, env *fengine.Env, width, height int, spacingKm float64) []float64 {
 	values := make([]float64, width*height)
 	for y := range height {
 		lat := 90 - (float64(y)+0.5)*180/float64(height)
 		for x := range width {
 			lon := -180 + (float64(x)+0.5)*360/float64(width)
-			q := fengine.Query{Point: fengine.Point{P: direction(lat, lon)}, SpacingKm: spacing}
+			q := fengine.Query{Point: fengine.Point{P: direction(lat, lon)}, SpacingKm: spacingKm}
 			values[y*width+x] = composer.Z(q, env)
 		}
 	}
