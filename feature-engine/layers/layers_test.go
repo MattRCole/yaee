@@ -470,25 +470,20 @@ func TestFrontDistanceIsMetric(t *testing.T) {
 	}
 }
 
-// TestStretchAlong checks that stretching divides only the component along
-// the axis, which is what elongates the fold-belt ridges.
-func TestStretchAlong(t *testing.T) {
-	got := stretchAlong([3]float64{1, 1, 0}, [3]float64{1, 0, 0}, 2)
-	want := [3]float64{0.5, 1, 0}
-	for i := range want {
-		if math.Abs(got[i]-want[i]) > 1e-12 {
-			t.Fatalf("stretchAlong = %v, want %v", got, want)
-		}
-	}
-	if got := stretchAlong([3]float64{1, 2, 3}, [3]float64{1, 0, 0}, 1); got != [3]float64{1, 2, 3} {
-		t.Fatalf("stretch 1 changed %v to %v", [3]float64{1, 2, 3}, got)
-	}
-}
-
-// TestFoldBeltFollowsTheFoldCue checks that no fold direction gives nothing,
-// a recorded direction gives relief, and the same seed rebuilds it.
+// TestFoldBeltFollowsTheFoldCue checks that a front without folding gives
+// nothing, a recorded fold direction turns the belt on, and the same seed
+// rebuilds it.
 func TestFoldBeltFollowsTheFoldCue(t *testing.T) {
 	w := tinyWorld(t)
+	w.PlateLineage = &yaee.PlateLineage{FinalPlates: []uint64{100, 200}}
+	plate := w.Attribute(yaee.AttrPlate)
+	for i := range plate.Int32s {
+		if i < len(plate.Int32s)/2 {
+			plate.Int32s[i] = 0
+		} else {
+			plate.Int32s[i] = 1
+		}
+	}
 	fold := w.Attribute(yaee.AttrFoldDirection)
 	if fold == nil {
 		t.Fatal("generated world has no fold direction")
@@ -496,6 +491,14 @@ func TestFoldBeltFollowsTheFoldCue(t *testing.T) {
 	for i := range fold.Float64s {
 		fold.Float64s[i] = 0
 	}
+	w.SubductionFrontHistory = []yaee.SubductionFrontSnapshot{{
+		Type:               yaee.SubductionFrontTypeSubductionFront,
+		StartTime:          0,
+		EndTime:            1,
+		OverridingIdentity: 200,
+		DowngoingIdentity:  100,
+		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[1]}},
+	}}
 	env, composer := stack(t, w, FoldBelt, 9)
 	for _, p := range w.Positions {
 		if z := composer.Z(query(p), env); z != 0 {
@@ -504,7 +507,7 @@ func TestFoldBeltFollowsTheFoldCue(t *testing.T) {
 	}
 
 	// A tangent direction of length 5 is 500 km of convergence, the default
-	// full mask.
+	// full gate.
 	for i, p := range w.Positions {
 		axis := normalizeVec(crossVec(p, [3]float64{0, 0, 1}))
 		f := crossVec(axis, p)
@@ -513,19 +516,18 @@ func TestFoldBeltFollowsTheFoldCue(t *testing.T) {
 		}
 	}
 	env, composer = stack(t, w, FoldBelt, 9)
-	raised := 0
-	for _, p := range w.Positions {
-		if z := composer.Z(query(p), env); z > 0 {
-			raised++
-		} else if z < 0 {
-			t.Fatalf("fold belt lowered a sample by %v", -z)
+	raised := -1
+	for i, p := range w.Positions {
+		if z := composer.Z(query(p), env); z != 0 {
+			raised = i
+			break
 		}
 	}
-	if raised == 0 {
-		t.Fatal("a recorded fold direction raised nothing")
+	if raised < 0 {
+		t.Fatal("a recorded fold direction gave nothing")
 	}
 	_, again := stack(t, w, FoldBelt, 9)
-	if a, b := composer.Z(query(w.Positions[0]), env), again.Z(query(w.Positions[0]), env); a != b {
+	if a, b := composer.Z(query(w.Positions[raised]), env), again.Z(query(w.Positions[raised]), env); a != b {
 		t.Fatalf("same stack rebuilt gave %v then %v", a, b)
 	}
 }
