@@ -29,7 +29,7 @@ import (
 // vergence (0.6), echelon (0.5), valley_fraction (0.5), crack_amplitude (0.6),
 // crack_size_km (250), flaw_size_km (1200), flaw_bend (0.5), stress_km (500),
 // boundary_reach_km (300), boundary_speed_km_per_my (100), edge_taper_km (150),
-// max_fold_km (500).
+// max_fold_km (500), peak_size_km (700), peak_depth (0.5).
 const FoldBelt = "fold_belt"
 
 // foldRatios are the wavelengths of the fold train relative to the base ridge
@@ -69,6 +69,8 @@ func init() {
 			{Name: "boundary_speed_km_per_my", Default: 100, Min: 1, Max: 500, Doc: "km/My of convergence at which a boundary is at full strength"},
 			{Name: "edge_taper_km", Default: 150, Min: 0, Max: 1000, Doc: "km; fade to zero before the overriding plate's edge; 0 disables the fade"},
 			{Name: "max_fold_km", Default: 500, Min: 50, Max: 5000, Doc: "km; fold-direction length (100 km per unit) at which the fold gate is 1"},
+			{Name: "peak_size_km", Default: 700, Min: 100, Max: 5000, Doc: "km; size of the highest-ground clusters along the belt"},
+			{Name: "peak_depth", Default: 0.5, Min: 0, Max: 1, Doc: "share of a crest the peak field may remove between clusters"},
 		},
 	})
 }
@@ -99,6 +101,8 @@ type foldBelt struct {
 	boundary       *pathContext // smoothed plate boundaries, or nil
 	boundaryReach  float64      // km
 	boundarySpeed  float64      // km/My
+	peakSize       float64      // km
+	peakDepth      float64      // share of a crest
 	noise          valueNoise
 }
 
@@ -135,6 +139,8 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 		flawBend:       param(params, "flaw_bend", 0.5),
 		boundaryReach:  param(params, "boundary_reach_km", 300),
 		boundarySpeed:  param(params, "boundary_speed_km_per_my", 100),
+		peakSize:       param(params, "peak_size_km", 700),
+		peakDepth:      param(params, "peak_depth", 0.5),
 		noise:          newValueNoise(seed),
 	}
 	// The plate boundary is a cleaner axis source than the per-sample fold
@@ -324,6 +330,10 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	train /= norm
 	crest := smoothstep(0.35, 1, train)
 	trough := smoothstep(0.35, 1, 1-train)
+	// The peak field clusters the highest ground into massifs instead of
+	// letting every crest reach the same height.
+	peak := b.noise.at(p.P, radius, b.peakSize, spacing)
+	crest *= 1 - b.peakDepth + b.peakDepth*(0.5+0.5*peak)
 	// Mostly a raised belt, cut by troughs: a zero-mean wave leaves most of
 	// the belt too close to black to read.
 	profile := 0.3 + 0.7*crest - b.valleyDepth*trough
