@@ -4,6 +4,7 @@ package fengine
 
 import (
 	"math"
+	"sync"
 
 	"github.com/maloquacious/yaee"
 )
@@ -107,4 +108,30 @@ func (e *Env) meshDistances(isSource func(int) bool) []float64 {
 		distances[i] = float64(h) * spacing
 	}
 	return distances
+}
+
+// contextEntry is one lazily built shared value.
+type contextEntry struct {
+	once  sync.Once
+	value any
+	err   error
+}
+
+// Context returns a named value shared by everything using this Env, building
+// it at most once. Layers that need the same expensive derived field, such as
+// a smoothed path, share it here instead of rebuilding it per layer. build is
+// called at most once per name; a name is a package-qualified identifier.
+func (e *Env) Context(name string, build func() (any, error)) (any, error) {
+	e.contextMu.Lock()
+	if e.contexts == nil {
+		e.contexts = make(map[string]*contextEntry)
+	}
+	entry, ok := e.contexts[name]
+	if !ok {
+		entry = &contextEntry{}
+		e.contexts[name] = entry
+	}
+	e.contextMu.Unlock()
+	entry.once.Do(func() { entry.value, entry.err = build() })
+	return entry.value, entry.err
 }

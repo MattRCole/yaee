@@ -38,6 +38,24 @@ type pathContextParams struct {
 	NoiseSize      float64 // km, wavelength of the coarsest octave
 }
 
+// withDefaults fills the zero fields and bounds the dense spacing by the
+// world: the dense polyline is at most half a sample spacing, so a world
+// generated at 10 km is still followed faithfully. The smoothing window stays
+// as configured, in km, so it removes the same physical grain at any
+// resolution.
+func (p pathContextParams) withDefaults(env *fengine.Env) pathContextParams {
+	if p.DenseKm <= 0 {
+		p.DenseKm = 10
+	}
+	if p.NoiseSize <= 0 {
+		p.NoiseSize = 300
+	}
+	if spacing := env.MeanSpacingKm(); spacing > 0 {
+		p.DenseKm = min(p.DenseKm, spacing/2)
+	}
+	return p
+}
+
 // newPathContext builds the dense, smoothed, re-detailed form of every path
 // of the given kind.
 func newPathContext(env *fengine.Env, kind yaee.PathKind, seed uint64, p pathContextParams) (*pathContext, error) {
@@ -48,6 +66,7 @@ func newPathContext(env *fengine.Env, kind yaee.PathKind, seed uint64, p pathCon
 	if p.NoiseSize <= 0 {
 		p.NoiseSize = 300
 	}
+	p = p.withDefaults(env)
 	noise := newValueNoise(seed)
 	c := &pathContext{radius: env.Radius(), env: env}
 	// Boundary kinematics is per path and control; index it by path.
@@ -76,7 +95,10 @@ func newPathContext(env *fengine.Env, kind yaee.PathKind, seed uint64, p pathCon
 // carries the kinematics of the control that starts its interval.
 func (c *pathContext) addPolyline(dense [][3]float64, closed bool, p pathContextParams, noise valueNoise,
 	controls []int32, samples []yaee.BoundaryKinematicSample) {
-	dense = smoothPolyline(dense, int(math.Round(p.SmoothKm/p.DenseKm)), closed)
+	// Never smooth over more than a fifth of the path: on a short path a
+	// window set by the sample spacing would collapse it to a point.
+	halfWidth := min(int(math.Round(p.SmoothKm/p.DenseKm)), len(dense)/10)
+	dense = smoothPolyline(dense, halfWidth, closed)
 	dense = renoisePolyline(dense, noise, c.radius, p, closed)
 	start := len(c.points)
 	c.points = append(c.points, dense...)
@@ -291,6 +313,21 @@ func (c *pathContext) distance(p [3]float64) float64 {
 		}
 	}
 	return sign * km
+}
+
+// shorelineContext returns the smoothed, re-detailed shoreline, shared by
+// every layer through the Env.
+func shorelineContext(env *fengine.Env) (*pathContext, error) {
+	value, err := env.Context("layers.shoreline", func() (any, error) {
+		return newPathContext(env, yaee.PathShoreline, env.World.Config.Seed, pathContextParams{
+			DenseKm: 10, SmoothKm: 100, NoiseAmplitude: 10, NoiseSize: 300,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	context, _ := value.(*pathContext)
+	return context, nil
 }
 
 // distanceToSegment returns the chord distance from p to the segment a-b.

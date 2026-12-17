@@ -24,6 +24,7 @@ type continentContext struct {
 // smoothing is the number of mesh averaging passes on the crust share.
 func newContinentContext(env *fengine.Env, seed uint64, p pathContextParams, smoothing int) (*continentContext, error) {
 	world := env.World
+	p = p.withDefaults(env)
 	crust := world.Attribute(yaee.AttrCrustType)
 	if crust == nil || crust.Type != yaee.Uint8 || crust.Components != 1 {
 		return nil, fmt.Errorf("needs the uint8 %s attribute", yaee.AttrCrustType)
@@ -59,6 +60,21 @@ func (c *continentContext) distance(p [3]float64) float64 {
 		sign = -1
 	}
 	return sign * km
+}
+
+// continentalContext returns the continental margin, shared by every layer
+// through the Env.
+func continentalContext(env *fengine.Env) (*continentContext, error) {
+	value, err := env.Context("layers.continent", func() (any, error) {
+		return newContinentContext(env, env.World.Config.Seed, pathContextParams{
+			DenseKm: 10, SmoothKm: 100, NoiseAmplitude: 10, NoiseSize: 300,
+		}, 20)
+	})
+	if err != nil {
+		return nil, err
+	}
+	context, _ := value.(*continentContext)
+	return context, nil
 }
 
 // levelLoops returns the closed contours of scalar at level, as ordered

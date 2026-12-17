@@ -24,6 +24,25 @@ func exampleWorld(t *testing.T) *yaee.World {
 	return w
 }
 
+func TestContextSharesByName(t *testing.T) {
+	env, err := NewEnv(exampleWorld(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	build := func() (any, error) { calls++; return "value", nil }
+	first, err := env.Context("test.shared", build)
+	if err != nil || first != "value" {
+		t.Fatalf("Context = %v, %v", first, err)
+	}
+	if again, _ := env.Context("test.shared", build); again != "value" || calls != 1 {
+		t.Fatalf("Context built %d times, want 1", calls)
+	}
+	if other, _ := env.Context("test.other", func() (any, error) { return "other", nil }); other != "other" {
+		t.Fatalf("a different name gave %v", other)
+	}
+}
+
 func TestEnvCachesSharedContext(t *testing.T) {
 	env, err := NewEnv(exampleWorld(t))
 	if err != nil {

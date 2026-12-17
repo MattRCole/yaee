@@ -107,6 +107,8 @@ type Env struct {
 	spacingKm          float64
 	oceanOnce          sync.Once
 	ocean              []float64
+	contextMu          sync.Mutex
+	contexts           map[string]*contextEntry
 }
 
 // NewEnv builds the context for w.

@@ -65,7 +65,7 @@ func query(p [3]float64) fengine.Query {
 }
 
 func TestFeatureTypesAreRegistered(t *testing.T) {
-	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench, Forearc, FoldBelt} {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench, Forearc, FoldBelt, ContinentalMargin} {
 		if !slices.Contains(fengine.Types(), typ) {
 			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
 		}
@@ -595,6 +595,38 @@ func TestFoldBeltUsesBoundaryMotion(t *testing.T) {
 	}
 	if !changed {
 		t.Fatal("the boundary's motion changed nothing")
+	}
+}
+
+// TestContinentalMarginFollowsCoasts: on a world fine enough to resolve the
+// margin, the coastal ridge raises some samples and the shelf lowers others,
+// deterministically.
+func TestContinentalMarginFollowsCoasts(t *testing.T) {
+	cfg := yaee.DefaultConfig()
+	cfg.SampleSpacing = 300
+	cfg.Duration = 0
+	cfg.Plates = 4
+	cfg.Seed = 7
+	w, err := yaee.Generate(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, composer := stack(t, w, ContinentalMargin, 5)
+	raised, lowered := 0, 0
+	for _, p := range w.Positions {
+		switch z := composer.Z(query(p), env); {
+		case z > 0.01:
+			raised++
+		case z < -0.01:
+			lowered++
+		}
+	}
+	if raised == 0 || lowered == 0 {
+		t.Fatalf("the margin raised %d and lowered %d samples, want both", raised, lowered)
+	}
+	_, again := stack(t, w, ContinentalMargin, 5)
+	if a, b := composer.Z(query(w.Positions[0]), env), again.Z(query(w.Positions[0]), env); a != b {
+		t.Fatalf("same stack rebuilt gave %v then %v", a, b)
 	}
 }
 

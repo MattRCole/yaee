@@ -368,6 +368,12 @@ over the triangles, and each loop is smoothed and renoised. Its distance is
 signed by the smoothed share, positive inside continental crust. This is the
 continuous replacement for the nearest-sample `crust_type` mask.
 
+Both contexts are shared through `Env.Context`: a named value built once per
+Env, so twelve layers do not rebuild the same shoreline twelve times. The dense
+spacing is capped at half the world's sample spacing, so a world generated at
+10 km is followed faithfully; the smoothing window stays in km, so it removes
+the same physical grain at any resolution.
+
 ## Cue inventory
 
 What the layers read today: `plate`, `crust_type`, `oceanic_age`,
@@ -422,7 +428,8 @@ there are samples.
 
 Registered layers: `andean_belt`, `himalayan_belt`, `ocean_ridge`,
 `collision_belt`, `rift_relief`, `arc_volcanoes`, `flood_basalt`,
-`transform_fabric`, `intracratonic_basin`, `trench`, `forearc`, `fold_belt`.
+`transform_fabric`, `intracratonic_basin`, `trench`, `forearc`, `fold_belt`,
+`continental_margin`.
 
 Next in the subduction set: accretionary prism, back-arc basin, and an arc
 ridge distinct from the cones.
