@@ -63,31 +63,38 @@ func newPathContext(env *fengine.Env, kind yaee.PathKind, seed uint64, p pathCon
 		if len(dense) < 2 {
 			continue
 		}
-		dense = smoothPolyline(dense, int(math.Round(p.SmoothKm/p.DenseKm)), path.Closed)
-		dense = renoisePolyline(dense, noise, c.radius, p, path.Closed)
-		start := len(c.points)
-		c.points = append(c.points, dense...)
-		c.next = append(c.next, make([]int32, len(dense))...)
-		c.normal = append(c.normal, make([]float64, len(dense))...)
-		c.flags = append(c.flags, make([]uint8, len(dense))...)
-		samples := kinematics[uint32(pathIndex)]
-		for i := range dense {
-			c.next[start+i] = -1
-			if i+1 < len(dense) {
-				c.next[start+i] = int32(start + i + 1)
-			} else if path.Closed {
-				c.next[start+i] = int32(start)
-			}
-			if control := controls[i]; int(control) < len(samples) {
-				c.normal[start+i] = samples[control].NormalSpeed
-				c.flags[start+i] = samples[control].Flags
-			}
-		}
+		c.addPolyline(dense, path.Closed, p, noise, controls, kinematics[uint32(pathIndex)])
 	}
 	if len(c.points) > 0 {
 		c.tree = newPointTree(c.points)
 	}
 	return c, nil
+}
+
+// addPolyline smooths and renoises one dense polyline and appends it to the
+// context. controls and samples are optional: when both are given, each point
+// carries the kinematics of the control that starts its interval.
+func (c *pathContext) addPolyline(dense [][3]float64, closed bool, p pathContextParams, noise valueNoise,
+	controls []int32, samples []yaee.BoundaryKinematicSample) {
+	dense = smoothPolyline(dense, int(math.Round(p.SmoothKm/p.DenseKm)), closed)
+	dense = renoisePolyline(dense, noise, c.radius, p, closed)
+	start := len(c.points)
+	c.points = append(c.points, dense...)
+	c.next = append(c.next, make([]int32, len(dense))...)
+	c.normal = append(c.normal, make([]float64, len(dense))...)
+	c.flags = append(c.flags, make([]uint8, len(dense))...)
+	for i := range dense {
+		c.next[start+i] = -1
+		if i+1 < len(dense) {
+			c.next[start+i] = int32(start + i + 1)
+		} else if closed {
+			c.next[start+i] = int32(start)
+		}
+		if controls != nil && int(controls[i]) < len(samples) {
+			c.normal[start+i] = samples[controls[i]].NormalSpeed
+			c.flags[start+i] = samples[controls[i]].Flags
+		}
+	}
 }
 
 // samplePath evaluates a path's Hermite spline at about spacingKm between

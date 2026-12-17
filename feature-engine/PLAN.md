@@ -324,6 +324,17 @@ Rules for every slice:
 - One shared front or boundary context serves a whole feature set instead of
   one search per layer.
 
+`fold_belt` is at a checkpoint: a front-following asymmetric envelope,
+along-strike segmentation, a fold train with asymmetric limbs, en-echelon
+offsets, a zero-set crack network, shortening-scaled strength, a flaw-bent
+phase, a smoothed plate-boundary axis with `BKIN` strength, and a peak field.
+The remaining mountain detail is in Layer backlog.
+
+The full stack is not capped: over seeds it raises the surface to 14.1 km and
+lowers it to -15.3 km, with 0.4% of samples above `max_continental_elevation_km`.
+The simulation caps elevation; features add on top. Decide whether the viewer
+clamps or the layers keep a budget.
+
 ## Path-derived detail
 
 The mesh says where a feature is; the function decides its shape. `PATH` is a
@@ -350,6 +361,12 @@ The first consumer is `fold_belt`: within `boundary_reach_km` of a plate
 boundary, the smoothed boundary tangent steers the fold axis, and the
 boundary's recorded normal speed sets the belt's strength (negative is
 convergence).
+
+The same curve machinery builds the continental margin (`crust.go`): the crust
+share is smoothed over the mesh, its 0.5 level set is extracted as closed loops
+over the triangles, and each loop is smoothed and renoised. Its distance is
+signed by the smoothed share, positive inside continental crust. This is the
+continuous replacement for the nearest-sample `crust_type` mask.
 
 ## Cue inventory
 
@@ -409,6 +426,11 @@ Registered layers: `andean_belt`, `himalayan_belt`, `ocean_ridge`,
 
 Next in the subduction set: accretionary prism, back-arc basin, and an arc
 ridge distinct from the cones.
+
+Mountain-belt detail still open: age fade from `orogeny_age`, adjacent
+foreland and back-arc lows, damage-zone roughness around cracks, conjugate
+fracture sets at about ±30° to shortening, strike-slip offset markers, and
+intermontane basins between thrusts.
 
 Then the glossary categories with no layer at all: foreland basin, hotspot and
 seamount chain, shield and fissure and caldera edifices, broad uplift and
