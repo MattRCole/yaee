@@ -3,6 +3,15 @@
 How the module grows from a layer catalogue into a queryable world artifact.
 `README.md` says what exists today; this file says where it goes.
 
+## Status
+
+The queryable artifact exists: `fengine pack` writes one, `fengine mesh`
+samples it, and a tagged build embeds it in the executable. Facts are computed
+by the planet-viewer server from the packed stack and served at `/facts`; the
+artifact does not carry them yet. The current work is feature detail: each
+geological feature set is deepened one vertical slice at a time (see
+"Feature detail work").
+
 ## Goal
 
 Pack a yaee world and a tuned feature stack into one artifact that answers,
@@ -88,6 +97,8 @@ Settled:
 | Facts at query time | Optional: answering the height must not require the facts data. |
 | Determinism | A given artifact and query point gives the same answer, bit for bit, on one architecture. |
 | Module boundary | A separate module from yaee; it never changes yaee's datafile. |
+| Execution strategy | The artifact is semantic: it describes the feature program, not how it is executed. The live stack is the oracle; a baked, table-driven interpreter comes first, and native codegen (Go source or LLVM IR) only if profiling justifies it. No custom IR. |
+| Tuner and baked product | The tuner edits the live stack in planet-viewer; an accepted stack is baked. They are the same stack in two renderings, not two products. |
 
 Not settled: see Open questions.
 
@@ -154,43 +165,46 @@ and is not part of the artifact contract.
 
 ## Artifact
 
-One file: the yaee datafile plus feature-engine sections. yaee's format is
-already sectioned and uncompressed, so a reader can seek to what it needs and
-skip the rest; if compression is added later it must be independently
-decompressible blocks, for the same reason.
+One file, specified byte by byte in [docs/artifact.md](docs/artifact.md): a
+wrapper around the yaee datafile, which it does not change.
 
-| Section | Contents | Needed for |
-|---------|----------|------------|
-| `META`, `SMPL`, `TRIS`, `ATTR`, ... | the yaee world, as today | masks, facts |
-| `FENG` | format version, module version, layer stack, seeds | every query |
-| `FACTS` | region records, indexes, LOD ranges | facts queries only |
+| Part | Contents |
+|------|----------|
+| Header | magic `FENG`, format version, flags (bit 0: the world is gzipped), stack JSON length |
+| Stack JSON | the layer records, as a stack file holds them |
+| World length | the number of world bytes that follow |
+| World | the yaee datafile unchanged, gzipped when bit 0 is set |
 
-`FENG` and `FACTS` are specified byte by byte in a document under
-`feature-engine/docs/`, written for coding agents as `docs/datafile.md` is:
-every unit, type, range, byte layout, and error.
+Any yaee reader can still read the world bytes. The reader rejects a bad
+magic, a bad version, a stack length past the data, a world length that does
+not match the bytes, bad stack JSON, or a bad gzip stream.
+
+Facts are not stored in the artifact today; the planet-viewer server extracts
+them from the packed stack at startup and serves them at `/facts`. A `FACTS`
+section, or a second file, remains an option when a consumer needs them
+without the server.
 
 ## Facts
 
 Facts are the labelled landscape: per feature region, a record with a stable
-ID, kind, centroid, bounding cap, area, min and max of the modifier, and the
-IDs of adjacent regions. They are extracted at pack time by scanning the
-composed field at native resolution and grouping connected samples, and are
-filtered at query time by bounding cap and by the LOD at which each fact is
-visible.
+ID, kind, centre, bounding cap, area, height range and mean, and the layer's
+maximum influence.
 
-Storage options weighed:
+The planet-viewer server extracts them at startup: it scans every enabled
+layer over the world's samples, groups connected samples, keeps a
+sample-to-fact map per layer, and serves them at `/facts?lat=&lon=`
+(planet-viewer `PROTOCOL.md`). IDs are content-derived - the layer type and
+the region's lowest sample index - so adding an unrelated layer does not
+renumber existing regions. A stack change through the viewer's tuner does not
+refresh them: they stay those of the packed stack until the server restarts.
 
-- **Separate datafile**: simplest, keeps the height artifact small. Chosen
-  fallback.
-- **Section in the same artifact**: works because sections are skipped by
-  offset; chosen for the default single-file artifact.
+Storage options weighed for when the artifact must carry them:
+
+- **Separate datafile**: simplest, keeps the height artifact small.
+- **Section in the same artifact**: works because a reader seeks by offset.
 - **Second executable**: rejected; two programs to keep in step for no gain.
 - **Partially decompressible compression**: not needed while the format is
   uncompressed; if compression comes, seekable frames give the same effect.
-
-IDs are derived from content (feature type, seed, and the lowest sample index
-of the region), not from enumeration order, so adding a layer does not
-renumber existing regions.
 
 ## Phases
 
@@ -236,6 +250,8 @@ band.
 
 ### 4. The artifact, embedding, and mesh output
 
+**Done.** The artifact is specified in [docs/artifact.md](docs/artifact.md).
+
 One artifact holds a world and a tuned stack, the command can embed it in the
 executable, and `fengine mesh` turns it into surface points.
 
@@ -262,17 +278,20 @@ artifact bytes are documented; round trip, corruption, and grid tests pass.
 
 ### 5. Facts
 
-Extraction, stable IDs, the `FACTS` section, and `fengine facts`. Tests:
-connected regions of a constructed field match the regions constructed; IDs
-are unchanged when an unrelated layer is added; a facts query without the
-section fails cleanly, and one within it returns the same records as the
-full scan.
+**Partly done, in the server.** The planet-viewer server extracts region facts
+from the packed stack, keeps per-layer sample maps, and serves `/facts` with
+influence at the query point; the viewer has a click-to-open fact window.
+Tests cover region extraction, the empty case, argument errors, and exact
+point containment.
+
+Left: carrying facts in the artifact itself, a standalone `fengine facts`
+command, and refreshing them after a stack change without a server restart.
 
 ### 6. Presets
 
-Named tuned stacks for the fantasy settings the user asks for, each checked
-through the review page. A preset is a stack file plus a short description of
-what it is for.
+Deferred until the detail pass has settled the layers. Named tuned stacks for
+the fantasy settings the user asks for, each checked through the review page.
+A preset is a stack file plus a short description of what it is for.
 
 ### 7. Later, optional
 
@@ -280,12 +299,37 @@ what it is for.
 - Volume records for caves and ore, separate from the height field.
 - More layers, from the glossary backlog.
 
+## Feature detail work
+
+Each geological feature set is deepened one vertical slice at a time: one
+layer end to end - constructor, registration, description, default stack,
+`ScaleKm` and `Bounds`, tests, review - then the next component of the set.
+The subduction system is first because its cues are the richest: `SFRN`
+fronts, stable plate identities, dome/trench geometry, crust type, and arc
+proxies. The trench and the forearc exist; the accretionary prism and the
+back-arc basin are next.
+
+The thirteen documents under [docs/research/](docs/research/README.md) are the
+method landscape for this work. They are a resource, not a specification: they
+list external methods, parameters, pitfalls, and links to papers and public
+code, and they do not describe our layers. Pick one method per slice,
+implement it, review it, and only then add the next.
+
+Rules for every slice:
+
+- Masks come from world context - crust, plates, events, stable identities -
+  never from the sign of elevation alone.
+- Shapes are analytic and band-limited; the layer declares `ScaleKm` and
+  `Bounds`, and a zero mask returns a zero modifier.
+- One shared front or boundary context serves a whole feature set instead of
+  one search per layer.
+
 ## Done when, for the first artifact release
 
 - `fengine pack` writes one artifact from a yaee datafile and a stack.
-- `fengine query` answers any direction at any spacing, filtered by band,
+- `fengine mesh` answers any box at any spacing, filtered by band,
   deterministically.
-- Facts are readable in the same artifact and optional to load.
+- Facts are readable from the same artifact or the server that loads it.
 - The artifact specification is complete enough that a coding agent writes a
   reader in another language from it alone.
 - The review page still renders every layer, and a preset stack is accepted
@@ -293,7 +337,14 @@ what it is for.
 
 ## Layer backlog
 
-The glossary's categories not yet covered: foreland basin, hotspot and
+Registered layers: `andean_belt`, `himalayan_belt`, `ocean_ridge`,
+`collision_belt`, `rift_relief`, `arc_volcanoes`, `flood_basalt`,
+`transform_fabric`, `intracratonic_basin`, `trench`, `forearc`.
+
+Next in the subduction set: accretionary prism, back-arc basin, and an arc
+ridge distinct from the cones.
+
+Then the glossary categories with no layer at all: foreland basin, hotspot and
 seamount chain, shield and fissure and caldera edifices, broad uplift and
 subsidence, and dedicated fold-belt and normal/reverse fault layers.
 
@@ -301,10 +352,10 @@ subsidence, and dedicated fold-belt and normal/reverse fault layers.
 
 - Is `SpacingKm` the only LOD input, or do callers also want an integer level
   for caching?
-- Does the artifact embed the yaee world, or reference a separate yaee file?
-- Are facts on by default in the artifact, or a second file?
+- Are facts stored in the artifact, a second file, or only the server?
 - Is the height stored as float64 or float32?
 - Is there a Go library API besides the command, and does it expose the
   composer directly?
 - When are `DZ` values normalized to a unitless shape, with the amplitude
   moved into the stack entry?
+- Does the tile mask want one selected layer (today) or several layers at once?
