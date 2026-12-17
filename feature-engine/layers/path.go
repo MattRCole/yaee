@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package layers
+
+import (
+	"math"
+	"sort"
+
+	"github.com/maloquacious/yaee"
+	"github.com/maloquacious/yaee/feature-engine"
+)
+
+// pathContext is one kind of the world's paths, smoothed and re-detailed.
+//
+// PATH is a contour of the final sample mesh, so it inherits the sample
+// spacing's grain. The mesh says where the path runs; the function decides
+// its shape: the controls are sampled densely, low-passed in arc length, and
+// displaced along the normal by red-spectrum noise. Queries use a kd-tree
+// over the dense points, so the answer does not depend on the sample grid.
+//
+// The sign of a distance is taken from the world: positive where the nearest
+// sample has elevation at or above sea level.
+type pathContext struct {
+	radius float64
+	env    *fengine.Env
+	points [][3]float64
+	next   []int32 // per point: the following point of the same path, or -1
+	tree   *pointTree
+}
+
+// pathContextParams are the tunables of newPathContext.
+type pathContextParams struct {
+	DenseKm       float64 // spacing of the dense polyline
+	SmoothKm      float64 // half-window of the arc-length low-pass
+	NoiseAmplitude float64 // km, displacement of the coarsest octave
+	NoiseSize     float64 // km, wavelength of the coarsest octave
+}
+
+// newPathContext builds the dense, smoothed, re-detailed form of every path
+// of the given kind.
+func newPathContext(env *fengine.Env, kind yaee.PathKind, seed uint64, p pathContextParams) (*pathContext, error) {
+	world := env.World
+	if p.DenseKm <= 0 {
+		p.DenseKm = 10
+	}
+	if p.NoiseSize <= 0 {
+		p.NoiseSize = 300
+	}
+	noise := newValueNoise(seed)
+	c := &pathContext{radius: env.Radius(), env: env}
+	for _, path := range world.Paths {
+		if path.Kind != kind || len(path.Controls) < 2 {
+			continue
+		}
+		dense := samplePath(path, c.radius, p.DenseKm)
+		if len(dense) < 2 {
+			continue
+		}
+		dense = smoothPolyline(dense, int(math.Round(p.SmoothKm/p.DenseKm)), path.Closed)
+		dense = renoisePolyline(dense, noise, c.radius, p, path.Closed)
+		start := len(c.points)
+		c.points = append(c.points, dense...)
+		c.next = append(c.next, make([]int32, len(dense))...)
+		for i := range dense {
+			c.next[start+i] = -1
+			if i+1 < len(dense) {
+				c.next[start+i] = int32(start + i + 1)
+			} else if path.Closed {
+				c.next[start+i] = int32(start)
+			}
+		}
+	}
+	if len(c.points) > 0 {
+		c.tree = newPointTree(c.points)
+	}
+	return c, nil
+}
+
+// samplePath evaluates a path's Hermite spline at about spacingKm between
+// points. The curve is the document's: H(t) for one interval, normalized.
+func samplePath(path yaee.Path, radius, spacingKm float64) [][3]float64 {
+	controls := path.Controls
+	var points [][3]float64
+	intervals := len(controls) - 1
+	if path.Closed {
+		intervals = len(controls)
+	}
+	for i := range intervals {
+		p0, m0 := controls[i].Position, controls[i].Tangent
+		p1, m1 := controls[(i+1)%len(controls)].Position, controls[(i+1)%len(controls)].Tangent
+		steps := max(1, int(math.Ceil(radius*angleBetween(p0, p1)/spacingKm)))
+		for s := range steps {
+			t := float64(s) / float64(steps)
+			points = append(points, hermitePoint(p0, m0, p1, m1, t))
+		}
+	}
+	if !path.Closed {
+		points = append(points, controls[len(controls)-1].Position)
+	}
+	return points
+}
+
+// hermitePoint is the spherical cubic Hermite H(t), normalized, from the
+// datafile's PATH semantics.
+func hermitePoint(p0, m0, p1, m1 [3]float64, t float64) [3]float64 {
+	t2, t3 := t*t, t*t*t
+	h00 := 2*t3 - 3*t2 + 1
+	h10 := t3 - 2*t2 + t
+	h01 := -2*t3 + 3*t2
+	h11 := t3 - t2
+	v := [3]float64{
+		h00*p0[0] + h10*m0[0] + h01*p1[0] + h11*m1[0],
+		h00*p0[1] + h10*m0[1] + h01*p1[1] + h11*m1[1],
+		h00*p0[2] + h10*m0[2] + h01*p1[2] + h11*m1[2],
+	}
+	return normalizeVec(v)
+}
+
+// smoothPolyline averages points over a window of halfWidth points, three
+// passes, which is a cheap approximation of a Gaussian on arc length. A
+// closed path wraps; an open one shrinks its window at the ends so its
+// endpoints stay put.
+func smoothPolyline(points [][3]float64, halfWidth int, closed bool) [][3]float64 {
+	if halfWidth < 1 || len(points) < 3 {
+		return points
+	}
+	cur := append([][3]float64(nil), points...)
+	n := len(points)
+	for range 3 {
+		next := make([][3]float64, n)
+		for i := range n {
+			var sum [3]float64
+			count := 0
+			lo, hi := i-halfWidth, i+halfWidth
+			if closed {
+				for k := lo; k <= hi; k++ {
+					j := ((k % n) + n) % n
+					sum[0] += cur[j][0]
+					sum[1] += cur[j][1]
+					sum[2] += cur[j][2]
+					count++
+				}
+			} else {
+				// Clamp the window and weight the edge copies once, so the
+				// endpoint is its own average and does not drift.
+				for k := lo; k <= hi; k++ {
+					j := min(max(k, 0), n-1)
+					sum[0] += cur[j][0]
+					sum[1] += cur[j][1]
+					sum[2] += cur[j][2]
+					count++
+				}
+			}
+			next[i] = normalizeVec([3]float64{sum[0] / float64(count), sum[1] / float64(count), sum[2] / float64(count)})
+		}
+		// Keep the endpoints exact for an open path.
+		if !closed {
+			next[0], next[n-1] = cur[0], cur[n-1]
+		}
+		cur = next
+	}
+	return cur
+}
+
+// renoisePolyline displaces each point along the curve's normal by a sum of
+// noise octaves whose amplitude halves with each doubling of frequency.
+func renoisePolyline(points [][3]float64, noise valueNoise, radius float64, p pathContextParams, closed bool) [][3]float64 {
+	if p.NoiseAmplitude == 0 {
+		return points
+	}
+	n := len(points)
+	out := make([][3]float64, n)
+	for i := range n {
+		prev, next := i-1, i+1
+		if closed {
+			prev, next = (i-1+n)%n, (i+1)%n
+		} else {
+			prev, next = max(prev, 0), min(next, n-1)
+		}
+		tangent := normalizeVec([3]float64{
+			points[next][0] - points[prev][0],
+			points[next][1] - points[prev][1],
+			points[next][2] - points[prev][2],
+		})
+		normal := normalizeVec(crossVec(points[i], tangent))
+		offset := 0.0
+		for octave := range maxOctaves {
+			size := math.Ldexp(p.NoiseSize, -octave)
+			if size < p.DenseKm {
+				break
+			}
+			offset += math.Ldexp(p.NoiseAmplitude, -octave) *
+				noise.at(points[i], radius, size, p.DenseKm)
+		}
+		out[i] = normalizeVec([3]float64{
+			points[i][0] + normal[0]*offset,
+			points[i][1] + normal[1]*offset,
+			points[i][2] + normal[2]*offset,
+		})
+	}
+	return out
+}
+
+// distance returns the distance in km to the path, positive on land and
+// negative at sea. It is +Inf when the world has no path of the kind.
+func (c *pathContext) distance(p [3]float64) float64 {
+	if c.tree == nil {
+		return math.Inf(1)
+	}
+	index, chord := c.tree.nearest(p)
+	if index < 0 {
+		return math.Inf(1)
+	}
+	// The nearest dense point bounds the nearest point on its segments.
+	best := chord
+	for _, j := range []int32{index, c.next[index]} {
+		if j < 0 {
+			continue
+		}
+		best = min(best, distanceToSegment(p, c.points[index], c.points[j]))
+	}
+	km := c.radius * 2 * math.Asin(min(1, best/2))
+	sign := 1.0
+	if elevation := c.env.World.Attribute(yaee.AttrElevation); elevation != nil && elevation.Type == yaee.Float64 {
+		if elevation.Float64s[c.env.NearestSample(p)] < 0 {
+			sign = -1
+		}
+	}
+	return sign * km
+}
+
+// distanceToSegment returns the chord distance from p to the segment a-b.
+func distanceToSegment(p, a, b [3]float64) float64 {
+	ab := [3]float64{b[0] - a[0], b[1] - a[1], b[2] - a[2]}
+	ap := [3]float64{p[0] - a[0], p[1] - a[1], p[2] - a[2]}
+	denom := dotVec(ab, ab)
+	t := 0.0
+	if denom > 0 {
+		t = min(1, max(0, dotVec(ap, ab)/denom))
+	}
+	q := [3]float64{a[0] + t*ab[0], a[1] + t*ab[1], a[2] + t*ab[2]}
+	d := [3]float64{p[0] - q[0], p[1] - q[1], p[2] - q[2]}
+	return lengthVec(d)
+}
+
+// pointTree is a kd-tree over unit vectors for nearest-point queries.
+type pointTree struct {
+	points [][3]float64
+	order  []int32
+	nodes  []treeNode
+}
+
+// treeLeafSize is the most points a leaf holds.
+const treeLeafSize = 16
+
+type treeNode struct {
+	lo, hi      int32
+	axis        uint8
+	left, right int32
+	min, max    [3]float64
+}
+
+func newPointTree(points [][3]float64) *pointTree {
+	t := &pointTree{points: points, order: make([]int32, len(points))}
+	for i := range t.order {
+		t.order[i] = int32(i)
+	}
+	t.nodes = append(t.nodes, treeNode{})
+	t.build(0, 0, int32(len(points)))
+	return t
+}
+
+// build fills node from the points order[lo:hi].
+func (t *pointTree) build(node, lo, hi int32) {
+	n := &t.nodes[node]
+	n.lo, n.hi = lo, hi
+	n.min, n.max = t.points[t.order[lo]], t.points[t.order[lo]]
+	for k := lo; k < hi; k++ {
+		p := t.points[t.order[k]]
+		for c := range 3 {
+			n.min[c] = min(n.min[c], p[c])
+			n.max[c] = max(n.max[c], p[c])
+		}
+	}
+	if hi-lo <= treeLeafSize {
+		n.left, n.right = -1, -1
+		return
+	}
+	axis := 0
+	for c := 1; c < 3; c++ {
+		if n.max[c]-n.min[c] > n.max[axis]-n.min[axis] {
+			axis = c
+		}
+	}
+	n.axis = uint8(axis)
+	mid := (lo + hi) / 2
+	base := int(lo)
+	sort.Slice(t.order[lo:hi], func(a, b int) bool {
+		return t.points[t.order[base+a]][axis] < t.points[t.order[base+b]][axis]
+	})
+	left := int32(len(t.nodes))
+	t.nodes = append(t.nodes, treeNode{}, treeNode{})
+	n = &t.nodes[node]
+	n.left, n.right = left, left+1
+	t.build(left, lo, mid)
+	t.build(left+1, mid, hi)
+}
+
+// nearest returns the index of the point nearest p and the chord distance.
+func (t *pointTree) nearest(p [3]float64) (int32, float64) {
+	best, index := math.Inf(1), int32(-1)
+	t.search(0, p, &best, &index)
+	return index, best
+}
+
+func (t *pointTree) search(node int32, p [3]float64, best *float64, index *int32) {
+	n := &t.nodes[node]
+	if boxChord(n.min, n.max, p) >= *best {
+		return
+	}
+	if n.left < 0 {
+		for k := n.lo; k < n.hi; k++ {
+			i := t.order[k]
+			d := [3]float64{t.points[i][0] - p[0], t.points[i][1] - p[1], t.points[i][2] - p[2]}
+			if chord := lengthVec(d); chord < *best {
+				*best, *index = chord, i
+			}
+		}
+		return
+	}
+	t.search(n.left, p, best, index)
+	t.search(n.right, p, best, index)
+}
+
+// boxChord returns the chord distance from p to the axis-aligned box.
+func boxChord(min, max, p [3]float64) float64 {
+	var d [3]float64
+	for c := range 3 {
+		if p[c] < min[c] {
+			d[c] = min[c] - p[c]
+		} else if p[c] > max[c] {
+			d[c] = p[c] - max[c]
+		}
+	}
+	return lengthVec(d)
+}

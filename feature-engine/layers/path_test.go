@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package layers
+
+import (
+	"math"
+	"testing"
+
+	"github.com/maloquacious/yaee"
+	"github.com/maloquacious/yaee/feature-engine"
+)
+
+// TestSmoothPolylineReducesWiggle: a zigzag is flatter after smoothing, and a
+// closed path stays closed.
+func TestSmoothPolylineReducesWiggle(t *testing.T) {
+	points := make([][3]float64, 41)
+	for i := range points {
+		y := 0.05
+		if i%2 == 0 {
+			y = -0.05
+		}
+		points[i] = normalizeVec([3]float64{1, float64(i) / 100, y})
+	}
+	smoothed := smoothPolyline(points, 3, false)
+	wiggle := func(ps [][3]float64) float64 {
+		w := 0.0
+		for i := 1; i < len(ps); i++ {
+			w = max(w, math.Abs(ps[i][2]-ps[i-1][2]))
+		}
+		return w
+	}
+	if before, after := wiggle(points), wiggle(smoothed); !(after < before/2) {
+		t.Fatalf("wiggle went from %v to %v, want less than half", before, after)
+	}
+	if smoothed[0] != points[0] || smoothed[len(smoothed)-1] != points[len(points)-1] {
+		t.Error("an open path's endpoints moved")
+	}
+
+	ring := make([][3]float64, 24)
+	for i := range ring {
+		a := 2 * math.Pi * float64(i) / float64(len(ring))
+		ring[i] = [3]float64{math.Cos(a), math.Sin(a), 0}
+	}
+	closed := smoothPolyline(ring, 2, true)
+	for i := range closed {
+		if math.Abs(lengthVec(closed[i])-1) > 1e-12 {
+			t.Fatalf("closed point %d is not unit length", i)
+		}
+	}
+}
+
+// TestPointTreeNearest: the tree finds the nearest of a scattered set.
+func TestPointTreeNearest(t *testing.T) {
+	points := make([][3]float64, 200)
+	for i := range points {
+		a := 2 * math.Pi * float64(i) / float64(len(points))
+		points[i] = [3]float64{math.Cos(a), math.Sin(a) * math.Cos(0.3), math.Sin(a) * math.Sin(0.3)}
+	}
+	tree := newPointTree(points)
+	for _, want := range []int32{0, 7, 100, 199} {
+		near := normalizeVec([3]float64{
+			points[want][0] + 0.001,
+			points[want][1] - 0.001,
+			points[want][2] + 0.001,
+		})
+		got, _ := tree.nearest(near)
+		if got != want {
+			t.Errorf("nearest to a point by %d is %d, want %d", want, got, want)
+		}
+	}
+}
+
+// circlePath returns a closed path of the given angular radius around
+// centre, with Hermite tangents from the circle's derivative.
+func circlePath(centre [3]float64, radiusRadians float64, controls int) yaee.Path {
+	u := normalizeVec(crossVec(centre, [3]float64{0, 0, 1}))
+	v := crossVec(centre, u)
+	position := func(k int) [3]float64 {
+		a := 2 * math.Pi * float64(k) / float64(controls)
+		return normalizeVec([3]float64{
+			math.Cos(radiusRadians)*centre[0] + math.Sin(radiusRadians)*(math.Cos(a)*u[0]+math.Sin(a)*v[0]),
+			math.Cos(radiusRadians)*centre[1] + math.Sin(radiusRadians)*(math.Cos(a)*u[1]+math.Sin(a)*v[1]),
+			math.Cos(radiusRadians)*centre[2] + math.Sin(radiusRadians)*(math.Cos(a)*u[2]+math.Sin(a)*v[2]),
+		})
+	}
+	path := yaee.Path{Kind: yaee.PathShoreline, Closed: true, StartJunction: -1, EndJunction: -1}
+	step := 2 * math.Pi / float64(controls)
+	for k := range controls {
+		a := 2 * math.Pi * float64(k) / float64(controls)
+		derivative := [3]float64{
+			math.Sin(radiusRadians) * step * (-math.Sin(a)*u[0] + math.Cos(a)*v[0]),
+			math.Sin(radiusRadians) * step * (-math.Sin(a)*u[1] + math.Cos(a)*v[1]),
+			math.Sin(radiusRadians) * step * (-math.Sin(a)*u[2] + math.Cos(a)*v[2]),
+		}
+		path.Controls = append(path.Controls, yaee.SplineControl{Position: position(k), Tangent: derivative})
+	}
+	return path
+}
+
+// TestPathContextDistance: a synthetic circular shoreline is found at its own
+// radius, its points are on it, the sign follows the world's elevation, and
+// renoising changes the shape.
+func TestPathContextDistance(t *testing.T) {
+	w := tinyWorld(t)
+	centre := [3]float64{1, 0, 0}
+	const radiusDegrees = 2
+	w.Paths = []yaee.Path{circlePath(centre, radiusDegrees*math.Pi/180, 8)}
+	elevation := w.Attribute(yaee.AttrElevation)
+	for i := range elevation.Float64s {
+		elevation.Float64s[i] = 1
+	}
+	env, err := fengine.NewEnv(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := pathContextParams{DenseKm: 5, SmoothKm: 30, NoiseAmplitude: 0, NoiseSize: 300}
+	context, err := newPathContext(env, yaee.PathShoreline, 3, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCentre := radiusDegrees * math.Pi / 180 * w.Config.Radius
+	if got := context.distance(centre); math.Abs(got-wantCentre) > 10 {
+		t.Errorf("distance at the centre = %v km, want about %v", got, wantCentre)
+	}
+	if got := context.distance(w.Paths[0].Controls[3].Position); math.Abs(got) > 5 {
+		t.Errorf("distance on the path = %v km, want near 0", got)
+	}
+	for i := range elevation.Float64s {
+		elevation.Float64s[i] = -1
+	}
+	if got := context.distance(centre); !(got < 0) {
+		t.Errorf("distance with every sample below sea level = %v, want negative", got)
+	}
+
+	params.NoiseAmplitude = 10
+	noised, err := newPathContext(env, yaee.PathShoreline, 3, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := context.distance(centre), noised.distance(centre); math.Abs(a-b) < 0.5 {
+		t.Errorf("renoising changed the centre distance by %v km, want a visible change", math.Abs(a-b))
+	}
+}
+
+// TestPathContextWithoutPaths: no path of the kind is an infinite distance.
+func TestPathContextWithoutPaths(t *testing.T) {
+	w := tinyWorld(t)
+	w.Paths = nil
+	env, err := fengine.NewEnv(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	context, err := newPathContext(env, yaee.PathShoreline, 3, pathContextParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := context.distance([3]float64{1, 0, 0}); !math.IsInf(got, 1) {
+		t.Fatalf("no paths gave %v, want +Inf", got)
+	}
+}

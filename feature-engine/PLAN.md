@@ -324,6 +324,67 @@ Rules for every slice:
 - One shared front or boundary context serves a whole feature set instead of
   one search per layer.
 
+## Path-derived detail
+
+The mesh says where a feature is; the function decides its shape. `PATH` is a
+contour of the final sample mesh, so it inherits the sample spacing's grain:
+its controls zigzag at triangle scale. The path context
+(`layers/path.go`) reads one path kind, samples each Hermite interval at about
+10 km, low-passes the polyline in arc length (about a 100 km half-window, three
+box passes, endpoints and closure preserved), and displaces it along the curve
+normal with red-spectrum noise (10 km at 300 km, amplitude halving per octave,
+octaves below the dense spacing dropped). Queries use a kd-tree over the dense
+points plus a segment refinement, so the answer does not depend on the sample
+grid. The sign of a distance is the nearest world sample's side: elevation at
+or above sea level is positive.
+
+Rules:
+- Open endpoints stay at their junction, and nothing is smoothed across a
+  junction where the plate pair changes.
+- The renoised path stays on the correct side: the mesh's crust and elevation
+  guard the displacement.
+- Renoising is band-limited like every other noise: no octave below twice the
+  query spacing.
+
+## Cue inventory
+
+What the layers read today: `plate`, `crust_type`, `oceanic_age`,
+`orogeny_type`, `orogeny_age`, `fold_direction`, `subduction_shortening_proxy_km`;
+and the `SFRN`, `COLL`, `PLIN` final map, and `PLAT` records.
+
+Not used by any layer yet: `thickness`, `ridge_direction`, `uplift`,
+`rock_type`, the six process budgets (`subduction_uplift_budget_km`,
+`collision_uplift_budget_km`, `erosion_budget_km`, `ocean_dampening_budget_km`,
+`trench_formation_budget_km`, `sediment_accretion_budget_km`),
+`subduction_lateral_proxy_km`, `subduction_proxy_availability`; and the
+`PMOT`, `TEVT`, `DPRX`, `CRDM`, `PATH`, `BKIN`, and `Junctions` records.
+
+## Detail at 1 km
+
+Yaee's physics is resolution-independent (km and My), so raising resolution is
+a capacity problem, not a model change. At Earth radius the sample count is
+N = round(8πR²/(√3 s²)), with the datafile and peak memory measured at full
+scale and extrapolated per sample:
+
+| Spacing | Samples | Datafile (~388 B/sample) | Peak RAM (~857 B/sample) |
+|---------|---------|--------------------------|--------------------------|
+| 25 km | 942,059 | 0.4 GB | 0.8 GB |
+| 1.28 km | 357,913,941 | 139 GB | 307 GB |
+| 1 km | 588,786,843 | 228 GB | 505 GB |
+
+`MaxSamples` is 357,913,941 (`MaxInt32/6`, so the 6N mesh indices fit an int32),
+so 1 km needs that lifted and int64 indices. Section lengths in the datafile
+are u64, so the format can hold the size; memory, run time (hours), and the
+downstream (the viewer loads a whole world) are the blockers.
+
+The useful split: per-sample fields are good for *where* (masks, weights);
+records are good for *what shape* (`PATH`, `SFRN`, `TEVT`, `COLL`, `PMOT`,
+`BKIN`, `DPRX`, `CRDM`). Detail below the sample spacing should come from the
+records as functions, not from a finer grid. The base field itself (elevation,
+crust state) is a nonlinear simulation result and needs either dense samples or
+a lossy basis: spherical harmonics at 1 km need about as many coefficients as
+there are samples.
+
 ## Done when, for the first artifact release
 
 - `fengine pack` writes one artifact from a yaee datafile and a stack.
