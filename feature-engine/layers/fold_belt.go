@@ -10,64 +10,90 @@ import (
 	"github.com/maloquacious/yaee/feature-engine"
 )
 
-// FoldBelt raises a segmented belt of parallel ridges and valleys over crust
-// that YAEE recorded as folded. The subduction front is the belt spine: the
-// cross-belt coordinate is the exact distance to the front, the envelope is
-// asymmetric (steeper on the oceanward side), the belt is broken into massifs
-// along its length, and the ridges are a warped triangle wave parallel to the
-// front. The fold cue (the length of fold_direction, the recorded convergence)
-// gates the belt, so a front without folding gets nothing.
+// FoldBelt raises a segmented belt of folds, thrust ridges, and cracks over
+// crust that YAEE recorded as folded. The subduction front is the belt spine:
+// the cross-belt coordinate is the exact distance to the front, the envelope
+// is asymmetric (steeper on the oceanward side), the belt is broken into
+// massifs along its length, and the relief is a train of several fold
+// wavelengths with asymmetric (verging) limbs, en-echelon offsets, and a
+// crack network elongated along the fold axis. The fold cue gates the belt,
+// and the recorded shortening sets its strength.
 //
-// It is a stylized texture from cues, not measured fold geometry: YAEE records
-// no fold wavelength, amplitude, or fault geometry.
+// It is a stylized texture from cues, not measured fold or fault geometry:
+// YAEE records no fold wavelength, amplitude, fault trace, or slip.
 //
-// Parameters: amplitude_km (2), peak_km (150), width_ocean_km (120),
-// width_land_km (300), max_distance_km (700), ridge_spacing_km (90),
+// Parameters: amplitude_km (2.5), peak_km (150), width_ocean_km (120),
+// width_land_km (300), max_distance_km (700), ridge_spacing_km (120),
 // warp_amplitude_km (30), warp_size_km (300), segment_size_km (800),
 // segment_depth (0.6), variation (0.4), character_size_km (1600),
-// valley_fraction (0.5), edge_taper_km (150), max_fold_km (500).
+// vergence (0.6), echelon (0.5), valley_fraction (0.5), crack_amplitude (0.6),
+// crack_size_km (250), flaw_size_km (1200), flaw_bend (0.5), stress_km (500),
+// edge_taper_km (150), max_fold_km (500).
 const FoldBelt = "fold_belt"
+
+// foldRatios are the wavelengths of the fold train relative to the base ridge
+// spacing. They are incommensurate, so the summed train never repeats, and the
+// ones too fine for the query spacing are left out in Eval.
+var foldRatios = [...]float64{1, 1.6, 2.3}
 
 func init() {
 	fengine.Register(FoldBelt, newFoldBelt)
 	fengine.Describe(FoldBelt, fengine.FeatureInfo{
-		Summary: "Raises a segmented belt of parallel ridges and valleys over folded crust, following the subduction front. It is a stylized texture from YAEE cues, not measured fold geometry.",
-		LookFor: "Ridges that run parallel to the front and are segmented into massifs along it, strongest a few hundred km behind the front and fading at the plate edge. It should appear only where fold_direction records convergence, not on every front.",
+		Summary: "Raises a segmented belt of folds, thrust ridges, and cracks over folded crust, following the subduction front. It is a stylized texture from YAEE cues, not measured fold or fault geometry.",
+		LookFor: "Ridges roughly parallel to the front, segmented into massifs, with asymmetric limbs, offset segments rather than continuous bands, and narrow cracks cutting across them. It should appear only where fold_direction records convergence, and be strongest where the shortening proxy is large.",
 		Term:    "Fold and thrust belt",
 		Link:    "https://en.wikipedia.org/wiki/Fold_and_thrust_belt",
 		Params: []fengine.ParamSpec{
-			{Name: "amplitude_km", Default: 2, Min: 0, Max: 8, Doc: "km; peak rise of a ridge crest"},
+			{Name: "amplitude_km", Default: 2.5, Min: 0, Max: 8, Doc: "km; peak rise of a ridge crest"},
 			{Name: "peak_km", Default: 150, Min: 0, Max: 1500, Doc: "km; distance behind the front where the belt is strongest"},
 			{Name: "width_ocean_km", Default: 120, Min: 10, Max: 1500, Doc: "km; Gaussian width toward the front, the steep oceanward flank"},
 			{Name: "width_land_km", Default: 300, Min: 10, Max: 3000, Doc: "km; Gaussian width inland from the peak"},
 			{Name: "max_distance_km", Default: 700, Min: 50, Max: 5000, Doc: "km; beyond this from a front the layer is zero"},
-			{Name: "ridge_spacing_km", Default: 90, Min: 20, Max: 600, Doc: "km; distance from one ridge crest to the next"},
-			{Name: "warp_amplitude_km", Default: 30, Min: 0, Max: 300, Doc: "km; how far the ridge phase wanders"},
+			{Name: "ridge_spacing_km", Default: 120, Min: 20, Max: 600, Doc: "km; wavelength of the coarsest fold in the train"},
+			{Name: "warp_amplitude_km", Default: 30, Min: 0, Max: 300, Doc: "km; how far the fold phase wanders"},
 			{Name: "warp_size_km", Default: 300, Min: 50, Max: 3000, Doc: "km; size of the phase-warping noise"},
-			{Name: "segment_size_km", Default: 800, Min: 100, Max: 5000, Doc: "km; size of the along-strike massifs"},
+			{Name: "segment_size_km", Default: 800, Min: 100, Max: 5000, Doc: "km; size of the along-strike massifs and en-echelon offsets"},
 			{Name: "segment_depth", Default: 0.6, Min: 0, Max: 1, Doc: "share of the belt the segmentation may remove"},
-			{Name: "variation", Default: 0.4, Min: 0, Max: 0.9, Doc: "how much each belt's ridge spacing and phase differ from its neighbours'"},
+			{Name: "variation", Default: 0.4, Min: 0, Max: 0.9, Doc: "how much each belt's fold spacing and phase differ from its neighbours'"},
 			{Name: "character_size_km", Default: 1600, Min: 200, Max: 8000, Doc: "km; size of the region over which a belt keeps one character"},
-			{Name: "valley_fraction", Default: 0.5, Min: 0, Max: 1, Doc: "depth of a valley relative to a ridge's height"},
+			{Name: "vergence", Default: 0.6, Min: -1, Max: 1, Doc: "asymmetry of a fold's limbs; 0 is symmetric, positive puts the steep limb toward the front"},
+			{Name: "echelon", Default: 0.5, Min: 0, Max: 2, Doc: "cycles of along-strike phase offset between overlapping fold segments"},
+			{Name: "valley_fraction", Default: 0.5, Min: 0, Max: 1, Doc: "depth of a trough relative to a crest's height"},
+			{Name: "crack_amplitude", Default: 0.6, Min: 0, Max: 2, Doc: "rise of a crack line relative to a fold crest, in ridge heights"},
+			{Name: "crack_size_km", Default: 250, Min: 30, Max: 2000, Doc: "km; size of the crack network's cells"},
+			{Name: "flaw_size_km", Default: 1200, Min: 100, Max: 5000, Doc: "km; size of the inherited-weakness field"},
+			{Name: "flaw_bend", Default: 0.5, Min: 0, Max: 2, Doc: "cycles the weakness field bends the fold phase"},
+			{Name: "stress_km", Default: 500, Min: 50, Max: 5000, Doc: "km of recorded shortening at which the belt is at full strength"},
 			{Name: "edge_taper_km", Default: 150, Min: 0, Max: 1000, Doc: "km; fade to zero before the overriding plate's edge; 0 disables the fade"},
 			{Name: "max_fold_km", Default: 500, Min: 50, Max: 5000, Doc: "km; fold-direction length (100 km per unit) at which the fold gate is 1"},
 		},
 	})
 }
 
-// foldBelt draws warped parallel ridges inside a front-following envelope.
+// foldBelt draws a fold train and a crack network inside a front-following
+// envelope.
 type foldBelt struct {
 	extent
-	distance      []float64 // per sample: km to the front on the overriding side, -1 unreached
-	belt          []float64 // per sample: envelope × fold gate × segmentation × edge fade
-	amplitude     float64   // km
-	ridgeSpacing  float64   // km
-	warpAmplitude float64   // km
-	warpSize      float64   // km
-	valleyDepth   float64   // fraction of a ridge
-	variation     float64   // share the belt character may change spacing and phase
-	characterSize float64   // km
-	noise         valueNoise
+	distance  []float64    // per sample: km to the front on the overriding side, -1 unreached
+	belt      []float64    // per sample: envelope × fold gate × segmentation × edge fade
+	axis      [][3]float64 // per sample: unit fold axis, tangent to the sphere
+	flaw      []float64    // per sample: inherited weakness in [-1, 1]
+	stress    []float64    // per sample: recorded shortening strength, 0 to 1
+	amplitude float64      // km
+	// ridgeSpacing is the wavelength of the coarsest fold in the train, km.
+	ridgeSpacing   float64
+	warpAmplitude  float64 // km
+	warpSize       float64 // km
+	segmentSize    float64 // km
+	valleyDepth    float64 // fraction of a crest
+	variation      float64 // share the character field changes spacing and phase
+	characterSize  float64 // km
+	vergence       float64 // -1 to 1
+	echelon        float64 // cycles of along-strike offset
+	crackAmplitude float64
+	crackSize      float64 // km
+	flawBend       float64 // cycles of phase bend per unit flaw
+	noise          valueNoise
 }
 
 func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
@@ -77,30 +103,40 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 		return nil, fmt.Errorf("needs the three-component float64 %s attribute", yaee.AttrFoldDirection)
 	}
 	maxFold := param(params, "max_fold_km", 500)
-	ridgeSpacing := param(params, "ridge_spacing_km", 90)
+	ridgeSpacing := param(params, "ridge_spacing_km", 120)
 	if !(maxFold > 0) || !(ridgeSpacing > 0) {
 		return nil, fmt.Errorf("max_fold_km and ridge_spacing_km must be greater than 0")
 	}
 	n := world.NumSamples()
 	b := &foldBelt{
-		distance:      frontDistance(env, frontOverriding),
-		belt:          make([]float64, n),
-		amplitude:     param(params, "amplitude_km", 2),
-		ridgeSpacing:  ridgeSpacing,
-		warpAmplitude: param(params, "warp_amplitude_km", 30),
-		warpSize:      param(params, "warp_size_km", 300),
-		valleyDepth:   param(params, "valley_fraction", 0.5),
-		variation:     param(params, "variation", 0.4),
-		characterSize: param(params, "character_size_km", 1600),
-		noise:         newValueNoise(seed),
+		distance:       frontDistance(env, frontOverriding),
+		belt:           make([]float64, n),
+		axis:           make([][3]float64, n),
+		flaw:           make([]float64, n),
+		stress:         make([]float64, n),
+		amplitude:      param(params, "amplitude_km", 2.5),
+		ridgeSpacing:   ridgeSpacing,
+		warpAmplitude:  param(params, "warp_amplitude_km", 30),
+		warpSize:       param(params, "warp_size_km", 300),
+		segmentSize:    param(params, "segment_size_km", 800),
+		valleyDepth:    param(params, "valley_fraction", 0.5),
+		variation:      param(params, "variation", 0.4),
+		characterSize:  param(params, "character_size_km", 1600),
+		vergence:       param(params, "vergence", 0.6),
+		echelon:        param(params, "echelon", 0.5),
+		crackAmplitude: param(params, "crack_amplitude", 0.6),
+		crackSize:      param(params, "crack_size_km", 250),
+		flawBend:       param(params, "flaw_bend", 0.5),
+		noise:          newValueNoise(seed),
 	}
 	peak := param(params, "peak_km", 150)
 	widthOcean := param(params, "width_ocean_km", 120)
 	widthLand := param(params, "width_land_km", 300)
 	maxDistance := param(params, "max_distance_km", 700)
-	segmentSize := param(params, "segment_size_km", 800)
 	segmentDepth := param(params, "segment_depth", 0.6)
 	edgeTaper := param(params, "edge_taper_km", 150)
+	flawSize := param(params, "flaw_size_km", 1200)
+	stressKm := param(params, "stress_km", 500)
 
 	reached := make([]bool, n)
 	for i, d := range b.distance {
@@ -109,17 +145,39 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 	edge := boundaryDistance(env, reached, b.distance, 2*env.MeanSpacingKm())
 	foldMask := make([]float64, n)
 	for i := range n {
-		foldLength := math.Sqrt(
-			fold.Float64s[3*i]*fold.Float64s[3*i] +
-				fold.Float64s[3*i+1]*fold.Float64s[3*i+1] +
-				fold.Float64s[3*i+2]*fold.Float64s[3*i+2])
-		foldMask[i] = min(1, foldLength*100/maxFold)
+		f := [3]float64{fold.Float64s[3*i], fold.Float64s[3*i+1], fold.Float64s[3*i+2]}
+		foldMask[i] = min(1, lengthVec(f)*100/maxFold)
+		b.axis[i] = normalizeVec(crossVec(world.Positions[i], f))
 	}
 	// The per-sample fold cue is patchy; gating each sample with it chops the
 	// belt. Smoothing over the mesh turns it into connected belts, gated as a
 	// whole.
 	gate := smoothMask(env, foldMask, 15)
+
+	// The recorded shortening sets how hard the belt is working. Without the
+	// proxy, every belt is at full strength.
+	proxy := world.Attribute(yaee.AttrSubductionShorteningProxy)
+	full := 1.0
+	if proxy != nil && proxy.Type == yaee.Float64 && proxy.Components == 3 && stressKm > 0 {
+		for i := range n {
+			m := math.Sqrt(
+				proxy.Float64s[3*i]*proxy.Float64s[3*i] +
+					proxy.Float64s[3*i+1]*proxy.Float64s[3*i+1] +
+					proxy.Float64s[3*i+2]*proxy.Float64s[3*i+2])
+			b.stress[i] = min(1, m/stressKm)
+		}
+		full = 0 // the proxy filled the field
+	}
+	if full != 0 {
+		for i := range b.stress {
+			b.stress[i] = 1
+		}
+	}
+
 	radius, sampleSpacing := env.Radius(), env.MeanSpacingKm()
+	for i := range n {
+		b.flaw[i] = b.noise.at(world.Positions[i], radius, flawSize, sampleSpacing)
+	}
 	for i, d := range b.distance {
 		if d < 0 || d > maxDistance {
 			continue
@@ -141,10 +199,12 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 		}
 		// Along-strike segmentation: one low-frequency noise field breaks the
 		// belt into massifs instead of a continuous wall.
-		segment := b.noise.at(world.Positions[i], radius, segmentSize, sampleSpacing)
+		segment := b.noise.at(world.Positions[i], radius, b.segmentSize, sampleSpacing)
 		b.belt[i] = envelope * g * (1 - segmentDepth + segmentDepth*(0.5+0.5*segment))
 	}
 	b.extent = extent{
+		// The finest components of the train are banded inside Eval, so the
+		// layer's declared scale is its coarsest fold.
 		scaleKm: ridgeSpacing,
 		bounds:  capOfMask(world.Positions, b.belt, marginRadians(world)),
 	}
@@ -154,12 +214,14 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 // Name returns the registered type name.
 func (b *foldBelt) Name() string { return FoldBelt }
 
-// Eval interpolates the belt and its distance, warps the ridge phase, and
-// returns the crest-and-groove profile. It is a surface feature and ignores
-// p.Depth.
+// Eval interpolates the belt, axis, weakness and stress, then sums the fold
+// train and the crack network. It is a surface feature and ignores p.Depth.
 func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	corners, weights := env.SampleWeights(p.P)
-	belt := weights[0]*b.belt[corners[0]] + weights[1]*b.belt[corners[1]] + weights[2]*b.belt[corners[2]]
+	interp := func(x []float64) float64 {
+		return weights[0]*x[corners[0]] + weights[1]*x[corners[1]] + weights[2]*x[corners[2]]
+	}
+	belt := interp(b.belt)
 	if !(belt > 0) {
 		return fengine.Modifier{}
 	}
@@ -176,21 +238,84 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 		return fengine.Modifier{}
 	}
 	distance /= total
-	warp := b.warpAmplitude * b.noise.at(p.P, env.Radius(), b.warpSize, p.SpacingKm)
+	var axis [3]float64
+	for k := range 3 {
+		for c := range 3 {
+			axis[c] += weights[k] * b.axis[corners[k]][c]
+		}
+	}
+	axis = normalizeVec(axis)
+	flaw, stress := interp(b.flaw), interp(b.stress)
+
+	radius, spacing := env.Radius(), p.SpacingKm
 	// One long-wavelength character field per region: it shifts the phase and
-	// changes the spacing, so two belts are not the same ripple sequence
+	// changes the spacing, so two belts are not the same fold sequence
 	// stamped at two places.
-	character := b.noise.at(p.P, env.Radius(), b.characterSize, p.SpacingKm)
-	spacing := max(1, b.ridgeSpacing*(1+b.variation*character))
-	phase := (distance+warp)/spacing + 0.5*(1+character)
-	frac := phase - math.Floor(phase)
-	tri := 1 - math.Abs(2*frac-1)
-	crest := smoothstep(0.4, 1, tri)
-	trough := smoothstep(0.4, 1, 1-tri)
-	// Mostly a raised belt, cut by grooves: a zero-mean ridge-minus-valley
-	// wave leaves most of the belt too close to black to read.
-	dz := b.amplitude * belt * (0.3 + 0.7*crest - b.valleyDepth*trough)
+	character := b.noise.at(p.P, radius, b.characterSize, spacing)
+	localSpacing := max(20, b.ridgeSpacing*(1+b.variation*character))
+	warp := b.warpAmplitude * b.noise.at(p.P, radius, b.warpSize, spacing)
+	segment := b.noise.at(p.P, radius, b.segmentSize, spacing)
+	// En-echelon: the segments' phase is offset along the belt, so folds
+	// overlap and step instead of running continuously.
+	phase := (distance+warp)/localSpacing +
+		0.5*(1+character) + b.echelon*segment + b.flawBend*flaw
+
+	// The fold train: several incommensurate wavelengths, each with the same
+	// asymmetric limb shape. A component finer than the query can show is
+	// left out, as noise octaves are.
+	var train, norm float64
+	width := 0.5 - 0.25*b.vergence
+	for k, ratio := range foldRatios {
+		wavelength := localSpacing / ratio
+		if spacing > 0 && wavelength < 2*spacing {
+			continue
+		}
+		weight := 1 / float64(k+1)
+		frac := phase * ratio
+		frac -= math.Floor(frac)
+		var tri float64
+		if frac < width {
+			tri = 1 - frac/width
+		} else {
+			tri = 1 - (1-frac)/(1-width)
+		}
+		train += weight * tri
+		norm += weight
+	}
+	if norm == 0 {
+		return fengine.Modifier{}
+	}
+	train /= norm
+	crest := smoothstep(0.35, 1, train)
+	trough := smoothstep(0.35, 1, 1-train)
+	// Mostly a raised belt, cut by troughs: a zero-mean wave leaves most of
+	// the belt too close to black to read.
+	profile := 0.3 + 0.7*crest - b.valleyDepth*trough
+
+	// Cracks: the zero set of a warped noise field, elongated along the fold
+	// axis, is a connected and branching fracture network rather than bands.
+	if b.crackAmplitude > 0 {
+		crack := b.noise.at(stretchAlong(p.P, axis, 2.5), radius, b.crackSize, spacing)
+		profile += b.crackAmplitude * (1 - smoothstep(0.02, 0.3, math.Abs(crack)))
+	}
+
+	dz := b.amplitude * belt * (0.5 + 0.5*stress) * profile
 	return fengine.Modifier{DZ: dz, Influence: min(1, belt)}
+}
+
+// stretchAlong returns p with its component along the unit axis divided by
+// stretch, so noise sampled there varies more slowly along the axis.
+func stretchAlong(p, axis [3]float64, stretch float64) [3]float64 {
+	if stretch <= 1 {
+		return p
+	}
+	d := dotVec(p, axis)
+	f := 1/stretch - 1
+	return [3]float64{
+		p[0] + f*d*axis[0],
+		p[1] + f*d*axis[1],
+		p[2] + f*d*axis[2],
+	}
 }
 
 // smoothMask averages a per-sample mask over the sample mesh, one pass per
