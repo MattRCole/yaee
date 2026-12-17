@@ -1,6 +1,6 @@
 // Entry point: WebGL2 setup, input, and the draw loop.
 import { clamp, radians, ndcFromClient, unitAt } from "./math.js";
-import { Camera, EXAGGERATION, pickPosition } from "./camera.js";
+import { Camera, pickPosition } from "./camera.js";
 import { VERTEX_SHADER, FRAGMENT_SHADER } from "./shaders.js";
 import { createProgram } from "./buffers.js";
 import { TileManager, mockHeight } from "./tiles.js";
@@ -9,11 +9,15 @@ import { initTuner } from "./tuner.js";
 import { featureColor } from "./color.js";
 import { createScaleBar } from "./scale.js";
 import { FACTS_BASE_URL, createFactWindow, fetchFacts, mockFacts } from "./facts.js";
+import { readViewState, viewStateSearch } from "./urlstate.js";
 
 const FALLBACK_META = { radius_km: 6370, max_level: 9, default_n: 64, max_n: 256 };
 // Mock mode has no server, so it needs its own level cap to stay light.
 const MOCK_META = { radius_km: 6370, max_level: 5, default_n: 64, max_n: 256 };
 const SHIFT_SPEED = 5;
+// Slider drags and held keys change state many times a second; a short delay
+// coalesces them into one history.replaceState (which adds no history entry).
+const SAVE_DELAY_MS = 200;
 const UNIFORM_NAMES = [
   "uOrbitMvp", "uLocalMvp", "uExaggeration", "uRadiusKm", "uLocalBlend", "uFocus",
   "uEast", "uNorth", "uLocalLimit", "uTerrainShading", "uCavity", "uColorMix",
@@ -87,34 +91,81 @@ async function start() {
     return;
   }
 
-  const camera = new Camera(meta.radius_km || 6370);
+  const radiusKm = meta.radius_km || 6370;
+  const camera = new Camera(radiusKm);
+  // Restore the saved view before anything reads the camera: the exaggeration
+  // first, because it sets the minimum altitude, then the mode, then the pose.
+  const saved = readViewState(window.location.search, { radiusKm });
+  camera.exaggeration = saved.exaggeration;
+  camera.setMode(saved.mode);
+  camera.setPose(saved);
+
   const scaleBar = createScaleBar();
   let drawPending = 0;
   function requestDraw() {
     if (!drawPending) drawPending = requestAnimationFrame(draw);
   }
 
-  let colorMix = 1;
-  let baseMode = 0;
-  let exaggeration = EXAGGERATION;
+  let colorMix = saved.colorMix;
+  let baseMode = saved.baseColor === "crust" ? 1 : saved.baseColor === "plate" ? 2 : 0;
+  let exaggeration = saved.exaggeration;
+  let featureMix = saved.featureMix;
+  let featureLayer = saved.featureLayer;
+
+  // ---- URL state ----------------------------------------------------------
+  // Lightweight view state lives in the query string so a refresh or a shared
+  // link restores it. The tuned stack does not: the server keeps it at
+  // /stack. saveNow keeps ?mock and ?n, which are generation options.
+  let saveTimer = 0;
+  function currentViewState() {
+    return {
+      mode: camera.mode,
+      focus: { ...camera.pose.focus },
+      altitudeKm: camera.pose.altitudeKm,
+      heading: camera.pose.heading,
+      pitch: camera.pose.pitch,
+      colorMix,
+      exaggeration,
+      baseColor: ["elevation", "crust", "plate"][baseMode],
+      featureLayer,
+      featureMix
+    };
+  }
+  function saveNow() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    const search = viewStateSearch(currentViewState(), window.location.search, { radiusKm });
+    const url = `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`;
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (url !== current) history.replaceState(null, "", url);
+  }
+  function scheduleSave() {
+    // Trailing debounce: a drag or a held key writes once, after it stops.
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, SAVE_DELAY_MS);
+  }
+  window.addEventListener("pagehide", saveNow);
+
   const ui = initUI({
-    onModeChange: mode => { camera.setMode(mode); requestDraw(); },
-    onReset: () => { camera.reset(); requestDraw(); },
-    onColorMix: value => { colorMix = value; requestDraw(); },
+    initial: saved,
+    onModeChange: mode => { camera.setMode(mode); scheduleSave(); requestDraw(); },
+    onReset: () => { camera.reset(); scheduleSave(); requestDraw(); },
+    onColorMix: value => { colorMix = value; scheduleSave(); requestDraw(); },
     onBaseColor: value => {
       baseMode = value === "crust" ? 1 : value === "plate" ? 2 : 0;
+      scheduleSave();
       requestDraw();
     },
     onExaggeration: value => {
       exaggeration = value;
       camera.exaggeration = value;
+      scheduleSave();
       requestDraw();
     }
   });
   const manager = new TileManager(gl, program, {
     meta, mock, n, onUpdate: requestDraw
   });
-  let featureMix = 0.8;
   let featureRGB = [1, 0.85, 0.3];
   let stackLayers = [];
   if (!mock) {
@@ -124,14 +175,19 @@ async function start() {
     });
     if (tuner) stackLayers = tuner.layers;
   }
-  initFeatureControls(stackLayers, {
+  const features = initFeatureControls(stackLayers, {
+    initialLayer: saved.featureLayer,
+    initialMix: saved.featureMix,
     onLayerChange: type => {
+      featureLayer = type;
       manager.setLayer(type);
       if (type) featureRGB = featureColor(type);
+      scheduleSave();
       requestDraw();
     },
-    onMixChange: value => { featureMix = value; requestDraw(); }
+    onMixChange: value => { featureMix = value; scheduleSave(); requestDraw(); }
   });
+  featureLayer = features.layer;
   const uniforms = Object.fromEntries(UNIFORM_NAMES.map(
     name => [name, gl.getUniformLocation(program, name)]
   ));
@@ -231,6 +287,7 @@ async function start() {
   function draw(timestamp) {
     drawPending = 0;
     applyHeldNavigation(timestamp);
+    if (heldKeys.size) scheduleSave();
     resizeViewport();
 
     gl.clearColor(0.025, 0.04, 0.075, 1);
@@ -314,6 +371,7 @@ async function start() {
     else camera.panByPixels(dx, dy, canvas.clientHeight);
     drag.x = event.clientX;
     drag.y = event.clientY;
+    scheduleSave();
     requestDraw();
   });
   const endDrag = event => {
@@ -331,6 +389,7 @@ async function start() {
   canvas.addEventListener("wheel", event => {
     event.preventDefault();
     camera.zoom(event.deltaY, event.shiftKey);
+    scheduleSave();
     requestDraw();
   }, { passive: false });
 
@@ -354,6 +413,7 @@ async function start() {
     else if (event.key === "]") camera.pose.heading = (camera.pose.heading + 5) % 360;
     else return;
     event.preventDefault();
+    scheduleSave();
     requestDraw();
   });
   window.addEventListener("keyup", event => {
@@ -369,6 +429,9 @@ async function start() {
   window.addEventListener("resize", requestDraw);
 
   ui.setMode(camera.mode);
+  // Normalise the URL now that every control has been restored: invalid or
+  // stale values are replaced by what the viewer actually uses.
+  saveNow();
   requestDraw();
 }
 

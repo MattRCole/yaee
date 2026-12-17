@@ -15,9 +15,11 @@ const LEGEND_TICKS = [
 ];
 
 // bindSlider wires a range input to onChange, keeps an optional readout in
-// step with it, and resets the input to its initial value on right-click.
-export function bindSlider(input, onChange, readout) {
-  const initial = input.value;
+// step with it, and resets the input to its markup value on right-click. An
+// initialValue restores saved state without becoming the reset target.
+export function bindSlider(input, onChange, readout, initialValue) {
+  const resetValue = input.value;
+  if (initialValue !== undefined) input.value = String(initialValue);
   const show = () => {
     if (readout) readout.textContent = Number(input.value).toFixed(2);
   };
@@ -27,43 +29,51 @@ export function bindSlider(input, onChange, readout) {
   });
   input.addEventListener("contextmenu", event => {
     event.preventDefault();
-    input.value = initial;
+    input.value = resetValue;
     show();
     onChange(Number(input.value));
   });
   show();
 }
 
-export function initUI({ onModeChange, onReset, onColorMix, onExaggeration, onBaseColor }) {
+export function initUI({
+  onModeChange, onReset, onColorMix, onExaggeration, onBaseColor,
+  initial = {}
+}) {
   const modeButtons = {
     orbit: document.getElementById("mode-orbit"),
     local: document.getElementById("mode-local")
   };
-  bindSlider(
-    document.getElementById("colorMix"), onColorMix,
-    document.getElementById("colorMixValue")
-  );
-  bindSlider(
-    document.getElementById("exaggeration"), onExaggeration,
-    document.getElementById("exaggerationValue")
-  );
   const status = document.getElementById("status");
   const cameraState = document.getElementById("cameraState");
   const legend = document.getElementById("legend");
   const legendTitle = document.getElementById("legendTitle");
   const baseColor = document.getElementById("baseColor");
+  bindSlider(
+    document.getElementById("colorMix"), onColorMix,
+    document.getElementById("colorMixValue"), initial.colorMix
+  );
+  bindSlider(
+    document.getElementById("exaggeration"), onExaggeration,
+    document.getElementById("exaggerationValue"), initial.exaggeration
+  );
+  if (initial.baseColor !== undefined) baseColor.value = initial.baseColor;
 
   for (const [mode, button] of Object.entries(modeButtons)) {
     button.addEventListener("click", () => onModeChange(mode));
   }
   document.getElementById("reset").addEventListener("click", onReset);
-  baseColor.addEventListener("change", () => {
-    // The elevation legend only describes the elevation colouring.
+  // The elevation legend only describes the elevation colouring.
+  const syncBaseColor = () => {
     const elevation = baseColor.value === "elevation";
     legend.hidden = !elevation;
     legendTitle.hidden = !elevation;
+  };
+  baseColor.addEventListener("change", () => {
+    syncBaseColor();
     onBaseColor(baseColor.value);
   });
+  syncBaseColor();
 
   function setMode(mode) {
     for (const [name, button] of Object.entries(modeButtons)) {
@@ -102,14 +112,18 @@ export function initUI({ onModeChange, onReset, onColorMix, onExaggeration, onBa
 }
 
 // initFeatureControls fills the layer select and wires the feature-colour
-// fade. The controls are hidden when the stack has no layers.
-export function initFeatureControls(layers, { onLayerChange, onMixChange }) {
+// fade. The controls are hidden when the stack has no layers. initialLayer is
+// applied when the stack still has it, and the effective layer is returned:
+// with no layers the saved choice is kept, with a stale one it is dropped.
+export function initFeatureControls(layers, {
+  onLayerChange, onMixChange, initialLayer = "", initialMix
+}) {
   const controls = document.getElementById("featureControls");
   const select = document.getElementById("featureLayer");
   const mix = document.getElementById("featureMix");
   if (layers.length === 0) {
     controls.hidden = true;
-    return;
+    return { layer: initialLayer };
   }
   for (const layer of layers) {
     const option = document.createElement("option");
@@ -118,5 +132,11 @@ export function initFeatureControls(layers, { onLayerChange, onMixChange }) {
     select.append(option);
   }
   select.addEventListener("change", () => onLayerChange(select.value));
-  bindSlider(mix, onMixChange, document.getElementById("featureMixValue"));
+  bindSlider(mix, onMixChange, document.getElementById("featureMixValue"), initialMix);
+  const layer = layers.some(entry => entry.type === initialLayer) ? initialLayer : "";
+  if (layer) {
+    select.value = layer;
+    onLayerChange(layer);
+  }
+  return { layer };
 }

@@ -178,6 +178,25 @@ export class Camera {
     return true;
   }
 
+  // Restore a saved pose (from the URL), clamped to this camera's limits.
+  // Set the mode first: orbit keeps the focus away from the poles.
+  setPose({ focus, altitudeKm, heading, pitch }) {
+    this.pose = {
+      focus: {
+        latitude: clamp(focus.latitude, -90, 90),
+        longitude: normalizedLongitude(focus.longitude)
+      },
+      altitudeKm: clamp(
+        altitudeKm,
+        minimumAltitudeKm(this.exaggeration),
+        19 * this.radiusKm
+      ),
+      heading: ((heading % 360) + 360) % 360,
+      pitch: clamp(pitch, 0, 85)
+    };
+    if (this.mode === "orbit") this.pose.focus = clampOrbitFocus(this.pose.focus);
+  }
+
   // The altitude switch: descending close to the surface enters local mode,
   // climbing out of it returns to orbit.
   updateAutomaticMode() {

@@ -14,6 +14,11 @@ Built:
   tile streaming, the layer tuner, a per-layer feature colour mask, a
   crust/plate/elevation base-colour switch, a zoom-aware distance bar, relief
   exaggeration, a colour fade, and the fact window.
+- URL view state: the camera mode and pose, the colour and relief sliders, the
+  base colour, and the selected feature layer are written to the query string
+  with `history.replaceState`, so a refresh or a shared link restores them.
+  `?mock` and `?n` keep their meaning; the tuned stack stays on the server at
+  `/stack`.
 - Node tests for the pure parts of the front end and Go tests for the server.
 
 ## Approach
@@ -24,7 +29,7 @@ Built:
   endian, no JSON in the hot path.
 - No build step for the front end: plain ES modules, which the server serves.
 - Pure logic lives in modules node can test (`tiles.js`, `stack.js`,
-  `scale.js`, `facts.js`); WebGL and DOM stay thin.
+  `scale.js`, `facts.js`, `urlstate.js`); WebGL and DOM stay thin.
 - One artifact is loaded once: the world, its `Env`, and the stack are shared
   by every request, and a tile is cheap because one query is microseconds.
 - Feature colour is one selected layer at a time, mixed in the shader; the
