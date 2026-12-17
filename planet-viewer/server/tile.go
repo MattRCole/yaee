@@ -16,10 +16,11 @@ import (
 
 // The tile response layout, little endian: a fixed 36-byte header, then
 // (n+1)^2 float32 heights in km, row-major from south to north and, within a
-// row, from west to east.
+// row, from west to east; then one uint8 feature mask, one uint8 crust type,
+// and one uint16 plate number per vertex, in the same order.
 const (
 	tileMagic   = "PTIL"
-	tileVersion = 2
+	tileVersion = 3
 	tileHeader  = 36
 )
 
@@ -147,18 +148,32 @@ func boxOf(z int, x, y uint64) tileBox {
 }
 
 // tile returns the encoded tile (z, x, y) with n cells per side, carrying the
-// mask of the named layer when layer is not empty.
+// mask of the named layer when layer is not empty, and the crust type and
+// plate number of every vertex.
 //
 // Every grid point is sampled as the yaee elevation interpolated from the
 // world plus the composed feature modifier. The modifier is banded to the
 // grid's meridional spacing, (lat1-lat0)·π/180·radius/n km, which does not
-// depend on latitude.
+// depend on latitude. Crust type and plate number are those of the nearest
+// world sample.
 func (s *server) tile(z int, x, y uint64, n int, layer string) ([]byte, error) {
 	box := boxOf(z, x, y)
 	side := n + 1
 	count := side * side
-	data := make([]byte, tileHeader+4*count+count)
+	data := make([]byte, tileHeader+4*count+count+count+2*count)
 	writeHeader(data, z, x, y, n, box)
+
+	world := s.env.World
+	crust := world.Attribute(yaee.AttrCrustType)
+	if crust == nil || crust.Type != yaee.Uint8 || crust.Components != 1 ||
+		len(crust.Uint8s) != world.NumSamples() {
+		return nil, fmt.Errorf("world has no single-component uint8 %s attribute", yaee.AttrCrustType)
+	}
+	plate := world.Attribute(yaee.AttrPlate)
+	if plate == nil || plate.Type != yaee.Int32 || plate.Components != 1 ||
+		len(plate.Int32s) != world.NumSamples() {
+		return nil, fmt.Errorf("world has no single-component int32 %s attribute", yaee.AttrPlate)
+	}
 
 	var mask *fengine.Composer
 	if layer != "" {
@@ -174,6 +189,8 @@ func (s *server) tile(z int, x, y uint64, n int, layer string) ([]byte, error) {
 	spacing := latStep * math.Pi / 180 * s.radius
 	offset := tileHeader
 	maskOffset := tileHeader + 4*count
+	crustOffset := maskOffset + count
+	plateOffset := crustOffset + count
 	for row := range side {
 		lat := box.lat0 + float64(row)*latStep
 		for col := range side {
@@ -196,6 +213,14 @@ func (s *server) tile(z int, x, y uint64, n int, layer string) ([]byte, error) {
 				data[maskOffset] = uint8(math.Round(min(1, max(0, strength)) * 255))
 			}
 			maskOffset++
+			nearest := s.env.NearestSample(p)
+			data[crustOffset] = crust.Uint8s[nearest]
+			crustOffset++
+			if plate.Int32s[nearest] < 0 || plate.Int32s[nearest] > math.MaxUint16 {
+				return nil, fmt.Errorf("plate %d at sample %d does not fit a uint16", plate.Int32s[nearest], nearest)
+			}
+			binary.LittleEndian.PutUint16(data[plateOffset:], uint16(plate.Int32s[nearest]))
+			plateOffset += 2
 		}
 	}
 	return data, nil

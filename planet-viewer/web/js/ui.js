@@ -34,7 +34,7 @@ export function bindSlider(input, onChange, readout) {
   show();
 }
 
-export function initUI({ onModeChange, onReset, onColorMix, onExaggeration }) {
+export function initUI({ onModeChange, onReset, onColorMix, onExaggeration, onBaseColor }) {
   const modeButtons = {
     orbit: document.getElementById("mode-orbit"),
     local: document.getElementById("mode-local")
@@ -50,11 +50,20 @@ export function initUI({ onModeChange, onReset, onColorMix, onExaggeration }) {
   const status = document.getElementById("status");
   const cameraState = document.getElementById("cameraState");
   const legend = document.getElementById("legend");
+  const legendTitle = document.getElementById("legendTitle");
+  const baseColor = document.getElementById("baseColor");
 
   for (const [mode, button] of Object.entries(modeButtons)) {
     button.addEventListener("click", () => onModeChange(mode));
   }
   document.getElementById("reset").addEventListener("click", onReset);
+  baseColor.addEventListener("change", () => {
+    // The elevation legend only describes the elevation colouring.
+    const elevation = baseColor.value === "elevation";
+    legend.hidden = !elevation;
+    legendTitle.hidden = !elevation;
+    onBaseColor(baseColor.value);
+  });
 
   function setMode(mode) {
     for (const [name, button] of Object.entries(modeButtons)) {

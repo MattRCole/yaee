@@ -141,7 +141,7 @@ func TestTileHeaderAndHeights(t *testing.T) {
 	}
 
 	side := n + 1
-	if want := tileHeader + 4*side*side + side*side; len(data) != want {
+	if want := tileHeader + 8*side*side; len(data) != want {
 		t.Fatalf("response is %d bytes, want %d", len(data), want)
 	}
 
@@ -181,7 +181,7 @@ func TestTileFeatureMask(t *testing.T) {
 		t.Fatalf("%s: status %d, body %q", target, rec.Code, rec.Body.String())
 	}
 	data := rec.Body.Bytes()
-	mask := data[tileHeader+4*side*side:]
+	mask := data[tileHeader+4*side*side : tileHeader+5*side*side]
 	if len(mask) != side*side {
 		t.Fatalf("mask is %d bytes, want %d", len(mask), side*side)
 	}
@@ -194,7 +194,7 @@ func TestTileFeatureMask(t *testing.T) {
 
 	// No layer asked for: the block is present and zero.
 	plain := get(t, s.handleTile, fmt.Sprintf("/tile/%d/%d/%d?n=%d", z, x, y, n)).Body.Bytes()
-	for i, v := range plain[tileHeader+4*side*side:] {
+	for i, v := range plain[tileHeader+4*side*side : tileHeader+5*side*side] {
 		if v != 0 {
 			t.Fatalf("plain mask[%d] = %d, want 0", i, v)
 		}
@@ -205,6 +205,53 @@ func TestTileFeatureMask(t *testing.T) {
 		if rec := get(t, s.handleTile, bad); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", bad, rec.Code)
 		}
+	}
+}
+
+func TestTileCrustAndPlate(t *testing.T) {
+	s := testServer(t)
+	const z, n = 0, 16
+	const x, y = 1, 0
+	side := n + 1
+	count := side * side
+	target := fmt.Sprintf("/tile/%d/%d/%d?n=%d", z, x, y, n)
+	rec := get(t, s.handleTile, target)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: status %d, body %q", target, rec.Code, rec.Body.String())
+	}
+	data := rec.Body.Bytes()
+	crust := data[tileHeader+5*count : tileHeader+6*count]
+	plate := data[tileHeader+6*count:]
+	if len(crust) != count || len(plate) != 2*count {
+		t.Fatalf("crust is %d bytes and plate %d, want %d and %d", len(crust), len(plate), count, 2*count)
+	}
+
+	world := s.env.World
+	wantCrust := world.Attribute(yaee.AttrCrustType).Uint8s
+	wantPlate := world.Attribute(yaee.AttrPlate).Int32s
+	box := wantTile(z, x, y)
+	latStep := (box.lat1 - box.lat0) / float64(n)
+	lonStep := (box.lon1 - box.lon0) / float64(n)
+	seen := map[uint16]bool{}
+	for row := range side {
+		lat := box.lat0 + float64(row)*latStep
+		for col := range side {
+			lon := box.lon0 + float64(col)*lonStep
+			nearest := s.env.NearestSample(direction(lat, lon))
+			i := row*side + col
+			if crust[i] != wantCrust[nearest] {
+				t.Fatalf("vertex (%d, %d): crust %d, want %d", row, col, crust[i], wantCrust[nearest])
+			}
+			got := binary.LittleEndian.Uint16(plate[2*i:])
+			if int32(got) != wantPlate[nearest] {
+				t.Fatalf("vertex (%d, %d): plate %d, want %d", row, col, got, wantPlate[nearest])
+			}
+			seen[got] = true
+		}
+	}
+	// The test world has two plates, and a hemisphere covers both.
+	if len(seen) < 2 {
+		t.Errorf("the tile carries %d plate numbers, want both plates", len(seen))
 	}
 }
 
@@ -231,7 +278,7 @@ func TestTileDefaultCells(t *testing.T) {
 	if got := binary.LittleEndian.Uint32(data[16:]); got != 64 {
 		t.Errorf("default n = %d, want 64", got)
 	}
-	if want := tileHeader + 4*65*65 + 65*65; len(data) != want {
+	if want := tileHeader + 8*65*65; len(data) != want {
 		t.Errorf("response is %d bytes, want %d", len(data), want)
 	}
 }

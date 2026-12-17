@@ -12,8 +12,8 @@ Built:
   static serving of the front end.
 - The ES-module WebGL2 front end: orbit and local camera modes, band-limited
   tile streaming, the layer tuner, a per-layer feature colour mask, a
-  zoom-aware distance bar, relief exaggeration, a colour fade, and the fact
-  window.
+  crust/plate/elevation base-colour switch, a zoom-aware distance bar, relief
+  exaggeration, a colour fade, and the fact window.
 - Node tests for the pure parts of the front end and Go tests for the server.
 
 ## Approach

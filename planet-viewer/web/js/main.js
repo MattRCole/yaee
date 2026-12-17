@@ -17,7 +17,7 @@ const SHIFT_SPEED = 5;
 const UNIFORM_NAMES = [
   "uOrbitMvp", "uLocalMvp", "uExaggeration", "uRadiusKm", "uLocalBlend", "uFocus",
   "uEast", "uNorth", "uLocalLimit", "uTerrainShading", "uCavity", "uColorMix",
-  "uFeatureMix", "uFeatureColor", "uKeyLight"
+  "uFeatureMix", "uFeatureColor", "uKeyLight", "uBaseMode"
 ];
 
 async function fetchMeta() {
@@ -95,11 +95,16 @@ async function start() {
   }
 
   let colorMix = 1;
+  let baseMode = 0;
   let exaggeration = EXAGGERATION;
   const ui = initUI({
     onModeChange: mode => { camera.setMode(mode); requestDraw(); },
     onReset: () => { camera.reset(); requestDraw(); },
     onColorMix: value => { colorMix = value; requestDraw(); },
+    onBaseColor: value => {
+      baseMode = value === "crust" ? 1 : value === "plate" ? 2 : 0;
+      requestDraw();
+    },
     onExaggeration: value => {
       exaggeration = value;
       camera.exaggeration = value;
@@ -259,6 +264,7 @@ async function start() {
     gl.uniform1f(uniforms.uFeatureMix, featureMix);
     gl.uniform3fv(uniforms.uFeatureColor, featureRGB);
     gl.uniform3fv(uniforms.uKeyLight, frame.keyLight);
+    gl.uniform1i(uniforms.uBaseMode, baseMode);
 
     for (const node of manager.leaves) {
       if (!node.mesh) continue;

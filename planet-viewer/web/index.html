@@ -15,6 +15,12 @@
     <button id="mode-local" type="button" aria-pressed="false">Local</button>
   </div>
   <button id="reset" type="button">Reset view</button>
+  <label for="baseColor">Colour by</label>
+  <select id="baseColor">
+    <option value="elevation">Elevation</option>
+    <option value="crust">Crust (continent / ocean)</option>
+    <option value="plate">Tectonic plate</option>
+  </select>
   <label for="colorMix">Colour <span class="slider-value" id="colorMixValue"></span></label>
   <input id="colorMix" type="range" min="0" max="1" step="0.05" value="1">
   <label for="exaggeration">Relief × <span class="slider-value" id="exaggerationValue"></span></label>
@@ -27,7 +33,7 @@
   </div>
   <p id="cameraState">Camera: orbit</p>
   <p id="status">Loading…</p>
-  <p class="legend-title">Elevation (km)</p>
+  <p class="legend-title" id="legendTitle">Elevation (km)</p>
   <div id="legend" aria-hidden="true"></div>
   <div id="tuner"></div>
 </section>

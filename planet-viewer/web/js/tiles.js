@@ -39,7 +39,7 @@ export function parseTileBuffer(buffer) {
   );
   if (magic !== "PTIL") throw new Error(`bad tile magic ${JSON.stringify(magic)}`);
   const version = view.getUint16(4, true);
-  if (version !== 1 && version !== 2) {
+  if (version !== 1 && version !== 2 && version !== 3) {
     throw new Error(`unsupported tile format version ${version}`);
   }
   const z = view.getUint16(6, true);
@@ -47,7 +47,10 @@ export function parseTileBuffer(buffer) {
   const y = view.getUint32(12, true);
   const n = view.getUint32(16, true);
   const count = (n + 1) * (n + 1);
-  if (buffer.byteLength < 36 + count * 4) {
+  const length = 36 + 4 * count +
+    (version >= 2 ? count : 0) +
+    (version >= 3 ? count + 2 * count : 0);
+  if (buffer.byteLength < length) {
     throw new Error(`tile ${z}/${x}/${y} is truncated`);
   }
   return {
@@ -58,7 +61,10 @@ export function parseTileBuffer(buffer) {
     lon1: view.getFloat32(32, true),
     heights: new Float32Array(buffer, 36, count),
     // The feature mask of the requested layer, absent in a version 1 tile.
-    mask: version >= 2 ? new Uint8Array(buffer, 36 + count * 4, count) : null
+    mask: version >= 2 ? new Uint8Array(buffer, 36 + count * 4, count) : null,
+    // The nearest sample's crust type and plate number, added in version 3.
+    crust: version >= 3 ? new Uint8Array(buffer, 36 + count * 5, count) : null,
+    plate: version >= 3 ? new Uint16Array(buffer, 36 + count * 6, count) : null
   };
 }
 
@@ -86,14 +92,22 @@ export function mockTile(z, x, y, n) {
   const { lat0, lon0, lat1, lon1 } = tileBounds(z, x, y);
   const side = n + 1;
   const heights = new Float32Array(side * side);
+  const crust = new Uint8Array(side * side);
+  const plate = new Uint16Array(side * side);
   for (let row = 0; row < side; row++) {
     const latitude = lat0 + (lat1 - lat0) * row / n;
     for (let column = 0; column < side; column++) {
       const longitude = lon0 + (lon1 - lon0) * column / n;
-      heights[row * side + column] = mockHeight(unitAt(latitude, longitude));
+      const index = row * side + column;
+      heights[index] = mockHeight(unitAt(latitude, longitude));
+      // A deterministic stand-in for the world's crust and plates, so the
+      // viewer's colour modes work without a server.
+      crust[index] = heights[index] < 0 ? 0 : 1;
+      plate[index] =
+        ((Math.floor((latitude + 90) / 20) * 8 + Math.floor((longitude + 180) / 45)) % 64);
     }
   }
-  return { z, x, y, n, lat0, lon0, lat1, lon1, heights };
+  return { z, x, y, n, lat0, lon0, lat1, lon1, heights, crust, plate };
 }
 
 // A quadtree of tiles over the sphere. Leaves are what gets drawn; a node

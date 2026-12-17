@@ -8,6 +8,8 @@ precision highp float;
 in vec3 aUnit;
 in float aHeight;
 in float aMask;
+in float aCrust;
+in float aPlate;
 uniform mat4 uOrbitMvp;
 uniform mat4 uLocalMvp;
 uniform float uExaggeration;
@@ -21,6 +23,8 @@ out vec3 vWorldPosition;
 out float vHeight;
 out float vAngularDistance;
 out float vMask;
+flat out float vCrust;
+flat out float vPlate;
 void main() {
   vec3 globePoint = aUnit * (1.0 + aHeight * uExaggeration / uRadiusKm);
   float cosine = clamp(dot(aUnit, uFocus), -1.0, 1.0);
@@ -41,6 +45,8 @@ void main() {
   vAngularDistance = angle;
   vHeight = aHeight;
   vMask = aMask;
+  vCrust = aCrust;
+  vPlate = aPlate;
 }`;
 
 export const FRAGMENT_SHADER = `#version 300 es
@@ -50,6 +56,8 @@ in vec3 vWorldPosition;
 in float vHeight;
 in float vAngularDistance;
 in float vMask;
+flat in float vCrust;
+flat in float vPlate;
 uniform float uLocalBlend;
 uniform float uLocalLimit;
 uniform float uTerrainShading;
@@ -58,14 +66,31 @@ uniform float uColorMix;
 uniform float uFeatureMix;
 uniform vec3 uFeatureColor;
 uniform vec3 uKeyLight;
+uniform int uBaseMode;
 out vec4 outColor;
 ${elevationColorGLSL()}
+vec3 crustColor(float crust) {
+  // Oceanic crust is blue, continental crust a muted land green.
+  return mix(vec3(0.07, 0.22, 0.44), vec3(0.48, 0.55, 0.30), clamp(crust, 0.0, 1.0));
+}
+vec3 hsv2rgb(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+vec3 plateColor(float plate) {
+  // A golden-angle hue walk, so neighbouring plate numbers differ clearly.
+  return hsv2rgb(vec3(fract(plate * 0.61803398875), 0.55, 0.90));
+}
 void main() {
   if (uLocalBlend > 0.5 && vAngularDistance > uLocalLimit) discard;
-  // uColorMix fades the hypsometric ramp out to neutral grey, so shape and
+  // uBaseMode picks the colour source: 0 the hypsometric ramp, 1 crust type,
+  // 2 plate number. uColorMix fades it out to neutral grey, so shape and
   // shading can be inspected without the colour; uFeatureMix fades in the
   // colour of the selected layer, weighted by its mask.
-  vec3 color = mix(vec3(0.8), elevationColor(vHeight), uColorMix);
+  vec3 base = elevationColor(vHeight);
+  if (uBaseMode == 1) base = crustColor(vCrust);
+  else if (uBaseMode == 2) base = plateColor(vPlate);
+  vec3 color = mix(vec3(0.8), base, uColorMix);
   color = mix(color, uFeatureColor, uFeatureMix * vMask);
   vec3 radial = normalize(vNormal);
   vec3 terrainNormal = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));

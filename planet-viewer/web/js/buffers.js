@@ -64,6 +64,18 @@ function floatAttribute(gl, program, name, values, size) {
   return buffer;
 }
 
+function ushortAttribute(gl, program, name, values) {
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, values, gl.STATIC_DRAW);
+  const location = gl.getAttribLocation(program, name);
+  if (location >= 0) {
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, 1, gl.UNSIGNED_SHORT, false, 0, 0);
+  }
+  return buffer;
+}
+
 // Build one VAO from a parsed tile: a unit direction and a height per grid
 // point of the (n+1) x (n+1) sample grid.
 export function createTileMesh(gl, program, tile) {
@@ -90,6 +102,8 @@ export function createTileMesh(gl, program, tile) {
     floatAttribute(gl, program, "aHeight", tile.heights, 1)
   ];
   if (tile.mask) buffers.push(byteAttribute(gl, program, "aMask", tile.mask));
+  if (tile.crust) buffers.push(byteAttribute(gl, program, "aCrust", tile.crust));
+  if (tile.plate) buffers.push(ushortAttribute(gl, program, "aPlate", tile.plate));
   const indexBuffer = gl.createBuffer();
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);

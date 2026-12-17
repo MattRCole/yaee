@@ -79,13 +79,13 @@ stands first. A malformed `lat` or `lon` is `400`.
 
 ## Tile bytes
 
-Little endian. Format version 2 adds the feature mask; a version 1 tile ends
-after the heights and has no mask block.
+Little endian. Format version 2 adds the feature mask and version 3 adds the
+crust and plate blocks; a version 1 tile ends after the heights.
 
 | offset | size | type | field |
 |--------|------|------|-------|
 | 0 | 4 | bytes | magic, `PTIL` |
-| 4 | 2 | uint16 | format version, 2 |
+| 4 | 2 | uint16 | format version, 3 |
 | 6 | 2 | uint16 | level `z` |
 | 8 | 4 | uint32 | `x` |
 | 12 | 4 | uint32 | `y` |
@@ -96,6 +96,8 @@ after the heights and has no mask block.
 | 32 | 4 | float32 | `lon1`, degrees |
 | 36 | 4·(n+1)² | float32[] | height in km, row-major |
 | 36 + 4·(n+1)² | (n+1)² | uint8[] | feature mask, row-major |
+| 36 + 5·(n+1)² | (n+1)² | uint8[] | crust type, row-major |
+| 36 + 6·(n+1)² | 2·(n+1)² | uint16[] | plate number, row-major |
 
 The height is the final surface elevation: the yaee elevation interpolated
 from the world, plus the feature stack's modifier. A renderer draws the
@@ -105,6 +107,15 @@ The feature mask is the selected layer's influence at each point, 0 to 255
 for 0 to 1, in the same row-major order as the heights. It is all zero when
 the request selects no layer. A renderer colours the surface by blending a
 per-layer colour over the height shading with this mask and a fade.
+
+The crust type is the `crust_type` attribute of the nearest world sample:
+0 is oceanic crust and 1 is continental crust (yaee's `CrustOceanic` and
+`CrustContinental`). The plate number is the `plate` attribute of the same
+nearest sample, as a uint16; it is the temporary plate label of that world,
+from 0 to P−1.
+
+A reader must accept all three versions: a version 1 tile has heights only,
+a version 2 tile heights and mask, and a version 3 tile all four blocks.
 
 A client builds one vertex per grid point at its latitude and longitude, and
 two triangles per cell:
