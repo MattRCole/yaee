@@ -257,6 +257,139 @@ func TestFoldBeltDamageZoneRoughness(t *testing.T) {
 	}
 }
 
+// TestRotateTangent: the rotation keeps a tangent vector tangent and unit,
+// and turns it by exactly the requested angle.
+func TestRotateTangent(t *testing.T) {
+	p := normalizeVec([3]float64{1, 2, 3})
+	v := normalizeVec(crossVec(p, [3]float64{0, 1, 0}))
+	for _, angle := range []float64{0, math.Pi / 6, math.Pi / 2, math.Pi} {
+		r := rotateTangent(p, v, angle)
+		if math.Abs(lengthVec(r)-1) > 1e-12 {
+			t.Fatalf("rotated vector has length %v, want 1", lengthVec(r))
+		}
+		if math.Abs(dotVec(r, p)) > 1e-12 {
+			t.Fatalf("rotated vector left the tangent plane: %v", dotVec(r, p))
+		}
+		if got, want := dotVec(r, v), math.Cos(angle); math.Abs(got-want) > 1e-12 {
+			t.Fatalf("rotation by %v gives dot %v, want %v", angle, got, want)
+		}
+	}
+}
+
+// TestFoldBeltConjugateFractures: the conjugate sets change the belt, their
+// angle matters, a set finer than the query spacing contributes nothing, and
+// the same seed rebuilds them.
+func TestFoldBeltConjugateFractures(t *testing.T) {
+	w, front := foldBeltWorld(t)
+	env, base := foldBeltAt(t, w, nil)
+	_, none := foldBeltAt(t, w, fengine.Params{"conjugate_amplitude": 0})
+	_, steep := foldBeltAt(t, w, fengine.Params{"conjugate_angle_deg": 70})
+	changed, angled := false, false
+	for _, p := range beltDirections(w, front) {
+		z := base.Eval(query(p), env).DZ
+		if z != none.Eval(query(p), env).DZ {
+			changed = true
+		}
+		if z != steep.Eval(query(p), env).DZ {
+			angled = true
+		}
+	}
+	if !changed {
+		t.Fatal("conjugate fractures changed nothing at the finest spacing")
+	}
+	if !angled {
+		t.Fatal("the conjugate angle changed nothing")
+	}
+	// A 10 km network has no octave at or above 40 km spacing, so it is fully
+	// banded out and must contribute exactly nothing.
+	_, tiny := foldBeltAt(t, w, fengine.Params{"conjugate_size_km": 10})
+	for _, p := range beltDirections(w, front) {
+		q := spacedQuery(p, 40)
+		if a, b := tiny.Eval(q, env).DZ, none.Eval(q, env).DZ; a != b {
+			t.Fatalf("a 10 km conjugate network contributed %v at 40 km spacing", a-b)
+		}
+	}
+	_, again := foldBeltAt(t, w, nil)
+	for _, p := range beltDirections(w, front) {
+		if a, b := base.Eval(query(p), env).DZ, again.Eval(query(p), env).DZ; a != b {
+			t.Fatalf("same seed rebuilt gave %v, want %v", b, a)
+		}
+	}
+}
+
+// TestFoldBeltOffsetMarkers: the strike-slip markers change the belt, their
+// lateral slip matters, a marker spacing the query cannot show drops them,
+// and the same seed rebuilds them.
+func TestFoldBeltOffsetMarkers(t *testing.T) {
+	w, front := foldBeltWorld(t)
+	env, base := foldBeltAt(t, w, nil)
+	if !base.hasReference {
+		t.Fatal("the test belt has no along-strike reference")
+	}
+	_, none := foldBeltAt(t, w, fengine.Params{"offset_marker_amplitude": 0})
+	_, noSlip := foldBeltAt(t, w, fengine.Params{"offset_slip_km": 0})
+	changed, slipped := false, false
+	for _, p := range beltDirections(w, front) {
+		z := base.Eval(query(p), env).DZ
+		if z != none.Eval(query(p), env).DZ {
+			changed = true
+		}
+		if z != noSlip.Eval(query(p), env).DZ {
+			slipped = true
+		}
+	}
+	if !changed {
+		t.Fatal("offset markers changed nothing at the finest spacing")
+	}
+	if !slipped {
+		t.Fatal("the lateral slip changed nothing")
+	}
+	// 40 km markers need 80 km spacing to show; at 100 km they are dropped.
+	_, fine := foldBeltAt(t, w, fengine.Params{"offset_marker_km": 40})
+	for _, p := range beltDirections(w, front) {
+		q := spacedQuery(p, 100)
+		if a, b := fine.Eval(q, env).DZ, none.Eval(q, env).DZ; a != b {
+			t.Fatalf("40 km markers contributed %v at 100 km spacing", a-b)
+		}
+	}
+	_, again := foldBeltAt(t, w, nil)
+	for _, p := range beltDirections(w, front) {
+		if a, b := base.Eval(query(p), env).DZ, again.Eval(query(p), env).DZ; a != b {
+			t.Fatalf("same seed rebuilt gave %v, want %v", b, a)
+		}
+	}
+}
+
+// TestFoldBeltIntermontaneBasins: the basins between thrusts only lower the
+// belt, they change it, and a cluster field finer than the query spacing
+// contributes nothing.
+func TestFoldBeltIntermontaneBasins(t *testing.T) {
+	w, front := foldBeltWorld(t)
+	env, base := foldBeltAt(t, w, nil)
+	_, none := foldBeltAt(t, w, fengine.Params{"intermontane_fraction": 0})
+	changed := false
+	for _, p := range beltDirections(w, front) {
+		z, zNone := base.Eval(query(p), env).DZ, none.Eval(query(p), env).DZ
+		if z > zNone {
+			t.Fatalf("intermontane basins raised the belt: %v vs %v", z, zNone)
+		}
+		if z != zNone {
+			changed = true
+		}
+	}
+	if !changed {
+		t.Fatal("intermontane basins changed nothing")
+	}
+	// A 10 km cluster field has no octave at or above 40 km spacing.
+	_, tiny := foldBeltAt(t, w, fengine.Params{"intermontane_size_km": 10})
+	for _, p := range beltDirections(w, front) {
+		q := spacedQuery(p, 40)
+		if a, b := tiny.Eval(q, env).DZ, none.Eval(q, env).DZ; a != b {
+			t.Fatalf("a 10 km basin cluster contributed %v at 40 km spacing", a-b)
+		}
+	}
+}
+
 // TestFoldBeltBoundsContainEffect: every point with an effect lies inside the
 // declared bounding cap.
 func TestFoldBeltBoundsContainEffect(t *testing.T) {

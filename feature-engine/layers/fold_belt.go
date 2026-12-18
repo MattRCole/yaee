@@ -32,7 +32,10 @@ import (
 // max_fold_km (500), peak_size_km (700), peak_depth (0.5), max_age_my (300),
 // foreland_fraction (0.35), foreland_offset_km (350), foreland_width_km (250),
 // backarc_fraction (0.25), backarc_offset_km (80), backarc_width_km (60),
-// damage_roughness (0.3), damage_size_km (60).
+// damage_roughness (0.3), damage_size_km (60), conjugate_amplitude (0.3),
+// conjugate_angle_deg (30), conjugate_size_km (220), offset_marker_amplitude
+// (0.4), offset_marker_km (200), offset_slip_km (50), offset_width_km (60),
+// intermontane_fraction (0.3), intermontane_size_km (150).
 const FoldBelt = "fold_belt"
 
 // foldRatios are the wavelengths of the fold train relative to the base ridge
@@ -44,7 +47,7 @@ func init() {
 	fengine.Register(FoldBelt, newFoldBelt)
 	fengine.Describe(FoldBelt, fengine.FeatureInfo{
 		Summary: "Raises a segmented belt of folds, thrust ridges, and cracks over folded crust, following the subduction front. It is a stylized texture from YAEE cues, not measured fold or fault geometry.",
-		LookFor: "Ridges roughly parallel to the front, segmented into massifs, with asymmetric limbs, offset segments rather than continuous bands, and narrow cracks cutting across them. It should appear only where fold_direction records convergence, and be strongest where the shortening proxy is large. An old belt should be lower and smoother than a young one; a gentle low should sit on the landward side and a narrower one on the oceanward side; the ground along cracks should be rougher than the ground between them.",
+		LookFor: "Ridges roughly parallel to the front, segmented into massifs, with asymmetric limbs, offset segments rather than continuous bands, and narrow cracks cutting across them. A second crack family should cross the first at a conjugate angle, and short markers crossing the belt should step sideways across its axis. It should appear only where fold_direction records convergence, and be strongest where the shortening proxy is large. An old belt should be lower and smoother than a young one; a gentle low should sit on the landward side and a narrower one on the oceanward side; the ground along cracks should be rougher than the ground between them; enclosed lows should sit between adjacent thrust ridges.",
 		Term:    "Fold and thrust belt",
 		Link:    "https://en.wikipedia.org/wiki/Fold_and_thrust_belt",
 		Params: []fengine.ParamSpec{
@@ -83,6 +86,15 @@ func init() {
 			{Name: "backarc_width_km", Default: 60, Min: 10, Max: 1000, Doc: "km; half-width of the back-arc low; narrower than the foreland by default"},
 			{Name: "damage_roughness", Default: 0.3, Min: 0, Max: 1, Doc: "share of a crest the damage-zone roughness around cracks adds or removes"},
 			{Name: "damage_size_km", Default: 60, Min: 10, Max: 500, Doc: "km; size of the damage-zone roughness; banded to the query spacing inside Eval"},
+			{Name: "conjugate_amplitude", Default: 0.3, Min: 0, Max: 2, Doc: "rise of one conjugate fracture set relative to a fold crest, in ridge heights"},
+			{Name: "conjugate_angle_deg", Default: 30, Min: 5, Max: 85, Doc: "degrees from the shortening direction of each conjugate fracture set"},
+			{Name: "conjugate_size_km", Default: 220, Min: 30, Max: 2000, Doc: "km; size of the conjugate fracture network's cells; banded to the query spacing inside Eval"},
+			{Name: "offset_marker_amplitude", Default: 0.4, Min: 0, Max: 2, Doc: "rise of a strike-slip offset marker relative to a fold crest, in ridge heights"},
+			{Name: "offset_marker_km", Default: 200, Min: 40, Max: 2000, Doc: "km; along-strike spacing of the offset markers; dropped when the query cannot show it"},
+			{Name: "offset_slip_km", Default: 50, Min: 0, Max: 300, Doc: "km; lateral displacement of a marker across the belt axis"},
+			{Name: "offset_width_km", Default: 60, Min: 10, Max: 500, Doc: "km; half-width of the shear zone over which the offset changes sign"},
+			{Name: "intermontane_fraction", Default: 0.3, Min: 0, Max: 1, Doc: "share of a fold crest the intermontane basins between thrusts remove"},
+			{Name: "intermontane_size_km", Default: 150, Min: 30, Max: 2000, Doc: "km; size of the along-strike clusters that enclose the basins; banded to the query spacing inside Eval"},
 		},
 	})
 }
@@ -125,6 +137,17 @@ type foldBelt struct {
 	backarcWidth     float64      // km, half-width
 	damageRoughness  float64      // share of a crest
 	damageSize       float64      // km
+	conjugateAmp     float64      // share of a crest
+	conjugateAngle   float64      // radians from the shortening direction
+	conjugateSize    float64      // km
+	offsetAmplitude  float64      // share of a crest
+	offsetMarker     float64      // km, along-strike spacing
+	offsetSlip       float64      // km, lateral displacement
+	offsetWidth      float64      // km, half-width of the shear zone
+	intermontaneFrac float64      // share of a crest
+	intermontaneSize float64      // km
+	reference        [3]float64   // unit along-strike reference, for the offset markers
+	hasReference     bool         // reference is usable
 	noise            valueNoise
 }
 
@@ -172,6 +195,15 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 		backarcWidth:     param(params, "backarc_width_km", 60),
 		damageRoughness:  param(params, "damage_roughness", 0.3),
 		damageSize:       param(params, "damage_size_km", 60),
+		conjugateAmp:     param(params, "conjugate_amplitude", 0.3),
+		conjugateAngle:   math.Pi / 180 * min(85, max(0, param(params, "conjugate_angle_deg", 30))),
+		conjugateSize:    param(params, "conjugate_size_km", 220),
+		offsetAmplitude:  param(params, "offset_marker_amplitude", 0.4),
+		offsetMarker:     param(params, "offset_marker_km", 200),
+		offsetSlip:       param(params, "offset_slip_km", 50),
+		offsetWidth:      param(params, "offset_width_km", 60),
+		intermontaneFrac: param(params, "intermontane_fraction", 0.3),
+		intermontaneSize: param(params, "intermontane_size_km", 150),
 		noise:            newValueNoise(seed),
 	}
 	// The plate boundary is a cleaner axis source than the per-sample fold
@@ -244,6 +276,8 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 	for i := range n {
 		b.flaw[i] = b.noise.at(world.Positions[i], radius, flawSize, sampleSpacing)
 	}
+	strongest := -1
+	strongestBelt := 0.0
 	for i, d := range b.distance {
 		if d < 0 || d > maxDistance {
 			continue
@@ -267,6 +301,15 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 		// belt into massifs instead of a continuous wall.
 		segment := b.noise.at(world.Positions[i], radius, b.segmentSize, sampleSpacing)
 		b.belt[i] = envelope * g * (1 - segmentDepth + segmentDepth*(0.5+0.5*segment))
+		if b.belt[i] > strongestBelt {
+			strongestBelt, strongest = b.belt[i], i
+		}
+	}
+	// The offset markers need an along-strike coordinate. The fold axis at
+	// the belt's strongest sample is a stable strike reference; a belt whose
+	// axes cancel everywhere has none and skips the markers.
+	if strongest >= 0 && lengthVec(b.axis[strongest]) > 0 {
+		b.reference, b.hasReference = b.axis[strongest], true
 	}
 	b.extent = extent{
 		// The finest components of the train are banded inside Eval, so the
@@ -392,6 +435,15 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 		profile -= b.backarcFraction * basinBump((distance-(b.peak-b.backarcOffset))/b.backarcWidth)
 	}
 
+	// Intermontane basins: enclosed lows on the troughs between adjacent
+	// thrust ridges, so they are tied to the same front distance through the
+	// fold phase. The along-strike cluster field keeps them basins instead of
+	// a continuous synclinal valley; it is banded like every other noise.
+	if b.intermontaneFrac > 0 {
+		cluster := b.noise.at(p.P, radius, b.intermontaneSize, spacing)
+		profile -= b.intermontaneFrac * detail * trough * smoothstep(0.1, 0.6, cluster)
+	}
+
 	// Cracks: the zero set of a warped noise field, elongated along the fold
 	// axis, is a connected and branching fracture network rather than bands.
 	// Around them, a damage zone adds high-frequency roughness, banded to
@@ -408,6 +460,33 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 				profile += b.damageRoughness * detail * damage * rough
 			}
 		}
+	}
+
+	// Conjugate fractures: two more crack families, each at a conjugate angle
+	// to the shortening direction, so they cross the axial network. Each set
+	// is banded to the query spacing like the axial one.
+	if b.conjugateAmp > 0 && (spacing <= 0 || b.conjugateSize >= spacing) {
+		shorten := crossVec(p.P, axis)
+		for _, turn := range [...]float64{1, -1} {
+			direction := rotateTangent(p.P, shorten, turn*b.conjugateAngle)
+			crack := b.noise.at(stretchAlong(p.P, direction, 2.5), radius, b.conjugateSize, spacing)
+			profile += b.conjugateAmp * detail * (1 - smoothstep(0.02, 0.3, math.Abs(crack)))
+		}
+	}
+
+	// Strike-slip markers: short lineaments crossing the belt, displaced
+	// along strike by an offset that changes sign across the belt axis, so
+	// the fold train reads as laterally offset. The pattern is dropped when
+	// the query cannot show its spacing, and its lines widen with the spacing.
+	if b.offsetAmplitude > 0 && b.hasReference && b.offsetMarker > 0 && (spacing <= 0 || b.offsetMarker >= 2*spacing) {
+		along := dotVec(p.P, b.reference) * radius
+		shear := 2*smoothstep(-b.offsetWidth, b.offsetWidth, distance-b.peak) - 1
+		markerPhase := (along - b.offsetSlip*shear) / b.offsetMarker
+		frac := markerPhase - math.Floor(markerPhase)
+		halfWidth := max(0.12, 0.5*spacing/b.offsetMarker)
+		marker := 1 - smoothstep(0, halfWidth, min(frac, 1-frac))
+		reach := 1 - smoothstep(b.offsetWidth, 2*b.offsetWidth, math.Abs(distance-b.peak))
+		profile += b.offsetAmplitude * detail * marker * reach
 	}
 
 	dz := b.amplitude * belt * (0.5 + 0.5*stress) * strength * height * profile
@@ -439,6 +518,18 @@ func basinBump(t float64) float64 {
 	}
 	u := 1 - t*t
 	return u * u
+}
+
+// rotateTangent turns the unit tangent v about the unit normal n by angle
+// radians. v must be tangent to n, so the result stays in the tangent plane.
+func rotateTangent(n, v [3]float64, angle float64) [3]float64 {
+	sin, cos := math.Sincos(angle)
+	perp := crossVec(n, v)
+	return [3]float64{
+		v[0]*cos + perp[0]*sin,
+		v[1]*cos + perp[1]*sin,
+		v[2]*cos + perp[2]*sin,
+	}
 }
 
 // stretchAlong returns p with its component along the unit axis divided by
