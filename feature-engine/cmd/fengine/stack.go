@@ -24,6 +24,7 @@ func defaultStack(w *yaee.World) []fengine.Layer {
 		{Type: "ocean_ridge", Enabled: true, Weight: 1, Seed: seed + 2},
 		{Type: "collision_belt", Enabled: true, Weight: 1, Seed: seed + 3},
 		{Type: "rift_relief", Enabled: true, Weight: 1, Seed: seed + 4},
+		{Type: "fissure_volcanism", Enabled: true, Weight: 1, Seed: seed + 18},
 		{Type: "arc_volcanoes", Enabled: true, Weight: 1, Seed: seed + 5},
 		{Type: "flood_basalt", Enabled: true, Weight: 1, Seed: seed + 6},
 		{Type: "transform_fabric", Enabled: true, Weight: 1, Seed: seed + 7},

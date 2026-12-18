@@ -515,7 +515,7 @@ Registered layers: `andean_belt`, `himalayan_belt`, `ocean_ridge`,
 `collision_belt`, `rift_relief`, `arc_volcanoes`, `flood_basalt`,
 `transform_fabric`, `intracratonic_basin`, `trench`, `forearc`,
 `accretionary_prism`, `arc_ridge`, `backarc_basin`, `hotspot_chain`,
-`foreland_basin`, `broad_uplift`, `fold_belt`.
+`foreland_basin`, `broad_uplift`, `fissure_volcanism`, `fold_belt`.
 
 Next in the subduction set: it now has trench, forearc, accretionary prism,
 arc ridge, and back-arc basin; the accretionary prism has no convergence gate
@@ -526,8 +526,8 @@ foreland and back-arc lows, damage-zone roughness around cracks, conjugate
 fracture sets at about ±30° to shortening, strike-slip offset markers, and
 intermontane basins between thrusts.
 
-Then the glossary categories with no layer at all: shield and fissure and
-caldera edifices, and dedicated fold-belt and normal/reverse fault layers.
+Then the glossary categories with no layer at all: shield and caldera
+edifices, and dedicated fold-belt and normal/reverse fault layers.
 
 ## Open questions
 

@@ -65,7 +65,7 @@ func query(p [3]float64) fengine.Query {
 }
 
 func TestFeatureTypesAreRegistered(t *testing.T) {
-	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench, Forearc, FoldBelt, ArcRidge, AccretionaryPrism, BackarcBasin, HotspotChain, ForelandBasin, BroadUplift} {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench, Forearc, FoldBelt, ArcRidge, AccretionaryPrism, BackarcBasin, HotspotChain, ForelandBasin, BroadUplift, FissureVolcanism} {
 		if !slices.Contains(fengine.Types(), typ) {
 			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
 		}
@@ -742,6 +742,7 @@ func TestFeatureBoundsContainEffect(t *testing.T) {
 		{HotspotChain, newHotspotChain},
 		{ForelandBasin, newForelandBasin},
 		{BroadUplift, newBroadUplift},
+		{FissureVolcanism, newFissureVolcanism},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
