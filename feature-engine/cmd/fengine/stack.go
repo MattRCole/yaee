@@ -27,6 +27,7 @@ func defaultStack(w *yaee.World) []fengine.Layer {
 		{Type: "fissure_volcanism", Enabled: true, Weight: 1, Seed: seed + 18},
 		{Type: "arc_volcanoes", Enabled: true, Weight: 1, Seed: seed + 5},
 		{Type: "flood_basalt", Enabled: true, Weight: 1, Seed: seed + 6},
+		{Type: "shield_volcano", Enabled: true, Weight: 1, Seed: seed + 19},
 		{Type: "transform_fabric", Enabled: true, Weight: 1, Seed: seed + 7},
 		{Type: "intracratonic_basin", Enabled: true, Weight: 1, Seed: seed + 8},
 		{Type: "trench", Enabled: true, Weight: 1, Seed: seed + 9},
