@@ -32,6 +32,7 @@ func defaultStack(w *yaee.World) []fengine.Layer {
 		{Type: "forearc", Enabled: true, Weight: 1, Seed: seed + 10},
 		{Type: "arc_ridge", Enabled: true, Weight: 1, Seed: seed + 12},
 		{Type: "backarc_basin", Enabled: true, Weight: 1, Seed: seed + 14},
+		{Type: "hotspot_chain", Enabled: true, Weight: 1, Seed: seed + 15},
 		{Type: "fold_belt", Enabled: true, Weight: 1, Seed: seed + 11},
 	}
 }
