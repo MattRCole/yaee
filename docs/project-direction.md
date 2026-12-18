@@ -6,6 +6,15 @@ It records durable direction, not current code state; each project's
 It spans `yaee`, `feature-engine`, `planet-viewer`, and the sibling
 `world-sim` repository.
 
+## Vocabulary (2026-12-17)
+
+- **Sample set**: positions plus per-sample attributes. The state carrier.
+- **Triangulation**: the connectivity over it. The topology.
+- **Surface**: the height field a consumer sees, which under surface
+  independence may come from functions rather than from the sample set.
+
+"Mesh" is used only in the GIS sense: the sample set with its attributes.
+
 ## The goal
 
 A tunable campaign sandbox for a dungeon master (DM): generate a world, let
@@ -68,6 +77,11 @@ fake it.
 - **Tuning, then shepherding: pause, snapshot, and branch/rewind are
   first-class.** Players fork history constantly, so snapshots plus a
   selective journal matter more here than in an ordinary simulation.
+- **Surface independence.** yaee supplies state - regions, materials,
+  kinematics, and event records - and fengine owns the surface. Height is a
+  cue-driven, band-limited function that takes over above the base mesh's
+  resolution; the base mesh is a source of constraints, not geometry. Samples
+  carry state; functions carry shape.
 
 ## Removing the mesh from feature-engine
 
@@ -75,12 +89,25 @@ The direction is to remove the 25 km mesh as a dependency of fengine's
 masks, not from `yaee` core: yaee's simulation stays mesh-based and its
 datafile keeps `SMPL`/`TRIS`.
 
-- Already moved off the mesh: subduction-front distance measured in km rather
-  than hops, with the lattice bias removed; the smoothed and re-detailed path
-  context; the readiness assessment, which is deliberately mesh-ignoring.
-- Still mesh-bound, as of 2026-12-17: `Neighbours`, `MeanSpacingKm`, and
-  `OceanDistances`/`meshDistances` in `feature-engine/context.go`, plus
-  base-world interpolation for crust, plate, and elevation.
+Two separate things, often confused:
+
+- **Mesh removal (topology)**: queries stop navigating the sample mesh's
+  adjacency. Done 2026-12-17, except per-sample attribute sampling.
+- **Surface independence (elevation)**: the surface stops being yaee's sampled
+  elevation. The user asked for this on 2026-12-17; it is the direction, not
+  done. yaee stays the state carrier - the sample set of positions and
+  attributes - and fengine's functions decide height above the base's
+  resolution.
+
+- Moved off the mesh (2026-12-17): the neighbour-graph searches
+  (`Neighbours`, `meshDistances`, `OceanDistances`) are deleted; front,
+  boundary, rift, transform, volcano, basin, and fold-smoothing fields now
+  query vector records or position-based kd-trees; the coast mask follows the
+  coast path's orientation; the viewer's facts are extracted on a raster.
+- Still sample-based, by scope: per-sample attribute sampling
+  (`SampleWeights`, `NearestSample`, `Categorical`) for crust, plate, rock
+  type, and elevation, and `MeanSpacingKm`, which reads only the sample count
+  and radius.
 - When replacing graph searches with analytic or record-derived fields,
   re-establish the guarantees the mesh gave for free: connectivity, which
   side of a coast, monotone distance, inside/outside.
@@ -99,13 +126,14 @@ datafile keeps `SMPL`/`TRIS`.
 
 ## feature-engine decisions (2026-12-17)
 
-- **Remove `continental_margin` from the default stack.** It failed review
-  twice and covered 100% of the sphere: a thin ribbon everywhere reads as
-  uniform fuzz once relief is exaggerated, not as a coastline. Keep the
-  shoreline and continental-margin contexts. If a coast visual is wanted, draw
-  the shoreline as a line in the viewer. Coastal *shape* should be specific
-  landforms (wave-cut terrace, delta, estuary, barrier island), each with its
-  own small support and mask.
+- **`continental_margin` is deleted** (removed from the default stack, then
+  the layer and its test removed, 2026-12-18). It failed review twice and
+  covered 100% of the sphere: a thin ribbon everywhere reads as uniform fuzz
+  once relief is exaggerated, not as a coastline. The shoreline and
+  continental-margin contexts are kept. It is a bundle of features (shelf,
+  slope, coastal plain, coastal range), not one layer; if coastal shape is
+  wanted, it should be specific landforms, each with its own small support and
+  mask.
 - **Declare expected coverage per layer.** Each layer should state its
   expected coverage bounds, and a test should fail loudly when a mask covers
   the whole sphere. "Does not cover 100%" is too weak on its own.

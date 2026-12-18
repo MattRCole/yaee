@@ -20,6 +20,8 @@ Built:
   `?mock` and `?n` keep their meaning; the tuned stack stays on the server at
   `/stack`.
 - Node tests for the pure parts of the front end and Go tests for the server.
+- Facts are extracted lazily, one layer at a time, on the first `/facts` query
+  that layer can affect; startup is instant and logs its phases.
 
 ## Approach
 
@@ -44,6 +46,26 @@ Built:
 - Embed the artifact in the server binary, as `fengine` does with the
   `fengine_embedded` tag, instead of always reading `-in`.
 - Document the tile format for other clients and stabilise the package API.
+
+## Startup performance (2026-12-18)
+
+Startup is dominated by building the layer stack, not by facts or file
+loading: decode 1.7 s, world parse 0.2 s, point-location index 0.5 s.
+
+Fixed after profiling:
+
+- kd-tree searches descend the nearer child first: 72 to 91 times faster on
+  nearest and k-nearest queries, and the kNN graph went from 198 s to 3.7 s.
+- The plate-boundary nearest-segment search had an invalid pruning bound and
+  returned a non-nearest segment for about 4% of points. The bound now uses
+  the segment's half length, relative plate speeds are precomputed once per
+  edge, and a full pass over every sample is 2.2 s.
+- Per-layer programs share the stack's feature instances instead of
+  constructing each layer a second time, they are built lazily for facts, and
+  a masked tile no longer rebuilds its feature.
+
+Still open: parallel layer construction, and baking the shared contexts at
+pack time.
 
 ## Open questions
 

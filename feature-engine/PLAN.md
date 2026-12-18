@@ -98,6 +98,7 @@ Settled:
 | Determinism | A given artifact and query point gives the same answer, bit for bit, on one architecture. |
 | Module boundary | A separate module from yaee; it never changes yaee's datafile. |
 | Execution strategy | The artifact is semantic: it describes the feature program, not how it is executed. The live stack is the oracle; a baked, table-driven interpreter comes first, and native codegen (Go source or LLVM IR) only if profiling justifies it. No custom IR. |
+| Surface authority | yaee supplies state - regions, materials, kinematics, and event records - and fengine owns the surface: height is a cue-driven, band-limited function, independent of yaee's sampled elevation above the base mesh's resolution. The base mesh is a source of constraints, not geometry. Samples carry state; functions carry shape. |
 | Tuner and baked product | The tuner edits the live stack in planet-viewer; an accepted stack is baked. They are the same stack in two renderings, not two products. |
 
 Not settled: see Open questions.
@@ -378,6 +379,83 @@ Env, so twelve layers do not rebuild the same shoreline twelve times. The dense
 spacing is capped at half the world's sample spacing, so a world generated at
 10 km is followed faithfully; the smoothing window stays in km, so it removes
 the same physical grain at any resolution.
+
+## Mesh removal
+
+Goal: no query-time dependency on the sample mesh's **topology**. The base
+mesh stays the state carrier and per-sample attribute sampling stays (including
+thickness and interior categorical patches). One-time extraction from the mesh
+at pack or load time is allowed; the rule is about query time.
+
+Coastal membership is the exception, by the user's request: `continental` and
+`ocean` gates and coast distance must be **topologically aligned with the
+computed coast paths**. They are decided by the sign of the same continuous
+crust-share field whose 0.5 level set is the drawn coastline, never by
+nearest-sample crust type. Other categorical attributes keep nearest-sample
+lookup.
+
+Agreed 2026-12-17. Targets, as found that day:
+
+- `context.go`: `Neighbours`, `meshDistances`, `OceanDistances` (and
+  `MeanSpacingKm`, which turned out to read no mesh and stays).
+- Layers that walk neighbours or mesh boundaries: `front`, `fold_belt`,
+  `rift_relief`, `transform_fabric`, `arc_volcanoes`, `intracratonic_basin`.
+- `crust.go`: the continent level-set walk over triangles.
+
+Replacement: extract vector records once into `Env.Context` (shoreline loops,
+front polylines, plate-boundary polylines, region loops), then answer with
+analytic queries: kd-tree nearest, tangent, winding.
+
+Steps:
+
+1. Extract the records once and cache them.
+2. Port `front` first, since it has the richest cues.
+3. Port the plate-boundary layers.
+4. Port the crust level loops.
+5. Delete the dead mesh searches.
+
+Done when:
+
+- No layer calls `Env.Neighbours` or `meshDistances`, and the mesh searches in
+  `context.go` are deleted.
+- A test shows the continental gate changes sign exactly on the coast path,
+  not at the nearest-sample boundary.
+- Each ported layer has a test that its mask matches the old one within a
+  stated tolerance, or a re-baselined review when the output changes.
+- `fengine stats` and the review page are regenerated, and the seed-output
+  change is recorded in the commit.
+
+The analogous item in `planet-viewer/server` is `facts.go`'s region
+extraction over `Neighbours`; it would move to a raster. The tile attribute
+reads (`NearestSample`, `Scalar`) are sampling, not topology.
+
+**Done** 2026-12-17. What was built:
+
+- `context.go`: `Neighbours`, `meshDistances`, and `OceanDistances` are
+  deleted. `MeanSpacingKm` stays: it reads only the sample count and radius,
+  not the mesh.
+- `records.go`: `plateBoundaryContext` extracts the cross-plate edges once
+  (the one mesh read) and answers nearest-edge queries from a kd-tree.
+- `front.go`: front distance is the exact great-circle distance to the nearest
+  front vertex of the sample's stable identity, from a kd-tree per identity;
+  the side is a direct identity check. `boundaryDistance` is the great-circle
+  distance to the nearest reached-region edge.
+- `rift_relief`, `transform_fabric`: distance to the nearest divergent or
+  lateral boundary edge.
+- `arc_volcanoes`: front vertices are thinned directly and the nearest cone is
+  a kd-tree query.
+- `intracratonic_basin`: inland distance from the continent context.
+- `fold_belt`'s `smoothMask`: a k-nearest-neighbour graph over positions.
+- `crust.go`: near the coast the side comes from the loop's orientation, so
+  the mask boundary is the coast path; farther away the smoothed crust share
+  decides.
+- `planet-viewer/server`: facts are extracted on a latitude/longitude raster
+  at about the mean sample spacing, not on sample adjacency; `/facts` looks up
+  the query's cell.
+
+Output for a seed changed (front distances are now metric at the boundary,
+region edges are exact, and cones sit on the vertices themselves), so the
+stats and the review page are re-baselined.
 
 ## Cue inventory
 
