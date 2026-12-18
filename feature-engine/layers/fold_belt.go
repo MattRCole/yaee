@@ -29,7 +29,10 @@ import (
 // vergence (0.6), echelon (0.5), valley_fraction (0.5), crack_amplitude (0.6),
 // crack_size_km (250), flaw_size_km (1200), flaw_bend (0.5), stress_km (500),
 // boundary_reach_km (300), boundary_speed_km_per_my (100), edge_taper_km (150),
-// max_fold_km (500), peak_size_km (700), peak_depth (0.5).
+// max_fold_km (500), peak_size_km (700), peak_depth (0.5), max_age_my (300),
+// foreland_fraction (0.35), foreland_offset_km (350), foreland_width_km (250),
+// backarc_fraction (0.25), backarc_offset_km (80), backarc_width_km (60),
+// damage_roughness (0.3), damage_size_km (60).
 const FoldBelt = "fold_belt"
 
 // foldRatios are the wavelengths of the fold train relative to the base ridge
@@ -41,7 +44,7 @@ func init() {
 	fengine.Register(FoldBelt, newFoldBelt)
 	fengine.Describe(FoldBelt, fengine.FeatureInfo{
 		Summary: "Raises a segmented belt of folds, thrust ridges, and cracks over folded crust, following the subduction front. It is a stylized texture from YAEE cues, not measured fold or fault geometry.",
-		LookFor: "Ridges roughly parallel to the front, segmented into massifs, with asymmetric limbs, offset segments rather than continuous bands, and narrow cracks cutting across them. It should appear only where fold_direction records convergence, and be strongest where the shortening proxy is large.",
+		LookFor: "Ridges roughly parallel to the front, segmented into massifs, with asymmetric limbs, offset segments rather than continuous bands, and narrow cracks cutting across them. It should appear only where fold_direction records convergence, and be strongest where the shortening proxy is large. An old belt should be lower and smoother than a young one; a gentle low should sit on the landward side and a narrower one on the oceanward side; the ground along cracks should be rougher than the ground between them.",
 		Term:    "Fold and thrust belt",
 		Link:    "https://en.wikipedia.org/wiki/Fold_and_thrust_belt",
 		Params: []fengine.ParamSpec{
@@ -71,6 +74,15 @@ func init() {
 			{Name: "max_fold_km", Default: 500, Min: 50, Max: 5000, Doc: "km; fold-direction length (100 km per unit) at which the fold gate is 1"},
 			{Name: "peak_size_km", Default: 700, Min: 100, Max: 5000, Doc: "km; size of the highest-ground clusters along the belt"},
 			{Name: "peak_depth", Default: 0.5, Min: 0, Max: 1, Doc: "share of a crest the peak field may remove between clusters"},
+			{Name: "max_age_my", Default: 300, Min: 0, Max: 1000, Doc: "My; orogeny age at which the belt is lowest and smoothest, 0 to never fade with age"},
+			{Name: "foreland_fraction", Default: 0.35, Min: 0, Max: 2, Doc: "share of a fold crest the landward foreland low removes"},
+			{Name: "foreland_offset_km", Default: 350, Min: 0, Max: 3000, Doc: "km; distance behind the belt crest of the foreland low's centre"},
+			{Name: "foreland_width_km", Default: 250, Min: 10, Max: 2000, Doc: "km; half-width of the foreland low"},
+			{Name: "backarc_fraction", Default: 0.25, Min: 0, Max: 2, Doc: "share of a fold crest the oceanward back-arc low removes"},
+			{Name: "backarc_offset_km", Default: 80, Min: 0, Max: 1000, Doc: "km; distance in front of the belt crest of the back-arc low's centre"},
+			{Name: "backarc_width_km", Default: 60, Min: 10, Max: 1000, Doc: "km; half-width of the back-arc low; narrower than the foreland by default"},
+			{Name: "damage_roughness", Default: 0.3, Min: 0, Max: 1, Doc: "share of a crest the damage-zone roughness around cracks adds or removes"},
+			{Name: "damage_size_km", Default: 60, Min: 10, Max: 500, Doc: "km; size of the damage-zone roughness; banded to the query spacing inside Eval"},
 		},
 	})
 }
@@ -84,26 +96,36 @@ type foldBelt struct {
 	axis      [][3]float64 // per sample: unit fold axis, tangent to the sphere
 	flaw      []float64    // per sample: inherited weakness in [-1, 1]
 	stress    []float64    // per sample: recorded shortening strength, 0 to 1
+	age       []float64    // per sample: orogeny-age fade, 1 fresh and 0 old
 	amplitude float64      // km
 	// ridgeSpacing is the wavelength of the coarsest fold in the train, km.
-	ridgeSpacing   float64
-	warpAmplitude  float64 // km
-	warpSize       float64 // km
-	segmentSize    float64 // km
-	valleyDepth    float64 // fraction of a crest
-	variation      float64 // share the character field changes spacing and phase
-	characterSize  float64 // km
-	vergence       float64 // -1 to 1
-	echelon        float64 // cycles of along-strike offset
-	crackAmplitude float64
-	crackSize      float64      // km
-	flawBend       float64      // cycles of phase bend per unit flaw
-	boundary       *pathContext // smoothed plate boundaries, or nil
-	boundaryReach  float64      // km
-	boundarySpeed  float64      // km/My
-	peakSize       float64      // km
-	peakDepth      float64      // share of a crest
-	noise          valueNoise
+	ridgeSpacing     float64
+	warpAmplitude    float64 // km
+	warpSize         float64 // km
+	segmentSize      float64 // km
+	valleyDepth      float64 // fraction of a crest
+	variation        float64 // share the character field changes spacing and phase
+	characterSize    float64 // km
+	vergence         float64 // -1 to 1
+	echelon          float64 // cycles of along-strike offset
+	crackAmplitude   float64
+	crackSize        float64      // km
+	flawBend         float64      // cycles of phase bend per unit flaw
+	boundary         *pathContext // smoothed plate boundaries, or nil
+	boundaryReach    float64      // km
+	boundarySpeed    float64      // km/My
+	peakSize         float64      // km
+	peakDepth        float64      // share of a crest
+	peak             float64      // km, distance behind the front of the belt's crest
+	forelandFraction float64      // share of a crest
+	forelandOffset   float64      // km behind the crest
+	forelandWidth    float64      // km, half-width
+	backarcFraction  float64      // share of a crest
+	backarcOffset    float64      // km in front of the crest
+	backarcWidth     float64      // km, half-width
+	damageRoughness  float64      // share of a crest
+	damageSize       float64      // km
+	noise            valueNoise
 }
 
 func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
@@ -119,29 +141,38 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 	}
 	n := world.NumSamples()
 	b := &foldBelt{
-		distance:       frontDistance(env, frontOverriding),
-		belt:           make([]float64, n),
-		axis:           make([][3]float64, n),
-		flaw:           make([]float64, n),
-		stress:         make([]float64, n),
-		amplitude:      param(params, "amplitude_km", 2.5),
-		ridgeSpacing:   ridgeSpacing,
-		warpAmplitude:  param(params, "warp_amplitude_km", 30),
-		warpSize:       param(params, "warp_size_km", 300),
-		segmentSize:    param(params, "segment_size_km", 800),
-		valleyDepth:    param(params, "valley_fraction", 0.5),
-		variation:      param(params, "variation", 0.4),
-		characterSize:  param(params, "character_size_km", 1600),
-		vergence:       param(params, "vergence", 0.6),
-		echelon:        param(params, "echelon", 0.5),
-		crackAmplitude: param(params, "crack_amplitude", 0.6),
-		crackSize:      param(params, "crack_size_km", 250),
-		flawBend:       param(params, "flaw_bend", 0.5),
-		boundaryReach:  param(params, "boundary_reach_km", 300),
-		boundarySpeed:  param(params, "boundary_speed_km_per_my", 100),
-		peakSize:       param(params, "peak_size_km", 700),
-		peakDepth:      param(params, "peak_depth", 0.5),
-		noise:          newValueNoise(seed),
+		distance:         frontDistance(env, frontOverriding),
+		belt:             make([]float64, n),
+		axis:             make([][3]float64, n),
+		flaw:             make([]float64, n),
+		stress:           make([]float64, n),
+		age:              make([]float64, n),
+		amplitude:        param(params, "amplitude_km", 2.5),
+		ridgeSpacing:     ridgeSpacing,
+		warpAmplitude:    param(params, "warp_amplitude_km", 30),
+		warpSize:         param(params, "warp_size_km", 300),
+		segmentSize:      param(params, "segment_size_km", 800),
+		valleyDepth:      param(params, "valley_fraction", 0.5),
+		variation:        param(params, "variation", 0.4),
+		characterSize:    param(params, "character_size_km", 1600),
+		vergence:         param(params, "vergence", 0.6),
+		echelon:          param(params, "echelon", 0.5),
+		crackAmplitude:   param(params, "crack_amplitude", 0.6),
+		crackSize:        param(params, "crack_size_km", 250),
+		flawBend:         param(params, "flaw_bend", 0.5),
+		boundaryReach:    param(params, "boundary_reach_km", 300),
+		boundarySpeed:    param(params, "boundary_speed_km_per_my", 100),
+		peakSize:         param(params, "peak_size_km", 700),
+		peakDepth:        param(params, "peak_depth", 0.5),
+		forelandFraction: param(params, "foreland_fraction", 0.35),
+		forelandOffset:   param(params, "foreland_offset_km", 350),
+		forelandWidth:    param(params, "foreland_width_km", 250),
+		backarcFraction:  param(params, "backarc_fraction", 0.25),
+		backarcOffset:    param(params, "backarc_offset_km", 80),
+		backarcWidth:     param(params, "backarc_width_km", 60),
+		damageRoughness:  param(params, "damage_roughness", 0.3),
+		damageSize:       param(params, "damage_size_km", 60),
+		noise:            newValueNoise(seed),
 	}
 	// The plate boundary is a cleaner axis source than the per-sample fold
 	// vector, and its kinematics say how hard the boundary is working.
@@ -158,6 +189,8 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 	edgeTaper := param(params, "edge_taper_km", 150)
 	flawSize := param(params, "flaw_size_km", 1200)
 	stressKm := param(params, "stress_km", 500)
+	maxAge := param(params, "max_age_my", 300)
+	b.peak = peak
 
 	reached := make([]bool, n)
 	for i, d := range b.distance {
@@ -192,6 +225,18 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 	if full != 0 {
 		for i := range b.stress {
 			b.stress[i] = 1
+		}
+	}
+
+	// Orogeny age fades an old belt: it is lower and smoother. The attribute
+	// is read per sample, with no mesh walk. It is 0 where there is no
+	// orogeny, so those samples stay fresh.
+	for i := range b.age {
+		b.age[i] = 1
+	}
+	if orogenyAge := world.Attribute(yaee.AttrOrogenyAge); orogenyAge != nil && orogenyAge.Type == yaee.Float64 && orogenyAge.Components == 1 && maxAge > 0 {
+		for i := range n {
+			b.age[i] = max(0, 1-orogenyAge.Float64s[i]/maxAge)
 		}
 	}
 
@@ -246,19 +291,10 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	if !(belt > 0) {
 		return fengine.Modifier{}
 	}
-	// Interpolate the distance over the corners that have one, so a corner
-	// outside the reached region does not pull it toward zero.
-	var distance, total float64
-	for k := range 3 {
-		if d := b.distance[corners[k]]; d >= 0 {
-			distance += weights[k] * d
-			total += weights[k]
-		}
-	}
-	if !(total > 0) {
+	distance, ok := b.distanceAt(corners, weights)
+	if !ok {
 		return fengine.Modifier{}
 	}
-	distance /= total
 	var axis [3]float64
 	for k := range 3 {
 		for c := range 3 {
@@ -267,6 +303,13 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	}
 	axis = normalizeVec(axis)
 	flaw, stress := interp(b.flaw), interp(b.stress)
+	// An old orogeny leaves a lower, smoother belt: the height keeps a
+	// floor, and the fine fold ratios, the cracks, and the damage roughness
+	// lose weight as the age fade goes to 0. The influence stays the
+	// geometric belt mask.
+	age := interp(b.age)
+	height := 0.3 + 0.7*age
+	detail := 0.25 + 0.75*age
 
 	// The smoothed plate boundary steers the axis nearby, and its recorded
 	// convergence sets how hard the belt is working.
@@ -313,6 +356,9 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 			continue
 		}
 		weight := 1 / float64(k+1)
+		if k > 0 {
+			weight *= math.Pow(detail, float64(k))
+		}
 		frac := phase * ratio
 		frac -= math.Floor(frac)
 		var tri float64
@@ -338,15 +384,64 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	// the belt too close to black to read.
 	profile := 0.3 + 0.7*crest - b.valleyDepth*trough
 
-	// Cracks: the zero set of a warped noise field, elongated along the fold
-	// axis, is a connected and branching fracture network rather than bands.
-	if b.crackAmplitude > 0 {
-		crack := b.noise.at(stretchAlong(p.P, axis, 2.5), radius, b.crackSize, spacing)
-		profile += b.crackAmplitude * (1 - smoothstep(0.02, 0.3, math.Abs(crack)))
+	// The foreland low sits gently behind the belt on the landward side; the
+	// back-arc low is narrower and closer to the front on the oceanward side.
+	// Both are tied to the same front distance as the belt, and both are
+	// skipped when the query cannot show their width.
+	if b.forelandFraction > 0 && (spacing <= 0 || b.forelandWidth >= spacing) {
+		profile -= b.forelandFraction * basinBump((distance-(b.peak+b.forelandOffset))/b.forelandWidth)
+	}
+	if b.backarcFraction > 0 && (spacing <= 0 || b.backarcWidth >= spacing) {
+		profile -= b.backarcFraction * basinBump((distance-(b.peak-b.backarcOffset))/b.backarcWidth)
 	}
 
-	dz := b.amplitude * belt * (0.5 + 0.5*stress) * strength * profile
+	// Cracks: the zero set of a warped noise field, elongated along the fold
+	// axis, is a connected and branching fracture network rather than bands.
+	// Around them, a damage zone adds high-frequency roughness, banded to
+	// the query spacing like every other octave.
+	if b.crackAmplitude > 0 || b.damageRoughness > 0 {
+		crack := b.noise.at(stretchAlong(p.P, axis, 2.5), radius, b.crackSize, spacing)
+		if b.crackAmplitude > 0 {
+			profile += b.crackAmplitude * detail * (1 - smoothstep(0.02, 0.3, math.Abs(crack)))
+		}
+		if b.damageRoughness > 0 {
+			damage := 1 - smoothstep(0.05, 0.45, math.Abs(crack))
+			if damage > 0 {
+				rough := b.noise.at(stretchAlong(p.P, axis, 1.5), radius, b.damageSize, spacing)
+				profile += b.damageRoughness * detail * damage * rough
+			}
+		}
+	}
+
+	dz := b.amplitude * belt * (0.5 + 0.5*stress) * strength * height * profile
 	return fengine.Modifier{DZ: dz, Influence: min(1, belt)}
+}
+
+// distanceAt interpolates the per-sample front distance over the triangle's
+// corners that have one, so a corner outside the reached region does not pull
+// it toward zero. ok is false when no corner has a distance.
+func (b *foldBelt) distanceAt(corners [3]int32, weights [3]float64) (float64, bool) {
+	var distance, total float64
+	for k := range 3 {
+		if d := b.distance[corners[k]]; d >= 0 {
+			distance += weights[k] * d
+			total += weights[k]
+		}
+	}
+	if !(total > 0) {
+		return 0, false
+	}
+	return distance / total, true
+}
+
+// basinBump is a compact bump: 1 at t = 0 and 0 with zero slope at |t| = 1,
+// so a basin has no rim where it ends.
+func basinBump(t float64) float64 {
+	if math.Abs(t) >= 1 {
+		return 0
+	}
+	u := 1 - t*t
+	return u * u
 }
 
 // stretchAlong returns p with its component along the unit axis divided by
