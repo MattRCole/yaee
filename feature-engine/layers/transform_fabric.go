@@ -129,15 +129,11 @@ func (t *transformFabric) Name() string { return TransformFabric }
 
 // Eval interpolates the fabric and trough at p and roughens the fabric.
 func (t *transformFabric) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	corners, weights := env.SampleWeights(p.P)
-	interp := func(x []float64) float64 {
-		return weights[0]*x[corners[0]] + weights[1]*x[corners[1]] + weights[2]*x[corners[2]]
-	}
-	influence := interp(t.influence)
-	if !(influence > 0) {
+	influence := max(0, SmoothField(env, p.P, t.influence))
+	if !(influence > negligible) {
 		return fengine.Modifier{}
 	}
 	noise := t.noise.at(p.P, env.Radius(), t.featureSize, p.SpacingKm)
-	dz := interp(t.fabric)*(0.6+0.4*noise) + interp(t.trough)
+	dz := SmoothField(env, p.P, t.fabric)*(0.6+0.4*noise) + SmoothField(env, p.P, t.trough)
 	return fengine.Modifier{DZ: dz, Influence: min(1, influence)}
 }

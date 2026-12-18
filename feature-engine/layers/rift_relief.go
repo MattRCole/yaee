@@ -126,10 +126,9 @@ func (r *riftRelief) Name() string { return RiftRelief }
 
 // Eval interpolates the trough and shoulder profiles at p and combines them.
 func (r *riftRelief) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	corners, weights := env.SampleWeights(p.P)
-	valley := weights[0]*r.valley[corners[0]] + weights[1]*r.valley[corners[1]] + weights[2]*r.valley[corners[2]]
-	shoulder := weights[0]*r.shoulder[corners[0]] + weights[1]*r.shoulder[corners[1]] + weights[2]*r.shoulder[corners[2]]
-	if !(valley > 0) && !(shoulder > 0) {
+	valley := max(0, SmoothField(env, p.P, r.valley))
+	shoulder := max(0, SmoothField(env, p.P, r.shoulder))
+	if !(valley > negligible) && !(shoulder > negligible) {
 		return fengine.Modifier{}
 	}
 	n := r.noise.at(p.P, env.Radius(), r.featureSize, p.SpacingKm)

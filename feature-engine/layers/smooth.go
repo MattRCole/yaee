@@ -12,6 +12,11 @@ import (
 // smoothK is the number of samples a smooth surface lookup fits.
 const smoothK = 12
 
+// negligible is the magnitude below which a smooth fit is treated as zero.
+// The fit mixes neighbours, so a field that is zero around p can come out as
+// rounding residue instead of exactly 0.
+const negligible = 1e-9
+
 // sampleTreeContext returns a kd-tree over the sample positions, shared
 // through the Env.
 func sampleTreeContext(env *fengine.Env) (*pointTree, error) {
@@ -56,6 +61,22 @@ func tangentBasis(p [3]float64) (e1, e2 [3]float64) {
 	e1 = normalizeVec(crossVec(p, axis))
 	e2 = crossVec(p, e1)
 	return e1, e2
+}
+
+// SmoothField returns the value of a per-sample field at p, fitted by the same
+// local quadratic as SmoothScalar. It is for continuous fields such as masks;
+// a field that must keep exact per-sample values reads through SampleWeights
+// instead.
+func SmoothField(env *fengine.Env, p [3]float64, field []float64) float64 {
+	tree, err := sampleTreeContext(env)
+	if err != nil || tree == nil || len(field) != env.World.NumSamples() {
+		return 0
+	}
+	h := env.MeanSpacingKm() / env.Radius()
+	if !(h > 0) {
+		h = 0.01
+	}
+	return fitQuadratic(tree, field, p, h)
 }
 
 // fitQuadratic fits a quadratic in the tangent plane at p to the nearest

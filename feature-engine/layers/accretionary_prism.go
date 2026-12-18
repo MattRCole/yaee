@@ -148,14 +148,11 @@ func (f *accretionaryPrism) Name() string { return AccretionaryPrism }
 // Eval interpolates the wedge, then adds the ridge train and the noise. It is
 // a surface feature and ignores p.Depth.
 func (f *accretionaryPrism) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	corners, weights := env.SampleWeights(p.P)
-	interp := func(x []float64) float64 {
-		return weights[0]*x[corners[0]] + weights[1]*x[corners[1]] + weights[2]*x[corners[2]]
-	}
-	envelope := interp(f.envelope)
-	if !(envelope > 0) {
+	envelope := max(0, SmoothField(env, p.P, f.envelope))
+	if !(envelope > negligible) {
 		return fengine.Modifier{}
 	}
+	corners, weights := env.SampleWeights(p.P)
 	// Interpolate the distance over the corners that have one, so a corner
 	// outside the reached region does not pull it toward zero.
 	var distance, total float64

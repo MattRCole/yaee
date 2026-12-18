@@ -138,13 +138,9 @@ func (b *backarcBasin) Name() string { return BackarcBasin }
 
 // Eval interpolates the basin and ridge profiles and roughens the relief.
 func (b *backarcBasin) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	corners, weights := env.SampleWeights(p.P)
-	interp := func(x []float64) float64 {
-		return weights[0]*x[corners[0]] + weights[1]*x[corners[1]] + weights[2]*x[corners[2]]
-	}
-	basin := interp(b.basin)
-	ridge := interp(b.ridge)
-	if !(basin > 0) && !(ridge > 0) {
+	basin := max(0, SmoothField(env, p.P, b.basin))
+	ridge := max(0, SmoothField(env, p.P, b.ridge))
+	if !(basin > negligible) && !(ridge > negligible) {
 		return fengine.Modifier{}
 	}
 	n := b.noise.at(p.P, env.Radius(), b.featureSize, p.SpacingKm)

@@ -284,11 +284,8 @@ func (b *foldBelt) Name() string { return FoldBelt }
 // train and the crack network. It is a surface feature and ignores p.Depth.
 func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	corners, weights := env.SampleWeights(p.P)
-	interp := func(x []float64) float64 {
-		return weights[0]*x[corners[0]] + weights[1]*x[corners[1]] + weights[2]*x[corners[2]]
-	}
-	belt := interp(b.belt)
-	if !(belt > 0) {
+	belt := max(0, SmoothField(env, p.P, b.belt))
+	if !(belt > negligible) {
 		return fengine.Modifier{}
 	}
 	distance, ok := b.distanceAt(corners, weights)
@@ -302,12 +299,12 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 		}
 	}
 	axis = normalizeVec(axis)
-	flaw, stress := interp(b.flaw), interp(b.stress)
+	flaw, stress := SmoothField(env, p.P, b.flaw), SmoothField(env, p.P, b.stress)
 	// An old orogeny leaves a lower, smoother belt: the height keeps a
 	// floor, and the fine fold ratios, the cracks, and the damage roughness
 	// lose weight as the age fade goes to 0. The influence stays the
 	// geometric belt mask.
-	age := interp(b.age)
+	age := min(1, max(0, SmoothField(env, p.P, b.age)))
 	height := 0.3 + 0.7*age
 	detail := 0.25 + 0.75*age
 

@@ -109,13 +109,9 @@ func (f *forearc) Name() string { return Forearc }
 
 // Eval interpolates both profiles and roughens the relief.
 func (f *forearc) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	corners, weights := env.SampleWeights(p.P)
-	interp := func(x []float64) float64 {
-		return weights[0]*x[corners[0]] + weights[1]*x[corners[1]] + weights[2]*x[corners[2]]
-	}
-	high := interp(f.high)
-	basin := interp(f.basin)
-	if !(high > 0) && !(basin > 0) {
+	high := max(0, SmoothField(env, p.P, f.high))
+	basin := max(0, SmoothField(env, p.P, f.basin))
+	if !(high > negligible) && !(basin > negligible) {
 		return fengine.Modifier{}
 	}
 	n := f.noise.at(p.P, env.Radius(), f.featureSize, p.SpacingKm)

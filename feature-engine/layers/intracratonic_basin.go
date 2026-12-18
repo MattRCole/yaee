@@ -199,7 +199,6 @@ func (i *intracratonicBasin) Name() string { return IntracratonicBasin }
 // Eval returns the bowl and rim at p, limited to continental crust and faded
 // out near coasts.
 func (i *intracratonicBasin) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	corners, weights := env.SampleWeights(p.P)
 	land := 1.0
 	if i.crust != nil {
 		// The nearest sample decides, so a point in the ocean is exactly
@@ -209,11 +208,9 @@ func (i *intracratonicBasin) Eval(p fengine.Query, env *fengine.Env) fengine.Mod
 		}
 	}
 	if i.interior != nil {
-		land *= weights[0]*i.interior[corners[0]] +
-			weights[1]*i.interior[corners[1]] +
-			weights[2]*i.interior[corners[2]]
+		land *= min(1, max(0, SmoothField(env, p.P, i.interior)))
 	}
-	if !(land > 0) {
+	if !(land > negligible) {
 		return fengine.Modifier{}
 	}
 	radius := env.Radius()

@@ -131,9 +131,8 @@ func (a *arcRidge) Name() string { return ArcRidge }
 // Eval interpolates the ridge, roughens its height, and adds small summits.
 // The summit field is banded to the query spacing before it is added.
 func (a *arcRidge) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	corners, weights := env.SampleWeights(p.P)
-	mask := weights[0]*a.ridge[corners[0]] + weights[1]*a.ridge[corners[1]] + weights[2]*a.ridge[corners[2]]
-	if !(mask > 0) {
+	mask := max(0, SmoothField(env, p.P, a.ridge))
+	if !(mask > negligible) {
 		return fengine.Modifier{}
 	}
 	radius, spacing := env.Radius(), p.SpacingKm

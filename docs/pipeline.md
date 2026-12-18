@@ -96,6 +96,9 @@ Each of these replaces its output file.
 Run `go run ./cmd/yaee help`, `go run ./cmd/fengine` with no command, or
 `go run . -h` for every flag.
 
+The review page is optional: generate it only when asked, since
+`planet-viewer` covers most inspection.
+
 ## Provenance and determinism
 
 - A yaee datafile embeds the `Config` that produced it and the yaee library
