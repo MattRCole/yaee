@@ -137,6 +137,8 @@ The command is used by agents too: it never prompts, it reports errors on standa
 | `internal/` | Everything else. `internal/cerrs` gives constant sentinel errors; `internal/dotenv` loads `.env` files for the command |
 | `docs/datafile.md` | The datafile specification. `testdata/example.yaee` is the example it lists byte by byte; a test keeps the two and the writer in step |
 | `docs/research/` | Reference papers. `papers.md` has the citations and links; the PDFs are not committed |
+| `feature-engine/` | A separate Go module: composes procedural geological feature layers over a yaee world into a queryable artifact. Not part of yaee's public API; it never changes yaee's datafile. Its `README.md` and `PLAN.md` are its documentation |
+| `planet-viewer/` | A viewer for a packed feature-engine artifact: a Go tile server and a WebGL2 front end. `PROTOCOL.md` is the contract between them; the tile format is specified there |
 | `tmp/` | All scratch output: binaries, generated worlds, images. Git-ignored, and excluded from `./...` by the `ignore` directive in `go.mod` |
 
 ## Conventions

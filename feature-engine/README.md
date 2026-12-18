@@ -109,6 +109,8 @@ defaults by the feature.
 
 ## Adding a layer
 
+The [layer contract](docs/layer-contract.md) says what "correct" means for a layer; these are the steps.
+
 1. Add a file under `layers/` with a constructor:
    `func newFeature(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error)`.
 2. Register it in `init` with `fengine.Register("feature_name", newFeature)`.

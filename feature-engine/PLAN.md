@@ -296,7 +296,9 @@ A preset is a stack file plus a short description of what it is for.
 ### 7. Later, optional
 
 - Erosion as a pack-time stage, storing a baked residual layer.
-- Volume records for caves and ore, separate from the height field.
+- Ore and cave information, separate from the height field: ore distribution
+  and cave presence as records, not geometry. Shape and storage are open; see
+  [../docs/project-direction.md](../docs/project-direction.md).
 - More layers, from the glossary backlog.
 
 ## Feature detail work
@@ -323,6 +325,9 @@ Rules for every slice:
   `Bounds`, and a zero mask returns a zero modifier.
 - One shared front or boundary context serves a whole feature set instead of
   one search per layer.
+
+The [layer contract](docs/layer-contract.md) states these rules in full: a
+layer is done when it meets that contract.
 
 `fold_belt` is at a checkpoint: a front-following asymmetric envelope,
 along-strike segmentation, a fold train with asymmetric limbs, en-echelon
