@@ -24,3 +24,10 @@ One document per feature of
 | 11 | Volcanic edifices | [11-volcanic-edifices.md](11-volcanic-edifices.md) |
 | 12 | Broad uplift and subsidence | [12-uplift-and-subsidence.md](12-uplift-and-subsidence.md) |
 | 13 | Craton, shield, platform, interior basin | [13-craton-and-interior-basin.md](13-craton-and-interior-basin.md) |
+
+Subsurface information, which is oracle data rather than surface features:
+
+| # | Topic | Document |
+|---|-------|----------|
+| 14 | Ore deposit systems | [14-ore-deposit-systems.md](14-ore-deposit-systems.md) |
+| 15 | Cave systems | [15-cave-systems.md](15-cave-systems.md) |
