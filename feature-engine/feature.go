@@ -101,14 +101,10 @@ type Env struct {
 	World   *yaee.World
 	Locator *yaee.Locator
 
-	neighboursOnce     sync.Once
-	offsets, adjacency []int32
-	spacingOnce        sync.Once
-	spacingKm          float64
-	oceanOnce          sync.Once
-	ocean              []float64
-	contextMu          sync.Mutex
-	contexts           map[string]*contextEntry
+	spacingOnce sync.Once
+	spacingKm   float64
+	contextMu   sync.Mutex
+	contexts    map[string]*contextEntry
 }
 
 // NewEnv builds the context for w.

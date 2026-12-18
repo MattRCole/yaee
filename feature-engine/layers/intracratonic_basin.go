@@ -93,10 +93,17 @@ func newIntracratonicBasin(env *fengine.Env, seed uint64, params fengine.Params)
 		layer.rims[i] = maxRim * (0.5 + 0.5*hash01(seed, int64(i), 5, 0))
 	}
 	if len(layer.crust) == world.NumSamples() {
-		ocean := env.OceanDistances()
-		layer.centres = basinCentres(seed, count, layer.crust, ocean, world.Positions,
+		continent, err := continentalContext(env)
+		if err != nil {
+			return nil, err
+		}
+		coast := make([]float64, world.NumSamples())
+		for i, p := range world.Positions {
+			coast[i] = max(0, continent.distance(p))
+		}
+		layer.centres = basinCentres(seed, count, layer.crust, coast, world.Positions,
 			layer.radii, rimWidth, 2*maxRadius/world.Config.Radius)
-		layer.interior = interiorWeights(ocean, rimWidth)
+		layer.interior = interiorWeights(coast, rimWidth)
 	}
 	layer.extent = extent{
 		scaleKm: min(2*rimWidth, 2*layer.featureSize),
@@ -115,7 +122,7 @@ const maxShrinks = 12
 // (radii is changed in place), and one that still does not fit is dropped. The
 // separation relaxes deterministically, and is dropped after a bounded number
 // of attempts. It returns none when the world has no continental sample.
-func basinCentres(seed uint64, count int, crust []uint8, ocean []float64, positions [][3]float64, radii []float64, fade, minAngle float64) [][3]float64 {
+func basinCentres(seed uint64, count int, crust []uint8, coast []float64, positions [][3]float64, radii []float64, fade, minAngle float64) [][3]float64 {
 	if count == 0 || len(crust) == 0 {
 		return nil
 	}
@@ -134,7 +141,7 @@ func basinCentres(seed uint64, count int, crust []uint8, ocean []float64, positi
 		u := hash01(seed, int64(attempt), 6, 0)
 		attempt++
 		at := land[min(len(land)-1, int(u*float64(len(land))))]
-		if ocean != nil && ocean[at] < radii[len(centres)]+fade {
+		if coast != nil && coast[at] < radii[len(centres)]+fade {
 			if attempt > 20*count {
 				// The continent cannot host this basin at its size: shrink
 				// it rather than let it run into the sea.

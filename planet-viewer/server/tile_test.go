@@ -16,6 +16,7 @@ import (
 
 	"github.com/maloquacious/yaee"
 	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/maloquacious/yaee/feature-engine/layers"
 )
 
 // testServer packs a small generated world with one ocean-ridge layer and
@@ -152,7 +153,7 @@ func TestTileHeaderAndHeights(t *testing.T) {
 		lat := box.lat0 + float64(v.row)*latStep
 		lon := box.lon0 + float64(v.col)*lonStep
 		p := direction(lat, lon)
-		base, ok := s.env.Scalar(p, yaee.AttrElevation)
+		base, ok := layers.SmoothScalar(s.env, p, yaee.AttrElevation)
 		if !ok {
 			t.Fatalf("world has no %s attribute", yaee.AttrElevation)
 		}

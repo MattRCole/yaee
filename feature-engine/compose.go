@@ -91,6 +91,24 @@ func (c *Composer) AddEntry(e Entry) {
 // Len returns the number of features in the stack.
 func (c *Composer) Len() int { return len(c.entries) }
 
+// Entries returns the stack's entries in order, so a caller can rebuild a
+// composer from the features it already has.
+func (c *Composer) Entries() []Entry {
+	return append([]Entry(nil), c.entries...)
+}
+
+// MaskOf returns a one-entry composer for the named feature type, sharing the
+// stack's feature instance, or nil when the stack has no such layer. It is for
+// evaluating one layer's mask without constructing the feature again.
+func (c *Composer) MaskOf(name string) *Composer {
+	for _, e := range c.entries {
+		if e.Feature.Name() == name {
+			return &Composer{entries: []Entry{{Feature: e.Feature, Weight: 1}}}
+		}
+	}
+	return nil
+}
+
 // inBand reports whether a feature has detail at the spacing: its shortest
 // wavelength is at least twice the spacing. A spacing of 0, or a ScaleKm of
 // 0, includes everything.

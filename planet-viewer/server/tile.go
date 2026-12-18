@@ -12,6 +12,7 @@ import (
 
 	"github.com/maloquacious/yaee"
 	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/maloquacious/yaee/feature-engine/layers"
 )
 
 // The tile response layout, little endian: a fixed 36-byte header, then
@@ -197,7 +198,7 @@ func (s *server) tile(z int, x, y uint64, n int, layer string) ([]byte, error) {
 			lon := box.lon0 + float64(col)*lonStep
 			p := direction(lat, lon)
 			query := fengine.Query{Point: fengine.Point{P: p}, SpacingKm: spacing}
-			base, ok := s.env.Scalar(p, yaee.AttrElevation)
+			base, ok := layers.SmoothScalar(s.env, p, yaee.AttrElevation)
 			if !ok {
 				return nil, fmt.Errorf("world has no %s attribute", yaee.AttrElevation)
 			}

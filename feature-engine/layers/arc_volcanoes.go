@@ -5,9 +5,7 @@ package layers
 import (
 	"fmt"
 	"math"
-	"sort"
 
-	"github.com/maloquacious/yaee"
 	"github.com/maloquacious/yaee/feature-engine"
 )
 
@@ -17,9 +15,9 @@ import (
 // evidence that a volcano exists. A consumer that wants magmatic features
 // must accept that assumption.
 //
-// Cones are seeded from the final front vertices, thinned to a minimum
-// spacing, and given a height and radius from the seed. Distances are graph
-// hops over the sample mesh times the mean spacing.
+// Cones are the final front vertices, thinned to a minimum great-circle
+// spacing, and given a height and radius from the seed. Every sample takes the
+// profile of its nearest cone.
 //
 // Parameters: spacing_km (1200), the least distance between cone centres;
 // height_km (2.5); radius_km (300); roughness (0.3); feature_size_km (400).
@@ -90,101 +88,57 @@ func newArcVolcanoes(env *fengine.Env, seed uint64, params fengine.Params) (feng
 		return layer, nil
 	}
 
-	locator, err := yaee.NewLocator(world)
-	if err != nil {
-		return nil, err
-	}
-	seeds := make([]int32, 0, len(positions))
-	seen := make([]bool, n)
-	for _, p := range positions {
-		s := int32(locator.Nearest(p[0], p[1], p[2]))
-		if s >= 0 && !seen[s] {
-			seen[s] = true
-			seeds = append(seeds, s)
-		}
-	}
-	sort.Slice(seeds, func(i, j int) bool { return seeds[i] < seeds[j] })
-
-	// Thin the seeds so cones do not pile up: keep one whenever it is far
+	// Thin the vertices so cones do not pile up: keep one whenever it is far
 	// enough from every cone kept before it.
 	radius := world.Config.Radius
 	minAngle := spacing / radius
-	kept := make([]int32, 0, len(seeds))
-	for _, s := range seeds {
+	kept := make([][3]float64, 0, len(positions))
+	for _, p := range positions {
 		far := true
-		for _, k := range kept {
-			if angleBetween(world.Positions[s], world.Positions[k]) < minAngle {
+		for _, q := range kept {
+			if angleBetween(p, q) < minAngle {
 				far = false
 				break
 			}
 		}
 		if far {
-			kept = append(kept, s)
+			kept = append(kept, p)
 		}
 	}
 	heights := make([]float64, len(kept))
 	radii := make([]float64, len(kept))
 	maxRadius, minRadius := 0.0, math.Inf(1)
-	for i, s := range kept {
-		heights[i] = heightKm * (0.5 + hash01(seed, int64(s), 1, 0))
-		radii[i] = radiusKm * (0.6 + 0.8*hash01(seed, int64(s), 2, 0))
+	for i := range kept {
+		heights[i] = heightKm * (0.5 + hash01(seed, int64(i), 1, 0))
+		radii[i] = radiusKm * (0.6 + 0.8*hash01(seed, int64(i), 2, 0))
 		maxRadius = max(maxRadius, radii[i])
 		minRadius = min(minRadius, radii[i])
 	}
-	coneCentres := make([][3]float64, len(kept))
-	for i, s := range kept {
-		coneCentres[i] = world.Positions[s]
-	}
 	if len(kept) == 0 {
 		layer.extent = extent{bounds: fengine.WholeSphere()}
-	} else {
-		layer.extent = extent{
-			scaleKm: 2 * minRadius,
-			bounds:  capOfCentres(coneCentres, maxRadius/radius, marginRadians(world)),
-		}
+		return layer, nil
+	}
+	layer.extent = extent{
+		scaleKm: 2 * minRadius,
+		bounds:  capOfCentres(kept, maxRadius/radius, marginRadians(world)),
 	}
 
-	// Multi-source breadth-first search: every sample learns its nearest
-	// cone and its graph distance to it.
-	offsets, neighbours := env.Neighbours()
-	meanSpacing := env.MeanSpacingKm()
-	maxHops := int32(math.Ceil(maxRadius / meanSpacing))
-	hops := make([]int32, n)
-	source := make([]int32, n)
-	for i := range hops {
-		hops[i] = -1
-	}
-	queue := make([]int32, 0, len(kept))
-	for i, s := range kept {
-		hops[s], source[s] = 0, int32(i)
-		queue = append(queue, s)
-	}
-	for head := 0; head < len(queue); head++ {
-		i := queue[head]
-		if hops[i] >= maxHops {
+	// Every sample takes the cone profile of its nearest cone centre.
+	tree := newPointTree(kept)
+	for i := range n {
+		index, chord := tree.nearest(world.Positions[i])
+		if index < 0 {
 			continue
 		}
-		for k := offsets[i]; k < offsets[i+1]; k++ {
-			j := neighbours[k]
-			if hops[j] < 0 {
-				hops[j], source[j] = hops[i]+1, source[i]
-				queue = append(queue, j)
-			}
-		}
-	}
-	for i, h := range hops {
-		if h < 0 {
-			continue
-		}
-		d := float64(h) * meanSpacing
-		r := radii[source[i]]
+		d := radius * 2 * math.Asin(min(1, chord/2))
+		r := radii[index]
 		if !(d < r) {
 			continue
 		}
 		x := d / r
 		profile := (1 - x*x) * (1 - x*x)
 		layer.mask[i] = profile
-		layer.rise[i] = heights[source[i]] * profile
+		layer.rise[i] = heights[index] * profile
 	}
 	return layer, nil
 }

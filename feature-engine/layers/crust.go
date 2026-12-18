@@ -16,8 +16,75 @@ import (
 // and re-detailed like a path. The mesh says where the continent is; the
 // function decides the shape of its margin.
 type continentContext struct {
-	curve *pathContext
-	field []float64 // per sample: smoothed continental share, 0 to 1
+	curve  *pathContext
+	field  []float64   // per sample: smoothed continental share, 0 to 1
+	sides  *coastSides // orientation of the contour loops
+	nearKm float64     // within this of the curve, the side is decided locally
+}
+
+// coastSides records, for every dense contour point, the tangent-plane
+// direction that points into the continent, so the sign of a distance agrees
+// with the drawn coastline instead of the nearest sample.
+type coastSides struct {
+	points    [][3]float64
+	insideDir [][3]float64
+	tree      *pointTree
+}
+
+// newCoastSides orients each closed contour loop once.
+func newCoastSides(loops [][][3]float64) *coastSides {
+	s := &coastSides{}
+	for _, loop := range loops {
+		if len(loop) < 3 {
+			continue
+		}
+		orient := loopOrientation(loop)
+		for i, q := range loop {
+			prev, next := loop[(i-1+len(loop))%len(loop)], loop[(i+1)%len(loop)]
+			tangent := normalizeVec([3]float64{next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]})
+			u := crossVec(q, tangent)
+			if orient < 0 {
+				u = scaleVec(u, -1)
+			}
+			s.points = append(s.points, q)
+			s.insideDir = append(s.insideDir, u)
+		}
+	}
+	if len(s.points) > 0 {
+		s.tree = newPointTree(s.points)
+	}
+	return s
+}
+
+// loopOrientation returns +1 when the loop runs counterclockwise seen from
+// outside the sphere, -1 when it runs clockwise. It projects the loop onto the
+// tangent plane at its centroid with a right-handed basis.
+func loopOrientation(loop [][3]float64) float64 {
+	var sum [3]float64
+	for _, p := range loop {
+		sum = [3]float64{sum[0] + p[0], sum[1] + p[1], sum[2] + p[2]}
+	}
+	centre := normalizeVec(sum)
+	if lengthVec(centre) == 0 {
+		return 1
+	}
+	axis := [3]float64{1, 0, 0}
+	if math.Abs(centre[0]) > 0.9 {
+		axis = [3]float64{0, 1, 0}
+	}
+	e1 := normalizeVec(crossVec(centre, axis))
+	e2 := crossVec(centre, e1)
+	area := 0.0
+	for i := range loop {
+		a, b := loop[i], loop[(i+1)%len(loop)]
+		ax, ay := dotVec(a, e1), dotVec(a, e2)
+		bx, by := dotVec(b, e1), dotVec(b, e2)
+		area += ax*by - bx*ay
+	}
+	if area < 0 {
+		return -1
+	}
+	return 1
 }
 
 // newContinentContext builds the margin from the world's crust type.
@@ -45,21 +112,39 @@ func newContinentContext(env *fengine.Env, seed uint64, p pathContextParams, smo
 	if len(curve.points) > 0 {
 		curve.tree = newPointTree(curve.points)
 	}
-	return &continentContext{curve: curve, field: field}, nil
+	return &continentContext{
+		curve:  curve,
+		field:  field,
+		sides:  newCoastSides(loops),
+		nearKm: 3 * env.MeanSpacingKm(),
+	}, nil
 }
 
 // distance returns the distance in km to the continental margin, positive
-// inside continental crust. It is +Inf when the world has no margin.
+// inside continental crust. It is +Inf when the world has no margin. Near the
+// drawn coastline the side is decided from the loop's orientation, so the mask
+// boundary is the coast path; farther away the smoothed crust share decides.
 func (c *continentContext) distance(p [3]float64) float64 {
 	index, km := c.curve.nearest(p)
 	if index < 0 {
 		return math.Inf(1)
 	}
-	sign := 1.0
-	if c.field[c.curve.env.NearestSample(p)] < 0.5 {
-		sign = -1
+	inside := false
+	if c.sides != nil && c.sides.tree != nil && km <= c.nearKm {
+		if at, _ := c.sides.tree.nearest(p); at >= 0 {
+			inside = dotVec(subVec(p, c.sides.points[at]), c.sides.insideDir[at]) >= 0
+		}
+	} else {
+		corners, weights := c.curve.env.SampleWeights(p)
+		share := weights[0]*c.field[corners[0]] +
+			weights[1]*c.field[corners[1]] +
+			weights[2]*c.field[corners[2]]
+		inside = share >= 0.5
 	}
-	return sign * km
+	if inside {
+		return km
+	}
+	return -km
 }
 
 // continentalContext returns the continental margin, shared by every layer

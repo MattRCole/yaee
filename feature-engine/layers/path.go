@@ -414,6 +414,62 @@ func (t *pointTree) nearest(p [3]float64) (int32, float64) {
 	return index, best
 }
 
+// nearestK returns the indices of up to k points nearest p, nearest first.
+func (t *pointTree) nearestK(p [3]float64, k int) []int32 {
+	if k <= 0 || len(t.points) == 0 {
+		return nil
+	}
+	best := make([]treeNear, 0, k)
+	t.searchK(0, p, k, &best)
+	out := make([]int32, len(best))
+	for i, e := range best {
+		out[i] = e.index
+	}
+	return out
+}
+
+// treeNear is one candidate of a k-nearest search.
+type treeNear struct {
+	chord float64
+	index int32
+}
+
+// searchK walks the tree keeping the k best candidates sorted by distance.
+func (t *pointTree) searchK(node int32, p [3]float64, k int, best *[]treeNear) {
+	n := &t.nodes[node]
+	if len(*best) == k && boxChord(n.min, n.max, p) >= (*best)[k-1].chord {
+		return
+	}
+	if n.left < 0 {
+		for j := n.lo; j < n.hi; j++ {
+			i := t.order[j]
+			d := [3]float64{t.points[i][0] - p[0], t.points[i][1] - p[1], t.points[i][2] - p[2]}
+			chord := lengthVec(d)
+			if len(*best) == k && chord >= (*best)[k-1].chord {
+				continue
+			}
+			at := len(*best)
+			for at > 0 && (*best)[at-1].chord > chord {
+				at--
+			}
+			*best = append(*best, treeNear{})
+			copy((*best)[at+1:], (*best)[at:])
+			(*best)[at] = treeNear{chord: chord, index: i}
+			if len(*best) > k {
+				*best = (*best)[:k]
+			}
+		}
+		return
+	}
+	// Descend the nearer child first, as search does.
+	left, right := n.left, n.right
+	if boxChord(t.nodes[right].min, t.nodes[right].max, p) < boxChord(t.nodes[left].min, t.nodes[left].max, p) {
+		left, right = right, left
+	}
+	t.searchK(left, p, k, best)
+	t.searchK(right, p, k, best)
+}
+
 func (t *pointTree) search(node int32, p [3]float64, best *float64, index *int32) {
 	n := &t.nodes[node]
 	if boxChord(n.min, n.max, p) >= *best {
@@ -429,8 +485,15 @@ func (t *pointTree) search(node int32, p [3]float64, best *float64, index *int32
 		}
 		return
 	}
-	t.search(n.left, p, best, index)
-	t.search(n.right, p, best, index)
+	// Descend the nearer child first so the bound tightens before the other
+	// is visited. Ties keep the left child first, so the result is
+	// deterministic.
+	left, right := n.left, n.right
+	if boxChord(t.nodes[right].min, t.nodes[right].max, p) < boxChord(t.nodes[left].min, t.nodes[left].max, p) {
+		left, right = right, left
+	}
+	t.search(left, p, best, index)
+	t.search(right, p, best, index)
 }
 
 // boxChord returns the chord distance from p to the axis-aligned box.

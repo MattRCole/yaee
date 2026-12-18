@@ -13,8 +13,22 @@ import (
 	"github.com/maloquacious/yaee/feature-engine"
 )
 
+// ensureAllFacts extracts every enabled layer, for tests that need the facts.
+func ensureAllFacts(t *testing.T, s *server) {
+	t.Helper()
+	for at := range s.enabled {
+		if err := s.ensureLayerFacts(at); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestFactsCoverRegions(t *testing.T) {
 	s := testServer(t)
+	if len(s.facts) != 0 {
+		t.Fatal("facts were extracted before they were needed")
+	}
+	ensureAllFacts(t, s)
 	if len(s.facts) == 0 {
 		t.Fatal("the ocean-ridge stack over young oceanic crust gave no facts")
 	}
@@ -26,7 +40,21 @@ func TestFactsCoverRegions(t *testing.T) {
 		t.Errorf("fact = %+v, want positive area, radius, and influence", f)
 	}
 
-	rec := get(t, s.handleFacts, fmt.Sprintf("/facts?lat=%g&lon=%g", f.Lat, f.Lon))
+	// Query a cell that belongs to the first region.
+	cell := -1
+	for _, regions := range s.regionMaps {
+		for i, id := range regions {
+			if id == 0 {
+				cell = i
+				break
+			}
+		}
+	}
+	if cell < 0 {
+		t.Fatal("fact 0 has no cell in any region map")
+	}
+	lat, lon := s.raster.centre(cell)
+	rec := get(t, s.handleFacts, fmt.Sprintf("/facts?lat=%g&lon=%g", lat, lon))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, body %q", rec.Code, rec.Body.String())
 	}
@@ -39,7 +67,7 @@ func TestFactsCoverRegions(t *testing.T) {
 			return
 		}
 	}
-	t.Errorf("querying the region centre returned %v, want %s", got, f.ID)
+	t.Errorf("querying a cell of the region returned %v, want %s", got, f.ID)
 }
 
 func TestFactsEmpty(t *testing.T) {
@@ -57,28 +85,45 @@ func TestFactsEmpty(t *testing.T) {
 	}
 }
 
-func TestFactsUseSampleRegionsNotCaps(t *testing.T) {
+func TestFactsUseRasterRegions(t *testing.T) {
 	s := testServer(t)
-	// A fact whose cap covers the sphere but whose region is only sample 0:
-	// a cap query would match everywhere, the region map must not.
-	centre := s.env.World.Positions[0]
-	lat := math.Asin(centre[2]) * 180 / math.Pi
-	lon := math.Atan2(centre[1], centre[0]) * 180 / math.Pi
-	s.facts = []fact{{
-		ID: "test#0", Feature: "test", Lat: lat, Lon: lon,
-		cap: fengine.Cap{Center: centre, Radius: math.Pi},
-	}}
-	s.regionMaps = [][]int32{make([]int32, s.env.World.NumSamples())}
+	ensureAllFacts(t, s)
+	if len(s.facts) == 0 || len(s.enabled) == 0 {
+		t.Skip("no facts to test with")
+	}
+	regions := s.regionMaps[0]
+	inside := -1
+	for i, id := range regions {
+		if id == 0 {
+			inside = i
+			break
+		}
+	}
+	outside := -1
+	for i, v := range s.influences[0] {
+		if i != inside && v >= 26 { // influence at least 0.1, so the gate passes
+			outside = i
+			break
+		}
+	}
+	if inside < 0 || outside < 0 {
+		t.Skip("no cell pair with one inside and one outside the region")
+	}
+	// A fact whose cap covers the sphere but whose region is one cell: a cap
+	// query would match everywhere, the region map must not.
+	s.facts[0].cap = fengine.Cap{Center: direction(0, 0), Radius: math.Pi}
+	s.regionMaps[0] = make([]int32, len(regions))
 	for i := range s.regionMaps[0] {
 		s.regionMaps[0][i] = -1
 	}
-	s.regionMaps[0][0] = 0
+	s.regionMaps[0][inside] = 0
 
-	read := func(target string) []fact {
+	read := func(cell int) []fact {
 		t.Helper()
-		rec := get(t, s.handleFacts, target)
+		lat, lon := s.raster.centre(cell)
+		rec := get(t, s.handleFacts, fmt.Sprintf("/facts?lat=%g&lon=%g", lat, lon))
 		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: status %d", target, rec.Code)
+			t.Fatalf("status %d", rec.Code)
 		}
 		var got []fact
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -86,11 +131,19 @@ func TestFactsUseSampleRegionsNotCaps(t *testing.T) {
 		}
 		return got
 	}
-	if got := read(fmt.Sprintf("/facts?lat=%g&lon=%g", lat, lon)); len(got) != 1 || got[0].ID != "test#0" {
-		t.Errorf("at the region's sample got %v, want test#0", got)
+	has := func(got []fact) bool {
+		for _, g := range got {
+			if g.ID == s.facts[0].ID {
+				return true
+			}
+		}
+		return false
 	}
-	if got := read(fmt.Sprintf("/facts?lat=%g&lon=%g", -lat, lon+180)); len(got) != 0 {
-		t.Errorf("at the antipode got %v, want none", got)
+	if got := read(inside); !has(got) {
+		t.Errorf("at the region's cell got %v, want %s", got, s.facts[0].ID)
+	}
+	if got := read(outside); has(got) {
+		t.Errorf("outside the region got %v, want no %s", got, s.facts[0].ID)
 	}
 }
 

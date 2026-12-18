@@ -65,7 +65,7 @@ func query(p [3]float64) fengine.Query {
 }
 
 func TestFeatureTypesAreRegistered(t *testing.T) {
-	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench, Forearc, FoldBelt, ContinentalMargin} {
+	for _, typ := range []string{AndeanBelt, HimalayanBelt, OceanRidge, CollisionBelt, RiftRelief, ArcVolcanoes, FloodBasalt, TransformFabric, IntracratonicBasin, Trench, Forearc, FoldBelt} {
 		if !slices.Contains(fengine.Types(), typ) {
 			t.Errorf("%q is not registered; types are %v", typ, fengine.Types())
 		}
@@ -318,10 +318,14 @@ func TestIntracratonicBasinStaysOffCoasts(t *testing.T) {
 	if crust == nil || crust.Type != yaee.Uint8 {
 		t.Fatal("generated world has no crust type")
 	}
-	ocean := env.OceanDistances()
+	continent, err := continentalContext(env)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for k, centre := range basin.centres {
-		if s := env.NearestSample(centre); ocean[s] < basin.radii[k] {
-			t.Fatalf("basin %d: centre is %.0f km from ocean, radius %.0f", k, ocean[s], basin.radii[k])
+		s := env.NearestSample(centre)
+		if inland := max(0, continent.distance(w.Positions[s])); inland < basin.radii[k] {
+			t.Fatalf("basin %d: centre is %.0f km from the coast, radius %.0f", k, inland, basin.radii[k])
 		}
 	}
 	count := 0
@@ -410,7 +414,7 @@ func TestForearcFollowsOverridingSide(t *testing.T) {
 		EndTime:            1,
 		OverridingIdentity: 200,
 		DowngoingIdentity:  100,
-		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[1]}},
+		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[len(w.Positions)/2]}},
 	}}
 	env, err := fengine.NewEnv(w)
 	if err != nil {
@@ -423,7 +427,7 @@ func TestForearcFollowsOverridingSide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if z := composer.Z(query(w.Positions[1]), env); !(z > 0) {
+	if z := composer.Z(query(w.Positions[len(w.Positions)/2]), env); !(z > 0) {
 		t.Fatalf("overriding front sample gave %v, want an outer-arc high", z)
 	}
 	if z := composer.Z(query(w.Positions[0]), env); z != 0 {
@@ -459,13 +463,14 @@ func TestFrontDistanceIsMetric(t *testing.T) {
 	if distance[seed] != 0 {
 		t.Fatalf("front sample distance = %v, want 0", distance[seed])
 	}
-	offsets, neighbours := env.Neighbours()
 	radius := w.Config.Radius
-	for k := offsets[seed]; k < offsets[seed+1]; k++ {
-		j := neighbours[k]
-		want := radius * math.Acos(dotVec(w.Positions[seed], w.Positions[j]))
+	for j := range w.NumSamples() {
+		if j == seed {
+			continue
+		}
+		want := radius * math.Acos(min(1, max(-1, dotVec(w.Positions[seed], w.Positions[j]))))
 		if math.Abs(distance[j]-want) > 1e-9 {
-			t.Errorf("neighbour %d distance = %v, want the edge length %v", j, distance[j], want)
+			t.Errorf("sample %d distance = %v, want %v", j, distance[j], want)
 		}
 	}
 }
@@ -497,7 +502,7 @@ func TestFoldBeltFollowsTheFoldCue(t *testing.T) {
 		EndTime:            1,
 		OverridingIdentity: 200,
 		DowngoingIdentity:  100,
-		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[1]}},
+		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[len(w.Positions)/2]}},
 	}}
 	env, composer := stack(t, w, FoldBelt, 9)
 	for _, p := range w.Positions {
@@ -559,7 +564,7 @@ func TestFoldBeltUsesBoundaryMotion(t *testing.T) {
 		EndTime:            1,
 		OverridingIdentity: 200,
 		DowngoingIdentity:  100,
-		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[1]}},
+		Vertices:           []yaee.SubductionFrontVertex{{Position: w.Positions[len(w.Positions)/2]}},
 	}}
 	w.Paths, w.BoundaryKinematics = nil, nil
 	env, composer := stack(t, w, FoldBelt, 9)
@@ -568,8 +573,9 @@ func TestFoldBeltUsesBoundaryMotion(t *testing.T) {
 		before[i] = composer.Z(query(p), env)
 	}
 
+	half := len(w.Positions) / 2
 	controls := []yaee.SplineControl{
-		{Position: w.Positions[0]}, {Position: w.Positions[1]}, {Position: w.Positions[2]},
+		{Position: w.Positions[half]}, {Position: w.Positions[half+1]},
 	}
 	w.Paths = []yaee.Path{{
 		Kind: yaee.PathPlateBoundary, PlateA: 0, PlateB: 1,
@@ -595,38 +601,6 @@ func TestFoldBeltUsesBoundaryMotion(t *testing.T) {
 	}
 	if !changed {
 		t.Fatal("the boundary's motion changed nothing")
-	}
-}
-
-// TestContinentalMarginFollowsCoasts: on a world fine enough to resolve the
-// margin, the coastal ridge raises some samples and the shelf lowers others,
-// deterministically.
-func TestContinentalMarginFollowsCoasts(t *testing.T) {
-	cfg := yaee.DefaultConfig()
-	cfg.SampleSpacing = 300
-	cfg.Duration = 0
-	cfg.Plates = 4
-	cfg.Seed = 7
-	w, err := yaee.Generate(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env, composer := stack(t, w, ContinentalMargin, 5)
-	raised, lowered := 0, 0
-	for _, p := range w.Positions {
-		switch z := composer.Z(query(p), env); {
-		case z > 0.01:
-			raised++
-		case z < -0.01:
-			lowered++
-		}
-	}
-	if raised == 0 || lowered == 0 {
-		t.Fatalf("the margin raised %d and lowered %d samples, want both", raised, lowered)
-	}
-	_, again := stack(t, w, ContinentalMargin, 5)
-	if a, b := composer.Z(query(w.Positions[0]), env), again.Z(query(w.Positions[0]), env); a != b {
-		t.Fatalf("same stack rebuilt gave %v then %v", a, b)
 	}
 }
 

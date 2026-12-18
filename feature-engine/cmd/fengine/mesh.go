@@ -13,6 +13,7 @@ import (
 
 	"github.com/maloquacious/yaee"
 	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/maloquacious/yaee/feature-engine/layers"
 )
 
 // meshBox is a latitude/longitude rectangle in degrees. The corners may be in
@@ -128,7 +129,7 @@ func writeMesh(out io.Writer, w *yaee.World, env *fengine.Env, composer *fengine
 	for _, lat := range lats {
 		for _, lon := range lons {
 			p := direction(lat, lon)
-			base, _ := env.Scalar(p, yaee.AttrElevation)
+			base, _ := layers.SmoothScalar(env, p, yaee.AttrElevation)
 			dz := composer.Z(fengine.Query{Point: fengine.Point{P: p}, SpacingKm: spacing}, env)
 			height := base + dz
 			r := radius + height

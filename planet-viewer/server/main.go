@@ -21,6 +21,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sync"
 	"sync/atomic"
 
 	"github.com/maloquacious/yaee"
@@ -72,6 +73,7 @@ func run(args []string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", *in, err)
 	}
+	log.Printf("artifact %s: %d layers, %d world bytes", *in, len(artifact.Stack), len(artifact.World))
 	s, err := newServer(artifact, *maxLevel, min(*cells, maxCells))
 	if err != nil {
 		return fmt.Errorf("%s: %w", *in, err)
@@ -91,15 +93,21 @@ type server struct {
 	// snapshot is the live layer stack and its composed program. The tuner
 	// replaces it whole, and each request reads it once.
 	snapshot atomic.Pointer[stackSnapshot]
-	mask     maskCache       // the last requested layer's one-layer program
 	stack    []fengine.Layer // the packed stack, which the facts came from
 	facts    []fact
-	// regionMaps holds, per enabled layer, the fact of each sample or -1.
-	// It makes a point query exact where a bounding cap would be loose.
+	// raster is the latitude/longitude grid the facts were extracted on.
+	raster factRaster
+	// enabled lists the enabled stack entries, and one holds each one's
+	// single-layer program.
+	enabled []int
+	one     []*fengine.Composer
+	// factsMu guards the lazy extraction. regionMaps holds, per enabled
+	// layer, the fact of each raster cell or -1; influences holds the same
+	// layer's mask at each cell, quantized to 255 levels. Both are nil until
+	// the layer is first needed.
+	factsMu    sync.Mutex
+	extracted  []bool
 	regionMaps [][]int32
-	// influences holds the same layers' mask at each sample, quantized to
-	// 255 levels, so a query can rank facts by their strength where it
-	// stands rather than by a region-wide maximum.
 	influences [][]uint8
 	radius     float64 // sphere radius at sea level, in km
 	maxLevel   int
@@ -114,10 +122,12 @@ func newServer(artifact fengine.Artifact, maxLevel, defaultN int) (*server, erro
 	if err != nil {
 		return nil, fmt.Errorf("read world: %w", err)
 	}
+	log.Printf("world: %d samples, %d triangles", world.NumSamples(), world.NumTriangles())
 	env, err := fengine.NewEnv(world)
 	if err != nil {
 		return nil, fmt.Errorf("build world context: %w", err)
 	}
+	log.Printf("context: point location index ready")
 	if _, ok := env.Scalar(world.Positions[0], yaee.AttrElevation); !ok {
 		return nil, fmt.Errorf("world has no %s attribute", yaee.AttrElevation)
 	}
@@ -125,6 +135,7 @@ func newServer(artifact fengine.Artifact, maxLevel, defaultN int) (*server, erro
 	if err != nil {
 		return nil, fmt.Errorf("build layer stack: %w", err)
 	}
+	log.Printf("stack: %d layers built", len(artifact.Stack))
 	s := &server{
 		env:      env,
 		stack:    artifact.Stack,
@@ -133,10 +144,17 @@ func newServer(artifact fengine.Artifact, maxLevel, defaultN int) (*server, erro
 		defaultN: defaultN,
 	}
 	s.snapshot.Store(&stackSnapshot{layers: artifact.Stack, composer: composer})
-	if err := s.extractFacts(); err != nil {
-		return nil, fmt.Errorf("extract facts: %w", err)
+	s.raster = newFactRaster(env, world.Config.Radius)
+	for i, layer := range artifact.Stack {
+		if layer.Enabled {
+			s.enabled = append(s.enabled, i)
+		}
 	}
-	log.Printf("%d facts from %d layers", len(s.facts), len(artifact.Stack))
+	s.one = make([]*fengine.Composer, len(s.enabled))
+	s.regionMaps = make([][]int32, len(s.enabled))
+	s.influences = make([][]uint8, len(s.enabled))
+	s.extracted = make([]bool, len(s.enabled))
+	log.Printf("%d layers: facts are extracted per layer on first use", len(s.enabled))
 	return s, nil
 }
 

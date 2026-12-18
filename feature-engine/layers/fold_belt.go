@@ -364,11 +364,16 @@ func stretchAlong(p, axis [3]float64, stretch float64) [3]float64 {
 	}
 }
 
-// smoothMask averages a per-sample mask over the sample mesh, one pass per
-// iteration, each sample with its neighbours. It turns a patchy cue into a
-// connected region; at 25 km spacing, 15 passes reach about 100 km.
+// smoothMask averages a per-sample mask over a k-nearest-neighbour graph of
+// the sample positions, one pass per iteration. It turns a patchy cue into a
+// connected region; at 25 km spacing, 15 passes reach about 100 km. The graph
+// comes from the positions (kd-tree), not from the mesh's triangulation.
 func smoothMask(env *fengine.Env, mask []float64, iterations int) []float64 {
-	offsets, neighbours := env.Neighbours()
+	graph, err := sampleNeighbourContext(env, 6)
+	if err != nil || graph == nil {
+		return mask
+	}
+	offsets, neighbours := graph.offsets, graph.neighbours
 	src := append([]float64(nil), mask...)
 	dst := make([]float64, len(mask))
 	for range iterations {

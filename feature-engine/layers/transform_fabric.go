@@ -15,10 +15,10 @@ import (
 // fracture-zone fabric, not a fault model: the corrugations are parallel to
 // the boundary and fade away from it.
 //
-// A boundary sample counts as lateral when the relative motion across it is
+// A boundary edge counts as lateral when the relative motion across it is
 // mostly along the boundary: |normal| ≤ lateral_ratio × |tangential|, with the
-// tangential speed at least min_speed_km_per_my. Distances are graph hops over
-// the sample mesh times the mean spacing.
+// tangential speed at least min_speed_km_per_my. Distances are great-circle
+// distances to the nearest lateral boundary edge.
 //
 // Parameters: amplitude_km (0.35), wavelength_km (250), fade_km (350),
 // trench_depth_km (0.5), trench_width_km (150), max_distance_km (1200),
@@ -80,62 +80,20 @@ func newTransformFabric(env *fengine.Env, seed uint64, params fengine.Params) (f
 
 	radius := world.Config.Radius
 	n := world.NumSamples()
-	offsets, neighbours := env.Neighbours()
 
-	// Seeds are boundary samples whose relative motion is mostly lateral.
-	seeds := make([]int32, 0)
-	for i := range n {
-		p, own := world.Positions[i], plate.Int32s[i]
-		if own < 0 || int(own) >= len(world.PlateMotions) {
-			continue
-		}
-		ownVelocity := plateVelocity(world.PlateMotions[own], p, radius)
-		lateral := false
-		for k := offsets[i]; k < offsets[i+1] && !lateral; k++ {
-			j := neighbours[k]
-			other := plate.Int32s[j]
-			if other == own || other < 0 || int(other) >= len(world.PlateMotions) {
-				continue
-			}
-			outward := subVec(world.Positions[j], p)
-			outward = subVec(outward, scaleVec(p, dotVec(outward, p)))
-			if lengthVec(outward) < 1e-12 {
-				continue
-			}
-			outward = normalizeVec(outward)
-			relative := subVec(plateVelocity(world.PlateMotions[other], p, radius), ownVelocity)
-			normal := dotVec(relative, outward)
-			tangential := dotVec(relative, normalizeVec(crossVec(p, outward)))
-			lateral = math.Abs(normal) <= lateralRatio*math.Abs(tangential) &&
-				math.Abs(tangential) >= minSpeed
-		}
-		if lateral {
-			seeds = append(seeds, int32(i))
-		}
+	boundaries, err := plateBoundaryContext(env)
+	if err != nil {
+		return nil, err
 	}
-
-	spacing := env.MeanSpacingKm()
-	maxHops := int32(math.Ceil(maxDistance / spacing))
-	hops := make([]int32, n)
-	for i := range hops {
-		hops[i] = -1
+	if boundaries == nil {
+		return nil, fmt.Errorf("needs plate boundaries")
 	}
-	queue := append([]int32(nil), seeds...)
-	for _, s := range seeds {
-		hops[s] = 0
-	}
-	for head := 0; head < len(queue); head++ {
-		i := queue[head]
-		if hops[i] >= maxHops {
-			continue
-		}
-		for k := offsets[i]; k < offsets[i+1]; k++ {
-			j := neighbours[k]
-			if hops[j] < 0 {
-				hops[j] = hops[i] + 1
-				queue = append(queue, j)
-			}
-		}
+	// An edge is lateral when the relative motion across it is mostly along
+	// the boundary; records.go classified every edge once.
+	lateral := func(k int) bool {
+		s := boundaries.segments[k]
+		return math.Abs(s.normalSpeed) <= lateralRatio*math.Abs(s.tangentialSpeed) &&
+			math.Abs(s.tangentialSpeed) >= minSpeed
 	}
 
 	amplitude := param(params, "amplitude_km", 0.35)
@@ -149,11 +107,11 @@ func newTransformFabric(env *fengine.Env, seed uint64, params fengine.Params) (f
 		featureSize: featureSize,
 		noise:       newValueNoise(seed),
 	}
-	for i, h := range hops {
-		if h < 0 {
+	for i := range n {
+		_, d := boundaries.nearest(world.Positions[i], radius, lateral)
+		if math.IsInf(d, 1) || d > maxDistance {
 			continue
 		}
-		d := float64(h) * spacing
 		decay := math.Exp(-d / fade)
 		layer.fabric[i] = amplitude * decay * math.Sin(2*math.Pi*d/wavelength)
 		layer.trough[i] = -trenchDepth * math.Exp(-0.5*(d/trenchWidth)*(d/trenchWidth))

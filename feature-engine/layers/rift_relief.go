@@ -19,12 +19,11 @@ import (
 // from the historical rift traces in TEVT. Those traces are geometry at the
 // split instant; plate motion since then means they no longer lie where the
 // crust is, and carrying them forward would need material tracking the event
-// records do not provide. Divergence is measured from each boundary sample's
-// neighbours and the final plate rotations (radius × speed × axis × position).
+// records do not provide. Divergence is measured per boundary edge from the
+// final plate rotations (radius × speed × axis × position).
 //
-// Distances are graph distances over the sample mesh, multiplied by the mean
-// sample spacing; on a near-uniform Fibonacci sphere they are close to
-// great-circle distances, within a few percent of a hop.
+// Distances are great-circle distances to the nearest divergent boundary
+// edge, from a kd-tree over the edges' midpoints.
 //
 // Parameters: valley_depth_km (1.5), valley_width_km (250),
 // shoulder_height_km (1), shoulder_offset_km (400), shoulder_width_km (300),
@@ -82,65 +81,18 @@ func newRiftRelief(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 
 	radius := world.Config.Radius
 	n := world.NumSamples()
-	offsets, neighbours := env.Neighbours()
 
-	// Seeds are boundary samples whose two plates move apart.
-	seeds := make([]int32, 0)
-	isSeed := make([]bool, n)
-	for i := range n {
-		p, own := world.Positions[i], plate.Int32s[i]
-		if own < 0 || int(own) >= len(world.PlateMotions) {
-			continue
-		}
-		ownVelocity := plateVelocity(world.PlateMotions[own], p, radius)
-		for k := offsets[i]; k < offsets[i+1]; k++ {
-			j := neighbours[k]
-			other := plate.Int32s[j]
-			if other == own || other < 0 || int(other) >= len(world.PlateMotions) {
-				continue
-			}
-			outward := subVec(world.Positions[j], p)
-			outward = subVec(outward, scaleVec(p, dotVec(outward, p)))
-			if lengthVec(outward) < 1e-12 {
-				continue
-			}
-			outward = normalizeVec(outward)
-			relative := subVec(plateVelocity(world.PlateMotions[other], p, radius), ownVelocity)
-			if dotVec(relative, outward) <= 0 {
-				continue
-			}
-			for _, s := range [2]int32{int32(i), j} {
-				if !isSeed[s] {
-					isSeed[s] = true
-					seeds = append(seeds, s)
-				}
-			}
-		}
+	boundaries, err := plateBoundaryContext(env)
+	if err != nil {
+		return nil, err
 	}
-
-	// Graph distance from the seeds, in hops, capped at max_distance.
-	spacing := env.MeanSpacingKm()
-	maxHops := int32(math.Ceil(maxDistance / spacing))
-	distance := make([]int32, n)
-	for i := range distance {
-		distance[i] = -1
+	if boundaries == nil {
+		return nil, fmt.Errorf("needs plate boundaries")
 	}
-	queue := append([]int32(nil), seeds...)
-	for _, s := range seeds {
-		distance[s] = 0
-	}
-	for head := 0; head < len(queue); head++ {
-		i := queue[head]
-		if distance[i] >= maxHops {
-			continue
-		}
-		for k := offsets[i]; k < offsets[i+1]; k++ {
-			j := neighbours[k]
-			if distance[j] < 0 {
-				distance[j] = distance[i] + 1
-				queue = append(queue, j)
-			}
-		}
+	// A boundary edge is divergent when its two plates move apart across it;
+	// records.go classified every edge once.
+	divergent := func(k int) bool {
+		return boundaries.segments[k].normalSpeed > 0
 	}
 
 	featureSize := param(params, "feature_size_km", 500)
@@ -153,11 +105,11 @@ func newRiftRelief(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 		featureSize:    featureSize,
 		noise:          newValueNoise(seed),
 	}
-	for i, hops := range distance {
-		if hops < 0 {
+	for i := range n {
+		_, d := boundaries.nearest(world.Positions[i], radius, divergent)
+		if math.IsInf(d, 1) || d > maxDistance {
 			continue
 		}
-		d := float64(hops) * spacing
 		layer.valley[i] = math.Exp(-0.5 * (d / valleyWidth) * (d / valleyWidth))
 		x := (d - shoulderOffset) / shoulderWidth
 		layer.shoulder[i] = math.Exp(-0.5 * x * x)

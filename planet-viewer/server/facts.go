@@ -10,16 +10,17 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/maloquacious/yaee/feature-engine"
 )
 
-// factInfluenceCutoff is the least influence a sample needs to belong to a
-// fact region.
+// factInfluenceCutoff is the least influence a raster cell needs to belong to
+// a fact region.
 const factInfluenceCutoff = 0.05
 
-// minFactSamples is the fewest samples a region needs to be recorded.
-const minFactSamples = 3
+// minFactCells is the fewest cells a region needs to be recorded.
+const minFactCells = 3
 
 // maxFactHits is the most facts one query returns.
 const maxFactHits = 20
@@ -44,111 +45,183 @@ type fact struct {
 	cap fengine.Cap
 }
 
-// extractFacts finds the connected regions of every enabled layer's influence
-// over the world's samples, and keeps a sample-to-fact map per layer. A
-// region's ID is its layer type and its lowest sample index, so it depends
-// only on the artifact's content.
-func (s *server) extractFacts() error {
-	offsets, neighbours := s.env.Neighbours()
-	positions := s.env.World.Positions
-	n := len(positions)
-	areaPerSample := 4 * math.Pi * s.radius * s.radius / float64(n)
-	margin := 2 * s.env.MeanSpacingKm() / s.radius
-	influence := make([]float64, n)
-	dz := make([]float64, n)
+// factRaster is the latitude/longitude grid that facts are extracted on: about
+// one cell per mean sample spacing, so a region is resolved as finely as the
+// base world without reading the sample mesh.
+type factRaster struct {
+	rows, cols       int
+	latStep, lonStep float64 // degrees
+}
 
-	for _, layer := range s.stack {
-		if !layer.Enabled {
-			continue
-		}
-		one, err := fengine.Build(s.env, []fengine.Layer{layer})
+// newFactRaster sizes the grid from the mean sample spacing.
+func newFactRaster(env *fengine.Env, radius float64) factRaster {
+	spacing := env.MeanSpacingKm()
+	if !(spacing > 0) {
+		spacing = 25
+	}
+	cellDeg := spacing / radius * 180 / math.Pi
+	rows := max(1, int(math.Round(180/cellDeg)))
+	cols := max(1, int(math.Round(360/cellDeg)))
+	return factRaster{
+		rows: rows, cols: cols,
+		latStep: 180 / float64(rows),
+		lonStep: 360 / float64(cols),
+	}
+}
+
+// cells returns the number of cells.
+func (r factRaster) cells() int { return r.rows * r.cols }
+
+// cell returns the index of the cell that contains a direction.
+func (r factRaster) cell(lat, lon float64) int {
+	row := min(r.rows-1, max(0, int(math.Floor((lat+90)/r.latStep))))
+	col := int(math.Floor((lon + 180) / r.lonStep))
+	col = ((col % r.cols) + r.cols) % r.cols
+	return row*r.cols + col
+}
+
+// centre returns the latitude and longitude of a cell's centre.
+func (r factRaster) centre(cell int) (lat, lon float64) {
+	row, col := cell/r.cols, cell%r.cols
+	return -90 + (float64(row)+0.5)*r.latStep, -180 + (float64(col)+0.5)*r.lonStep
+}
+
+// area returns a cell's area in km².
+func (r factRaster) area(cell int, radius float64) float64 {
+	row := cell / r.cols
+	lat0 := (-90 + float64(row)*r.latStep) * math.Pi / 180
+	lat1 := lat0 + r.latStep*math.Pi/180
+	return radius * radius * r.lonStep * math.Pi / 180 * (math.Sin(lat1) - math.Sin(lat0))
+}
+
+// ensureLayerFacts extracts one enabled layer's fact regions the first time
+// something needs them, and keeps them. Extraction is per layer so startup is
+// instant: a layer pays only when a query touches it. A region's ID is its
+// layer type and its lowest cell index, so it depends only on the artifact's
+// content. No sample-mesh adjacency is read.
+func (s *server) ensureLayerFacts(at int) error {
+	s.factsMu.Lock()
+	defer s.factsMu.Unlock()
+	if s.extracted[at] {
+		return nil
+	}
+	start := time.Now()
+	one := s.one[at]
+	if one == nil {
+		built, err := fengine.Build(s.env, []fengine.Layer{s.stack[s.enabled[at]]})
 		if err != nil {
 			return err
 		}
-		for i, p := range positions {
-			r := one.Evaluate(fengine.Query{Point: fengine.Point{P: p}}, s.env)
-			dz[i] = r.Z
-			influence[i] = 0
-			if len(r.Contributions) > 0 {
-				influence[i] = r.Contributions[0].Influence
-			}
-		}
-		quantized := make([]uint8, n)
-		for i, v := range influence {
-			quantized[i] = uint8(math.Round(min(1, max(0, v)) * 255))
-		}
-		s.influences = append(s.influences, quantized)
-		region := make([]int32, n)
-		for i := range region {
-			region[i] = -1
-		}
-		for i := range n {
-			if region[i] >= 0 || influence[i] < factInfluenceCutoff {
-				continue
-			}
-			// Flood fill one region over the sample adjacency, marking it 0
-			// until it is known to be large enough.
-			members := []int32{int32(i)}
-			region[i] = 0
-			for head := 0; head < len(members); head++ {
-				j := members[head]
-				for k := offsets[j]; k < offsets[j+1]; k++ {
-					m := neighbours[k]
-					if region[m] < 0 && influence[m] >= factInfluenceCutoff {
-						region[m] = 0
-						members = append(members, m)
-					}
-				}
-			}
-			if len(members) < minFactSamples {
-				continue
-			}
-			var sum [3]float64
-			lowest := members[0]
-			minDZ, maxDZ, sumDZ, maxInfluence := math.Inf(1), math.Inf(-1), 0.0, 0.0
-			for _, j := range members {
-				p := positions[j]
-				sum[0] += p[0]
-				sum[1] += p[1]
-				sum[2] += p[2]
-				minDZ = min(minDZ, dz[j])
-				maxDZ = max(maxDZ, dz[j])
-				sumDZ += dz[j]
-				maxInfluence = min(1, max(maxInfluence, influence[j]))
-				lowest = min(lowest, j)
-			}
-			centre := unit(sum)
-			radius := 0.0
-			for _, j := range members {
-				radius = max(radius, angleBetween(centre, positions[j]))
-			}
-			radius = min(math.Pi, radius+margin)
-			count := float64(len(members))
-			id := int32(len(s.facts))
-			s.facts = append(s.facts, fact{
-				ID:           fmt.Sprintf("%s#%d", layer.Type, lowest),
-				Feature:      layer.Type,
-				Lat:          math.Asin(min(1, max(-1, centre[2]))) * 180 / math.Pi,
-				Lon:          math.Atan2(centre[1], centre[0]) * 180 / math.Pi,
-				RadiusKm:     radius * s.radius,
-				AreaKm2:      count * areaPerSample,
-				DZMinKm:      minDZ,
-				DZMaxKm:      maxDZ,
-				DZMeanKm:     sumDZ / count,
-				InfluenceMax: maxInfluence,
-				cap:          fengine.Cap{Center: centre, Radius: radius},
-			})
-			for _, j := range members {
-				region[j] = id
-			}
-		}
-		s.regionMaps = append(s.regionMaps, region)
+		s.one[at] = built
+		one = built
 	}
+	raster := s.raster
+	n := raster.cells()
+	margin := 2 * s.env.MeanSpacingKm() / s.radius
+	influence := make([]float64, n)
+	dz := make([]float64, n)
+	for cell := range n {
+		lat, lon := raster.centre(cell)
+		r := one.Evaluate(fengine.Query{Point: fengine.Point{P: direction(lat, lon)}}, s.env)
+		dz[cell] = r.Z
+		if len(r.Contributions) > 0 {
+			influence[cell] = r.Contributions[0].Influence
+		}
+	}
+	quantized := make([]uint8, n)
+	for i, v := range influence {
+		quantized[i] = uint8(math.Round(min(1, max(0, v)) * 255))
+	}
+	region := make([]int32, n)
+	regions := 0
+	for i := range region {
+		region[i] = -1
+	}
+	for i := range n {
+		if region[i] >= 0 || influence[i] < factInfluenceCutoff {
+			continue
+		}
+		// Flood fill one region over the raster, marking it 0 until it is
+		// known to be large enough.
+		members := []int32{int32(i)}
+		region[i] = 0
+		visit := func(m int) {
+			if region[m] < 0 && influence[m] >= factInfluenceCutoff {
+				region[m] = 0
+				members = append(members, int32(m))
+			}
+		}
+		for head := 0; head < len(members); head++ {
+			j := int(members[head])
+			row, col := j/raster.cols, j%raster.cols
+			if row > 0 {
+				visit(j - raster.cols)
+			}
+			if row+1 < raster.rows {
+				visit(j + raster.cols)
+			}
+			visit(row*raster.cols + (col+1)%raster.cols)
+			if raster.cols > 1 {
+				visit(row*raster.cols + (col-1+raster.cols)%raster.cols)
+			}
+		}
+		if len(members) < minFactCells {
+			continue
+		}
+		var sum [3]float64
+		lowest := members[0]
+		minDZ, maxDZ, sumDZ, maxInfluence, area := math.Inf(1), math.Inf(-1), 0.0, 0.0, 0.0
+		for _, j := range members {
+			lat, lon := raster.centre(int(j))
+			p := direction(lat, lon)
+			sum[0] += p[0]
+			sum[1] += p[1]
+			sum[2] += p[2]
+			minDZ = min(minDZ, dz[j])
+			maxDZ = max(maxDZ, dz[j])
+			sumDZ += dz[j]
+			maxInfluence = min(1, max(maxInfluence, influence[j]))
+			area += raster.area(int(j), s.radius)
+			lowest = min(lowest, j)
+		}
+		centre := unit(sum)
+		radius := 0.0
+		for _, j := range members {
+			lat, lon := raster.centre(int(j))
+			radius = max(radius, angleBetween(centre, direction(lat, lon)))
+		}
+		radius = min(math.Pi, radius+margin)
+		count := float64(len(members))
+		id := int32(len(s.facts))
+		featureType := s.stack[s.enabled[at]].Type
+		s.facts = append(s.facts, fact{
+			ID:           fmt.Sprintf("%s#%d", featureType, lowest),
+			Feature:      featureType,
+			Lat:          math.Asin(min(1, max(-1, centre[2]))) * 180 / math.Pi,
+			Lon:          math.Atan2(centre[1], centre[0]) * 180 / math.Pi,
+			RadiusKm:     radius * s.radius,
+			AreaKm2:      area,
+			DZMinKm:      minDZ,
+			DZMaxKm:      maxDZ,
+			DZMeanKm:     sumDZ / count,
+			InfluenceMax: maxInfluence,
+			cap:          fengine.Cap{Center: centre, Radius: radius},
+		})
+		for _, j := range members {
+			region[j] = id
+		}
+		regions++
+	}
+	s.influences[at] = quantized
+	s.regionMaps[at] = region
+	s.extracted[at] = true
+	log.Printf("facts: %s: %d regions in %s", s.stack[s.enabled[at]].Type, regions, time.Since(start).Round(time.Millisecond))
 	return nil
 }
 
 // handleFacts serves GET /facts?lat=..&lon=..: the facts whose region covers
-// the point, nearest centre first.
+// the point, strongest where the query stands first, then nearest centre. A
+// layer's regions are extracted on the first query that the layer can affect.
 func (s *server) handleFacts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "only GET is supported", http.StatusBadRequest)
@@ -160,7 +233,7 @@ func (s *server) handleFacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := direction(lat, lon)
-	sample := s.env.NearestSample(p)
+	cell := s.raster.cell(lat, lon)
 	type hit struct {
 		fact  fact
 		here  float64
@@ -168,17 +241,35 @@ func (s *server) handleFacts(w http.ResponseWriter, r *http.Request) {
 	}
 	hits := make([]hit, 0, 8)
 	seen := make(map[int32]bool)
-	for layer, regions := range s.regionMaps {
-		id := regions[sample]
+	// One evaluation of the whole stack says which layers act here; only those
+	// pay for region extraction.
+	result := s.snapshot.Load().composer.Evaluate(fengine.Query{Point: fengine.Point{P: p}}, s.env)
+	byType := make(map[string][]int, len(s.enabled))
+	for at, index := range s.enabled {
+		byType[s.stack[index].Type] = append(byType[s.stack[index].Type], at)
+	}
+	for _, contribution := range result.Contributions {
+		queue := byType[contribution.Feature]
+		if len(queue) == 0 {
+			continue
+		}
+		at := queue[0]
+		byType[contribution.Feature] = queue[1:]
+		if contribution.Influence < factInfluenceCutoff {
+			continue
+		}
+		if err := s.ensureLayerFacts(at); err != nil {
+			log.Printf("facts: %v", err)
+			http.Error(w, "extracting facts failed", http.StatusInternalServerError)
+			return
+		}
+		id := s.regionMaps[at][cell]
 		if id < 0 || seen[id] {
 			continue
 		}
 		seen[id] = true
 		f := s.facts[id]
-		here := 0.0
-		if layer < len(s.influences) {
-			here = float64(s.influences[layer][sample]) / 255
-		}
+		here := float64(s.influences[at][cell]) / 255
 		f.InfluenceHere = here
 		hits = append(hits, hit{fact: f, here: here, angle: angleBetween(f.cap.Center, p)})
 	}
