@@ -6,6 +6,7 @@ import { createProgram } from "./buffers.js";
 import { TileManager, mockHeight } from "./tiles.js";
 import { initUI, initFeatureControls } from "./ui.js";
 import { initTuner } from "./tuner.js";
+import { fetchClasses } from "./stack.js";
 import { featureColor } from "./color.js";
 import { soloedType } from "./solo.js";
 import { createScaleBar } from "./scale.js";
@@ -22,7 +23,7 @@ const SAVE_DELAY_MS = 200;
 const UNIFORM_NAMES = [
   "uOrbitMvp", "uLocalMvp", "uExaggeration", "uRadiusKm", "uLocalBlend", "uFocus",
   "uEast", "uNorth", "uLocalLimit", "uTerrainShading", "uCavity", "uColorMix",
-  "uFeatureMix", "uFeatureColor", "uKeyLight", "uBaseMode"
+  "uFeatureMix", "uFeatureColor", "uFeaturePacked", "uKeyLight", "uBaseMode"
 ];
 
 async function fetchMeta() {
@@ -112,6 +113,7 @@ async function start() {
   let exaggeration = saved.exaggeration;
   let featureMix = saved.featureMix;
   let featureLayer = saved.featureLayer;
+  let featureClass = "";
 
   // ---- URL state ----------------------------------------------------------
   // Lightweight view state lives in the query string so a refresh or a shared
@@ -183,6 +185,26 @@ async function start() {
     if (type) featureRGB = featureColor(type);
     scheduleSave();
     requestDraw();
+    refreshClasses(type);
+  }
+
+  // refreshClasses asks the server which oracle classes a layer declares and
+  // fills the class select. A stale answer is dropped.
+  let classRequest = 0;
+  async function refreshClasses(type) {
+    const request = ++classRequest;
+    let list = [];
+    if (type && !mock) {
+      try {
+        list = await fetchClasses(type);
+      } catch (error) {
+        list = [];
+      }
+    }
+    if (request !== classRequest || !features) return;
+    featureClass = features.setClasses(list);
+    manager.setClass(featureClass);
+    requestDraw();
   }
 
   if (!mock) {
@@ -208,7 +230,12 @@ async function start() {
       }
       applyFeatureLayer(type);
     },
-    onMixChange: value => { featureMix = value; scheduleSave(); requestDraw(); }
+    onMixChange: value => { featureMix = value; scheduleSave(); requestDraw(); },
+    onClassChange: value => {
+      featureClass = value;
+      manager.setClass(value);
+      requestDraw();
+    }
   });
   featureLayer = features.layer;
   const uniforms = Object.fromEntries(UNIFORM_NAMES.map(
@@ -343,6 +370,7 @@ async function start() {
     gl.uniform1f(uniforms.uColorMix, colorMix);
     gl.uniform1f(uniforms.uFeatureMix, featureMix);
     gl.uniform3fv(uniforms.uFeatureColor, featureRGB);
+    gl.uniform1i(uniforms.uFeaturePacked, featureClass === "all" ? 1 : 0);
     gl.uniform3fv(uniforms.uKeyLight, frame.keyLight);
     gl.uniform1i(uniforms.uBaseMode, baseMode);
 

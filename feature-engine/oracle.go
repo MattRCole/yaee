@@ -80,6 +80,16 @@ type InfoFeature interface {
 	Info(q Query, env *Env) []Record
 }
 
+// ClassFeature is an InfoFeature that declares the classes it can report, in a
+// stable order. A client uses the order to name the classes a packed tile
+// carries.
+type ClassFeature interface {
+	InfoFeature
+
+	// Classes returns the class names, in output order.
+	Classes() []string
+}
+
 // WorldInfo returns the base-world facts at q: the crust type, plate, and
 // elevation. They describe the surface sample above the queried point, which
 // the evidence says; at depth 0 that is the point itself.

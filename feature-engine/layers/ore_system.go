@@ -156,6 +156,15 @@ func (o *oreSystem) Eval(fengine.Query, *fengine.Env) fengine.Modifier {
 	return fengine.Modifier{}
 }
 
+// Classes returns the reported deposit systems, in output order.
+func (o *oreSystem) Classes() []string {
+	names := make([]string, len(oreClasses))
+	for i, class := range oreClasses {
+		names[i] = class.name
+	}
+	return names
+}
+
 // evidenceAt evaluates the shared evidence of every class at p.
 func (o *oreSystem) evidenceAt(p fengine.Query, env *fengine.Env) map[string]float64 {
 	ev := make(map[string]float64, 16)

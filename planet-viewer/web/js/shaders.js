@@ -65,6 +65,7 @@ uniform float uCavity;
 uniform float uColorMix;
 uniform float uFeatureMix;
 uniform vec3 uFeatureColor;
+uniform int uFeaturePacked;
 uniform vec3 uKeyLight;
 uniform int uBaseMode;
 out vec4 outColor;
@@ -91,7 +92,22 @@ void main() {
   if (uBaseMode == 1) base = crustColor(vCrust);
   else if (uBaseMode == 2) base = plateColor(vPlate);
   vec3 color = mix(vec3(0.8), base, uColorMix);
-  color = mix(color, uFeatureColor, uFeatureMix * vMask);
+  vec3 featureColor = uFeatureColor;
+  float featureMask = vMask;
+  if (uFeaturePacked == 1) {
+    // The mask byte packs intensity in the high nibble and the dominant
+    // class (index + 1) in the low one. Interpolation between vertices
+    // therefore blends density smoothly and only rounds the class. The class
+    // palette is a golden-angle hue walk, so neighbouring classes differ.
+    float packed = floor(vMask * 255.0 + 0.5);
+    float intensity = floor(packed / 16.0);
+    float index = mod(packed, 16.0);
+    featureMask = intensity / 15.0;
+    featureColor = index < 0.5
+      ? vec3(0.0)
+      : hsv2rgb(vec3(fract((index - 1.0) * 0.61803398875), 0.65, 1.0));
+  }
+  color = mix(color, featureColor, uFeatureMix * featureMask);
   vec3 radial = normalize(vNormal);
   vec3 terrainNormal = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
   if (dot(terrainNormal, radial) < 0.0) terrainNormal = -terrainNormal;

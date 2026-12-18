@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -49,6 +50,15 @@ func (s *server) handleTile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	class, err := s.classParam(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if class != "" && layer == "" {
+		http.Error(w, "class needs layer", http.StatusBadRequest)
+		return
+	}
 	if z > uint64(s.maxLevel) {
 		http.Error(w, fmt.Sprintf("level %d is past the maximum %d", z, s.maxLevel), http.StatusNotFound)
 		return
@@ -58,7 +68,7 @@ func (s *server) handleTile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("tile (%d, %d) is outside level %d: x is 0 to %d, y is 0 to %d", x, y, z, cols-1, rows-1), http.StatusNotFound)
 		return
 	}
-	data, err := s.tile(int(z), x, y, n, layer)
+	data, err := s.tile(int(z), x, y, n, layer, class)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -130,6 +140,19 @@ func (s *server) layerParam(r *http.Request) (string, error) {
 	return "", fmt.Errorf("no layer of type %q in the stack", layer)
 }
 
+// classParam returns the class query parameter, empty when absent. "all" asks
+// for every class packed into the mask byte.
+func (s *server) classParam(r *http.Request) (string, error) {
+	values, present := r.URL.Query()["class"]
+	if !present {
+		return "", nil
+	}
+	if len(values) != 1 {
+		return "", fmt.Errorf("class must be given once, got %d values", len(values))
+	}
+	return values[0], nil
+}
+
 // tileBox is a tile's latitude/longitude rectangle in degrees.
 type tileBox struct {
 	lat0, lon0, lat1, lon1 float64
@@ -157,7 +180,7 @@ func boxOf(z int, x, y uint64) tileBox {
 // grid's meridional spacing, (lat1-lat0)·π/180·radius/n km, which does not
 // depend on latitude. Crust type and plate number are those of the nearest
 // world sample.
-func (s *server) tile(z int, x, y uint64, n int, layer string) ([]byte, error) {
+func (s *server) tile(z int, x, y uint64, n int, layer, class string) ([]byte, error) {
 	box := boxOf(z, x, y)
 	side := n + 1
 	count := side * side
@@ -177,11 +200,21 @@ func (s *server) tile(z int, x, y uint64, n int, layer string) ([]byte, error) {
 	}
 
 	var mask *fengine.Composer
+	var classes []string
 	if layer != "" {
 		var err error
 		mask, err = s.maskComposer(layer)
 		if err != nil {
 			return nil, err
+		}
+		if class != "" {
+			classes = classNames(mask)
+			if len(classes) == 0 {
+				return nil, fmt.Errorf("layer %q has no oracle classes", layer)
+			}
+			if class != "all" && !slices.Contains(classes, class) {
+				return nil, fmt.Errorf("layer %q has no class %q", layer, class)
+			}
 		}
 	}
 
@@ -206,12 +239,7 @@ func (s *server) tile(z int, x, y uint64, n int, layer string) ([]byte, error) {
 			binary.LittleEndian.PutUint32(data[offset:], math.Float32bits(float32(base+dz)))
 			offset += 4
 			if mask != nil {
-				r := mask.Evaluate(query, s.env)
-				strength := 0.0
-				if len(r.Contributions) > 0 {
-					strength = r.Contributions[0].Influence
-				}
-				data[maskOffset] = uint8(math.Round(min(1, max(0, strength)) * 255))
+				data[maskOffset] = s.maskByte(query, mask, class, classes)
 			}
 			maskOffset++
 			nearest := s.env.NearestSample(p)

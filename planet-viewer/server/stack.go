@@ -8,6 +8,10 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
 
 	"github.com/maloquacious/yaee/feature-engine"
 )
@@ -37,20 +41,60 @@ func (s *server) maskComposer(layer string) (*fengine.Composer, error) {
 	return nil, fmt.Errorf("no layer of type %q in the stack", layer)
 }
 
-// rebuildStack returns a composer for layers, reusing every feature whose
-// type, seed, and parameters are unchanged from the live stack. A weight,
-// mode, or enabled change therefore costs nothing to construct; only a
-// changed layer is built.
-func (s *server) rebuildStack(layers []fengine.Layer) (*fengine.Composer, error) {
-	old := s.composer().Entries()
-	oldLayers := make([]fengine.Layer, 0, len(old))
-	for _, layer := range s.snapshot.Load().layers {
-		if layer.Enabled {
-			oldLayers = append(oldLayers, layer)
-		}
+// featureCache keeps every constructed feature by its geometry, so a stack
+// change (solo, un-solo, a weight slider) reuses them instead of rebuilding.
+// Features are pure and immutable, so sharing one across composers is safe.
+type featureCache struct {
+	mu    sync.Mutex
+	byKey map[string]fengine.Feature
+}
+
+// geometryKey names a feature by what builds it: type, seed, and parameters.
+// Weight, mode, and enabled are not part of it.
+func geometryKey(layer fengine.Layer) string {
+	names := make([]string, 0, len(layer.Params))
+	for name := range layer.Params {
+		names = append(names, name)
 	}
+	sort.Strings(names)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\x00%d", layer.Type, layer.Seed)
+	for _, name := range names {
+		fmt.Fprintf(&b, "\x00%s=%s", name, strconv.FormatFloat(layer.Params[name], 'g', -1, 64))
+	}
+	return b.String()
+}
+
+// featureOf returns the feature for a layer, building it only the first time
+// its geometry is seen.
+func (s *server) featureOf(layer fengine.Layer) (fengine.Feature, error) {
+	key := geometryKey(layer)
+	s.features.mu.Lock()
+	feature := s.features.byKey[key]
+	s.features.mu.Unlock()
+	if feature != nil {
+		return feature, nil
+	}
+	one, err := fengine.Build(s.env, []fengine.Layer{layer})
+	if err != nil {
+		return nil, err
+	}
+	entries := one.Entries()
+	if len(entries) != 1 {
+		return nil, fmt.Errorf("one layer built %d entries", len(entries))
+	}
+	feature = entries[0].Feature
+	s.features.mu.Lock()
+	s.features.byKey[key] = feature
+	s.features.mu.Unlock()
+	return feature, nil
+}
+
+// rebuildStack returns a composer for layers, reusing every feature already
+// constructed for the same geometry. A weight, mode, or enabled change costs
+// nothing to construct; only a layer never seen before is built.
+func (s *server) rebuildStack(layers []fengine.Layer) (*fengine.Composer, error) {
 	entries := make([]fengine.Entry, 0, len(layers))
-	k := 0
 	for at, layer := range layers {
 		if !layer.Enabled {
 			continue
@@ -59,33 +103,13 @@ func (s *server) rebuildStack(layers []fengine.Layer) (*fengine.Composer, error)
 		if err != nil {
 			return nil, fmt.Errorf("layer %d (%s): %w", at, layer.Type, err)
 		}
-		if k < len(old) && k < len(oldLayers) && sameGeometry(oldLayers[k], layer) {
-			entries = append(entries, fengine.Entry{Feature: old[k].Feature, Weight: layer.Weight, Mode: mode})
-			k++
-			continue
-		}
-		one, err := fengine.Build(s.env, []fengine.Layer{layer})
+		feature, err := s.featureOf(layer)
 		if err != nil {
 			return nil, fmt.Errorf("layer %d (%s): %w", at, layer.Type, err)
 		}
-		entries = append(entries, one.Entries()...)
-		k++
+		entries = append(entries, fengine.Entry{Feature: feature, Weight: layer.Weight, Mode: mode})
 	}
 	return fengine.New(entries...), nil
-}
-
-// sameGeometry reports whether two layers build the same feature: same type,
-// seed, and parameters. Weight, mode, and enabled are not part of it.
-func sameGeometry(a, b fengine.Layer) bool {
-	if a.Type != b.Type || a.Seed != b.Seed || len(a.Params) != len(b.Params) {
-		return false
-	}
-	for name, value := range a.Params {
-		if other, ok := b.Params[name]; !ok || other != value {
-			return false
-		}
-	}
-	return true
 }
 
 // handleStack serves GET /stack, the live layer stack as JSON, and PUT /stack,

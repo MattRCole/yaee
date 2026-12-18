@@ -68,9 +68,10 @@ export function parseTileBuffer(buffer) {
   };
 }
 
-export async function fetchTile(baseUrl, z, x, y, n, layer) {
+export async function fetchTile(baseUrl, z, x, y, n, layer, featureClass = "") {
   const mask = layer ? `&layer=${encodeURIComponent(layer)}` : "";
-  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}${mask}`);
+  const classes = featureClass ? `&class=${encodeURIComponent(featureClass)}` : "";
+  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}${mask}${classes}`);
   if (!response.ok) throw new Error(`tile ${z}/${x}/${y}: HTTP ${response.status}`);
   return parseTileBuffer(await response.arrayBuffer());
 }
@@ -115,7 +116,7 @@ export function mockTile(z, x, y, n) {
 // replaced by a hole while its children load.
 export class TileManager {
   constructor(gl, program, {
-    meta, mock = false, baseUrl = TILE_BASE_URL, n, layer = "",
+    meta, mock = false, baseUrl = TILE_BASE_URL, n, layer = "", featureClass = "",
     maxCachedMeshes = MAX_CACHED_MESHES, onUpdate = () => {}
   }) {
     this.gl = gl;
@@ -125,6 +126,7 @@ export class TileManager {
     this.baseUrl = baseUrl;
     this.n = n;
     this.layer = layer;
+    this.featureClass = featureClass;
     this.maxCachedMeshes = maxCachedMeshes;
     this.onUpdate = onUpdate;
     this.nodes = new Map();
@@ -181,7 +183,7 @@ export class TileManager {
       const generation = this.generation;
       const load = this.mock
         ? Promise.resolve(mockTile(node.z, node.x, node.y, this.n))
-        : fetchTile(this.baseUrl, node.z, node.x, node.y, this.n, this.layer);
+        : fetchTile(this.baseUrl, node.z, node.x, node.y, this.n, this.layer, this.featureClass);
       load
         .then(tile => {
           // A load that started before a stack change is stale: drop it and
@@ -230,6 +232,14 @@ export class TileManager {
   setLayer(layer) {
     if (layer === this.layer) return;
     this.layer = layer;
+    this.invalidate();
+  }
+
+  // setClass changes which oracle class the mask carries, dropping the cached
+  // meshes when it changes.
+  setClass(featureClass) {
+    if (featureClass === this.featureClass) return;
+    this.featureClass = featureClass;
     this.invalidate();
   }
 

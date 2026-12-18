@@ -109,9 +109,12 @@ type server struct {
 	extracted  []bool
 	regionMaps [][]int32
 	influences [][]uint8
-	radius     float64 // sphere radius at sea level, in km
-	maxLevel   int
-	defaultN   int
+	// features keeps every constructed feature by geometry, so a stack change
+	// never rebuilds one that has been built.
+	features featureCache
+	radius   float64 // sphere radius at sea level, in km
+	maxLevel int
+	defaultN int
 }
 
 // newServer reads the world out of a packed artifact and builds the shared
@@ -154,6 +157,13 @@ func newServer(artifact fengine.Artifact, maxLevel, defaultN int) (*server, erro
 	s.regionMaps = make([][]int32, len(s.enabled))
 	s.influences = make([][]uint8, len(s.enabled))
 	s.extracted = make([]bool, len(s.enabled))
+	s.features.byKey = make(map[string]fengine.Feature)
+	entries := composer.Entries()
+	for k, index := range s.enabled {
+		if k < len(entries) {
+			s.features.byKey[geometryKey(artifact.Stack[index])] = entries[k].Feature
+		}
+	}
 	log.Printf("%d layers: facts are extracted per layer on first use", len(s.enabled))
 	return s, nil
 }
@@ -166,6 +176,7 @@ func (s *server) routes(web string) http.Handler {
 	mux.HandleFunc("/tile/", s.handleTile)
 	mux.HandleFunc("/meta", s.handleMeta)
 	mux.HandleFunc("/facts", s.handleFacts)
+	mux.HandleFunc("/classes", s.handleClasses)
 	mux.HandleFunc("/stack", s.handleStack)
 	mux.Handle("/", http.FileServer(http.Dir(web)))
 	return mux

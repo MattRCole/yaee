@@ -118,14 +118,16 @@ export function initUI({
 // set() changes the selection without firing onLayerChange, for callers that
 // already know the stack has the layer (the tuner's solo restore).
 export function initFeatureControls(layers, {
-  onLayerChange, onMixChange, initialLayer = "", initialMix
+  onLayerChange, onMixChange, onClassChange, initialLayer = "", initialMix
 }) {
   const controls = document.getElementById("featureControls");
   const select = document.getElementById("featureLayer");
+  const classSelect = document.getElementById("featureClass");
+  const classLabel = document.getElementById("featureClassLabel");
   const mix = document.getElementById("featureMix");
   if (layers.length === 0) {
     controls.hidden = true;
-    return { layer: initialLayer, set: () => initialLayer };
+    return { layer: initialLayer, set: () => initialLayer, setClasses: () => "" };
   }
   for (const layer of layers) {
     const option = document.createElement("option");
@@ -134,6 +136,7 @@ export function initFeatureControls(layers, {
     select.append(option);
   }
   select.addEventListener("change", () => onLayerChange(select.value));
+  classSelect.addEventListener("change", () => onClassChange(classSelect.value));
   bindSlider(mix, onMixChange, document.getElementById("featureMixValue"), initialMix);
   function set(type) {
     // Only a layer in the stack can be selected; anything else is "none".
@@ -141,10 +144,24 @@ export function initFeatureControls(layers, {
     select.value = value;
     return value;
   }
+  // setClasses fills the class options of the selected layer and returns the
+  // effective class: "all" when the layer has classes, "" when it has none.
+  function setClasses(list) {
+    classSelect.replaceChildren();
+    for (const [value, text] of [["all", "all (dominant)"], ...list.map(name => [name, name])]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      classSelect.append(option);
+    }
+    classSelect.hidden = classLabel.hidden = list.length === 0;
+    classSelect.value = list.length ? "all" : "";
+    return classSelect.value;
+  }
   const layer = layers.some(entry => entry.type === initialLayer) ? initialLayer : "";
   if (layer) {
     select.value = layer;
     onLayerChange(layer);
   }
-  return { layer, set };
+  return { layer, set, setClasses };
 }
