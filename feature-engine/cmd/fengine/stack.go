@@ -39,6 +39,8 @@ func defaultStack(w *yaee.World) []fengine.Layer {
 		{Type: "hotspot_chain", Enabled: true, Weight: 1, Seed: seed + 15},
 		{Type: "foreland_basin", Enabled: true, Weight: 1, Seed: seed + 16},
 		{Type: "fold_belt", Enabled: true, Weight: 1, Seed: seed + 11},
+		{Type: "normal_fault", Enabled: true, Weight: 1, Seed: seed + 21},
+		{Type: "reverse_fault", Enabled: true, Weight: 1, Seed: seed + 22},
 	}
 }
 
