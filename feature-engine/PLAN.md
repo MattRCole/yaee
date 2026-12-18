@@ -511,11 +511,12 @@ there are samples.
 
 Registered layers: `andean_belt`, `himalayan_belt`, `ocean_ridge`,
 `collision_belt`, `rift_relief`, `arc_volcanoes`, `flood_basalt`,
-`transform_fabric`, `intracratonic_basin`, `trench`, `forearc`, `fold_belt`,
-`continental_margin`.
+`transform_fabric`, `intracratonic_basin`, `trench`, `forearc`,
+`accretionary_prism`, `arc_ridge`, `backarc_basin`, `fold_belt`.
 
-Next in the subduction set: accretionary prism, back-arc basin, and an arc
-ridge distinct from the cones.
+Next in the subduction set: it now has trench, forearc, accretionary prism,
+arc ridge, and back-arc basin; the accretionary prism has no convergence gate
+yet.
 
 Mountain-belt detail still open: age fade from `orogeny_age`, adjacent
 foreland and back-arc lows, damage-zone roughness around cracks, conjugate

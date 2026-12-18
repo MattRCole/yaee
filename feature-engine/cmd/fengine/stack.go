@@ -28,7 +28,10 @@ func defaultStack(w *yaee.World) []fengine.Layer {
 		{Type: "transform_fabric", Enabled: true, Weight: 1, Seed: seed + 7},
 		{Type: "intracratonic_basin", Enabled: true, Weight: 1, Seed: seed + 8},
 		{Type: "trench", Enabled: true, Weight: 1, Seed: seed + 9},
+		{Type: "accretionary_prism", Enabled: true, Weight: 1, Seed: seed + 13},
 		{Type: "forearc", Enabled: true, Weight: 1, Seed: seed + 10},
+		{Type: "arc_ridge", Enabled: true, Weight: 1, Seed: seed + 12},
+		{Type: "backarc_basin", Enabled: true, Weight: 1, Seed: seed + 14},
 		{Type: "fold_belt", Enabled: true, Weight: 1, Seed: seed + 11},
 	}
 }
