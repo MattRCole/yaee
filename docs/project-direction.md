@@ -168,6 +168,11 @@ stays a height field; neither is ever a height modifier.
   structure, and magmatic setting allow; it cannot say what groundwater
   dissolved or what erosion exposed. `world-sim` refines them after climate
   and erosion, and the DM-facing facts come from the final stage.
+- **A likelihood is a product of factors with partial weights.** When a cave
+  type's likelihood is a product of terms, feature-engine reports only the
+  factors it can know (host rock, structure, magmatic context, coast) and
+  names them as evidence; world-sim multiplies in the rest (climate,
+  groundwater, erosion, entrances).
 
 Two output channels of one stack, proposed:
 

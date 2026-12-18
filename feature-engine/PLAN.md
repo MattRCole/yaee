@@ -516,7 +516,7 @@ Registered layers: `andean_belt`, `himalayan_belt`, `ocean_ridge`,
 `transform_fabric`, `intracratonic_basin`, `trench`, `forearc`,
 `accretionary_prism`, `arc_ridge`, `backarc_basin`, `hotspot_chain`,
 `foreland_basin`, `broad_uplift`, `fissure_volcanism`, `shield_volcano`,
-`caldera`, `normal_fault`, `reverse_fault`, `fold_belt`.
+`caldera`, `normal_fault`, `reverse_fault`, `ore_system`, `fold_belt`.
 
 Next in the subduction set: it now has trench, forearc, accretionary prism,
 arc ridge, and back-arc basin; the accretionary prism has no convergence gate

@@ -41,6 +41,7 @@ func defaultStack(w *yaee.World) []fengine.Layer {
 		{Type: "fold_belt", Enabled: true, Weight: 1, Seed: seed + 11},
 		{Type: "normal_fault", Enabled: true, Weight: 1, Seed: seed + 21},
 		{Type: "reverse_fault", Enabled: true, Weight: 1, Seed: seed + 22},
+		{Type: "ore_system", Enabled: true, Weight: 1, Seed: seed + 23},
 	}
 }
 

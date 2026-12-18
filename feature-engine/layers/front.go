@@ -132,6 +132,46 @@ func frontDistance(env *fengine.Env, side frontSide) []float64 {
 	return distance
 }
 
+// frontDistanceAt returns the great-circle distance in km from p to the
+// latest interval's front on the chosen side, or -1 when p's nearest sample is
+// not on that side. The side is read from the nearest sample, as the
+// per-sample fields do; the distance itself is exact and mesh-free.
+func frontDistanceAt(env *fengine.Env, p [3]float64, side frontSide) float64 {
+	trees, err := frontTreeContext(env, side)
+	if err != nil || trees == nil {
+		return -1
+	}
+	world := env.World
+	nearest := env.NearestSample(p)
+	plate := world.Attribute(yaee.AttrPlate)
+	crust := world.Attribute(yaee.AttrCrustType)
+	var finalPlates []uint64
+	if world.PlateLineage != nil {
+		finalPlates = world.PlateLineage.FinalPlates
+	}
+	var tree *pointTree
+	if plate != nil && plate.Type == yaee.Int32 && plate.Components == 1 && len(finalPlates) > 0 {
+		label := plate.Int32s[nearest]
+		if label < 0 || int(label) >= len(finalPlates) {
+			return -1
+		}
+		tree = trees.byIdentity[finalPlates[label]]
+	} else {
+		if side == frontDowngoing && (crust == nil || crust.Type != yaee.Uint8 || crust.Uint8s[nearest] != yaee.CrustOceanic) {
+			return -1
+		}
+		tree = trees.all
+	}
+	if tree == nil {
+		return -1
+	}
+	index, chord := tree.nearest(p)
+	if index < 0 {
+		return -1
+	}
+	return env.Radius() * 2 * math.Asin(min(1, chord/2))
+}
+
 // boundaryDistance returns, for every reached sample, the great-circle
 // distance in km to the nearest edge of the reached region. It is +Inf when
 // there is none. Layers use it to fade out before the edge of a plate instead
