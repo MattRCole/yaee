@@ -7,6 +7,7 @@ import { TileManager, mockHeight } from "./tiles.js";
 import { initUI, initFeatureControls } from "./ui.js";
 import { initTuner } from "./tuner.js";
 import { featureColor } from "./color.js";
+import { soloedType } from "./solo.js";
 import { createScaleBar } from "./scale.js";
 import { FACTS_BASE_URL, createFactWindow, fetchFacts, mockFacts } from "./facts.js";
 import { readViewState, viewStateSearch } from "./urlstate.js";
@@ -168,22 +169,44 @@ async function start() {
   });
   let featureRGB = [1, 0.85, 0.3];
   let stackLayers = [];
+  let tuner = null;
+  let features = null;
+
+  // applyFeatureLayer is the one place the feature colour changes: it keeps
+  // the select, the mask layer the tiles are fetched for, and the URL in step.
+  // The tuner calls it too, after switching the stack, so a mask is never
+  // requested for a layer the stack does not contain.
+  function applyFeatureLayer(type) {
+    featureLayer = type;
+    if (features) features.set(type);
+    manager.setLayer(type);
+    if (type) featureRGB = featureColor(type);
+    scheduleSave();
+    requestDraw();
+  }
+
   if (!mock) {
-    const tuner = await initTuner({
+    tuner = await initTuner({
       onApply: () => { manager.invalidate(); requestDraw(); },
-      onStatus: text => ui.setStatus(text)
+      onStatus: text => ui.setStatus(text),
+      getFeatureLayer: () => featureLayer,
+      setFeatureLayer: applyFeatureLayer
     });
     if (tuner) stackLayers = tuner.layers;
   }
-  const features = initFeatureControls(stackLayers, {
-    initialLayer: saved.featureLayer,
+  features = initFeatureControls(stackLayers, {
+    // A solo restored from sessionStorage, or one the server already has, is
+    // still in the stack, so it wins over the URL's selection.
+    initialLayer: tuner?.soloed ?? soloedType(stackLayers) ?? saved.featureLayer,
     initialMix: saved.featureMix,
     onLayerChange: type => {
-      featureLayer = type;
-      manager.setLayer(type);
-      if (type) featureRGB = featureColor(type);
-      scheduleSave();
-      requestDraw();
+      // While soloed, selecting another layer moves the solo to it: a
+      // disabled layer has no mask in the stack, so its tiles would fail.
+      if (tuner?.soloed && type && type !== tuner.soloed) {
+        tuner.soloTo(type);
+        return;
+      }
+      applyFeatureLayer(type);
     },
     onMixChange: value => { featureMix = value; scheduleSave(); requestDraw(); }
   });

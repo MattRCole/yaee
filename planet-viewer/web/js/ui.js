@@ -115,6 +115,8 @@ export function initUI({
 // fade. The controls are hidden when the stack has no layers. initialLayer is
 // applied when the stack still has it, and the effective layer is returned:
 // with no layers the saved choice is kept, with a stale one it is dropped.
+// set() changes the selection without firing onLayerChange, for callers that
+// already know the stack has the layer (the tuner's solo restore).
 export function initFeatureControls(layers, {
   onLayerChange, onMixChange, initialLayer = "", initialMix
 }) {
@@ -123,7 +125,7 @@ export function initFeatureControls(layers, {
   const mix = document.getElementById("featureMix");
   if (layers.length === 0) {
     controls.hidden = true;
-    return { layer: initialLayer };
+    return { layer: initialLayer, set: () => initialLayer };
   }
   for (const layer of layers) {
     const option = document.createElement("option");
@@ -133,10 +135,16 @@ export function initFeatureControls(layers, {
   }
   select.addEventListener("change", () => onLayerChange(select.value));
   bindSlider(mix, onMixChange, document.getElementById("featureMixValue"), initialMix);
+  function set(type) {
+    // Only a layer in the stack can be selected; anything else is "none".
+    const value = layers.some(entry => entry.type === type) ? type : "";
+    select.value = value;
+    return value;
+  }
   const layer = layers.some(entry => entry.type === initialLayer) ? initialLayer : "";
   if (layer) {
     select.value = layer;
     onLayerChange(layer);
   }
-  return { layer };
+  return { layer, set };
 }

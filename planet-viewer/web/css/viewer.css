@@ -216,7 +216,7 @@ p { color: var(--muted); margin: 8px 0; line-height: 1.35; }
 
 .tuner-row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: auto 1fr auto;
   gap: 2px 8px;
   align-items: center;
   margin-top: 8px;
@@ -224,7 +224,32 @@ p { color: var(--muted); margin: 8px 0; line-height: 1.35; }
   color: var(--text);
 }
 
-.tuner-row input[type="range"] { grid-column: 1 / 3; margin: 0; }
+.tuner-row input[type="range"] { grid-column: 1 / 4; margin: 0; }
+
+.tuner-solo {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  line-height: 1;
+  font-size: 11px;
+  color: #9db0c7;
+  background: #1b293b;
+  border: 1px solid #52647a;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.tuner-solo:hover { border-color: var(--accent); }
+
+.tuner-solo[aria-pressed="true"] {
+  color: #101927;
+  background: #ffd84d;
+  border-color: #ffd84d;
+}
+
+/* The rows a solo mutes stay editable, but their values are not in effect. */
+.tuner-row.solo-muted .tuner-label,
+.tuner-row.solo-muted .tuner-value { opacity: 0.5; }
 
 .tuner-value, .slider-value {
   color: var(--accent);
