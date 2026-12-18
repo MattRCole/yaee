@@ -340,6 +340,8 @@ The full stack is not capped: over seeds it raises the surface to 14.1 km and
 lowers it to -15.3 km, with 0.4% of samples above `max_continental_elevation_km`.
 The simulation caps elevation; features add on top. Decide whether the viewer
 clamps or the layers keep a budget.
+Deferred 2026-12-18: `max_continental_elevation_km` is a tectonic-simulation
+parameter, not a feature-engine guarantee; carry it through only if needed.
 
 ## Path-derived detail
 
@@ -519,7 +521,7 @@ Next in the subduction set: it now has trench, forearc, accretionary prism,
 arc ridge, and back-arc basin; the accretionary prism has no convergence gate
 yet.
 
-Mountain-belt detail still open: age fade from `orogeny_age`, adjacent
+Mountain-belt detail is built: age fade from `orogeny_age`, adjacent
 foreland and back-arc lows, damage-zone roughness around cracks, conjugate
 fracture sets at about ±30° to shortening, strike-slip offset markers, and
 intermontane basins between thrusts.
