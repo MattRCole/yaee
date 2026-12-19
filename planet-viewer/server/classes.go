@@ -4,9 +4,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"math"
 	"net/http"
+	"slices"
 
 	"github.com/maloquacious/yaee/feature-engine"
 )
@@ -19,6 +21,26 @@ func classNames(c *fengine.Composer) []string {
 		}
 	}
 	return nil
+}
+
+// maskProgram returns the one-layer program of a layer and its oracle
+// classes, for the mask byte of a tile or mask request.
+func (s *server) maskProgram(layer, class string) (*fengine.Composer, []string, error) {
+	mask, err := s.maskComposer(layer)
+	if err != nil {
+		return nil, nil, err
+	}
+	if class == "" {
+		return mask, nil, nil
+	}
+	classes := classNames(mask)
+	if len(classes) == 0 {
+		return nil, nil, fmt.Errorf("layer %q has no oracle classes", layer)
+	}
+	if class != "all" && !slices.Contains(classes, class) {
+		return nil, nil, fmt.Errorf("layer %q has no class %q", layer, class)
+	}
+	return mask, classes, nil
 }
 
 // maskByte is the uint8 the tile mask block carries at one query: the topology

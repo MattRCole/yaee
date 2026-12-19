@@ -126,6 +126,44 @@ two triangles per cell:
     d = c + 1
     (a, b, d), (a, d, c)
 
+## Mask-only requests
+
+    GET /mask/{z}/{x}/{y}?n={n}&layer={type}&class={name}&depth={km}
+
+A tile's mask block without the rest: for refreshing the feature colour when
+only the mask changed - a different layer, class, or depth. `layer` is
+required and must be a layer type of the current stack. `class`, `depth`, and
+`n` mean what they mean for `/tile`.
+
+The grid is the same `(n+1) × (n+1)` grid over the same box as the tile, and
+every mask byte means exactly what it means in the tile's mask block: the
+layer's topology influence when `class` is absent, the potential of the named
+class when it is given, or the packed dominant class for `class=all`.
+
+Little endian:
+
+| offset | size | type | field |
+|--------|------|------|-------|
+| 0 | 4 | bytes | magic, `PMKS` |
+| 4 | 2 | uint16 | format version, 1 |
+| 6 | 2 | uint16 | level `z` |
+| 8 | 4 | uint32 | `x` |
+| 12 | 4 | uint32 | `y` |
+| 16 | 4 | uint32 | `n` |
+| 20 | 4 | float32 | `lat0`, degrees |
+| 24 | 4 | float32 | `lon0`, degrees |
+| 28 | 4 | float32 | `lat1`, degrees |
+| 32 | 4 | float32 | `lon1`, degrees |
+| 36 | (n+1)² | uint8[] | mask, row-major |
+
+A client applies it by replacing the mask vertex buffer of the tile with the
+same `z`, `x`, `y`, and `n`; the heights, crust type, and plate number are
+unchanged.
+
+Errors are as for `/tile`: a malformed parameter, an unknown layer, or a
+class the layer does not have is `400`; a level past the server's maximum, or
+`x` or `y` outside the level's grid, is `404`.
+
 ## Errors
 
 A malformed `z`, `x`, `y`, or `n` is `400` with a plain-text message. A level

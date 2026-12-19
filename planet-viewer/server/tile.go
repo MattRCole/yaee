@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -24,6 +23,12 @@ const (
 	tileMagic   = "PTIL"
 	tileVersion = 3
 	tileHeader  = 36
+
+	// A mask-only response: the same 36-byte header layout with its own magic
+	// and version, then (n+1)^2 mask bytes and nothing else.
+	maskMagic   = "PMKS"
+	maskVersion = 1
+	maskHeader  = 36
 )
 
 // handleTile serves GET /tile/{z}/{x}/{y}?n=NN.
@@ -59,6 +64,12 @@ func (s *server) handleTile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "class needs layer", http.StatusBadRequest)
 		return
 	}
+	if layer != "" {
+		if _, _, err := s.maskProgram(layer, class); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	depth, err := s.depthParam(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -86,10 +97,20 @@ func (s *server) handleTile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// tilePath splits /tile/{z}/{x}/{y} into its three numbers. ok is false for
-// any other path, or for a segment that is not a decimal unsigned integer.
+// tilePath splits /tile/{z}/{x}/{y} into its three numbers.
 func tilePath(path string) (z, x, y uint64, ok bool) {
-	rest, found := strings.CutPrefix(path, "/tile/")
+	return pathNumbers("/tile/", path)
+}
+
+// maskPath splits /mask/{z}/{x}/{y} into its three numbers.
+func maskPath(path string) (z, x, y uint64, ok bool) {
+	return pathNumbers("/mask/", path)
+}
+
+// pathNumbers splits prefix{z}/{x}/{y} into its three numbers. ok is false for
+// any other path, or for a segment that is not a decimal unsigned integer.
+func pathNumbers(prefix, path string) (z, x, y uint64, ok bool) {
+	rest, found := strings.CutPrefix(path, prefix)
 	if !found {
 		return 0, 0, 0, false
 	}
@@ -207,7 +228,7 @@ func (s *server) tile(z int, x, y uint64, n int, layer, class string, depth floa
 	side := n + 1
 	count := side * side
 	data := make([]byte, tileHeader+4*count+count+count+2*count)
-	writeHeader(data, z, x, y, n, box)
+	writeHeader(data, tileMagic, tileVersion, z, x, y, n, box)
 
 	world := s.env.World
 	crust := world.Attribute(yaee.AttrCrustType)
@@ -225,18 +246,9 @@ func (s *server) tile(z int, x, y uint64, n int, layer, class string, depth floa
 	var classes []string
 	if layer != "" {
 		var err error
-		mask, err = s.maskComposer(layer)
+		mask, classes, err = s.maskProgram(layer, class)
 		if err != nil {
 			return nil, err
-		}
-		if class != "" {
-			classes = classNames(mask)
-			if len(classes) == 0 {
-				return nil, fmt.Errorf("layer %q has no oracle classes", layer)
-			}
-			if class != "all" && !slices.Contains(classes, class) {
-				return nil, fmt.Errorf("layer %q has no class %q", layer, class)
-			}
 		}
 	}
 
@@ -277,11 +289,11 @@ func (s *server) tile(z int, x, y uint64, n int, layer, class string, depth floa
 	return data, nil
 }
 
-// writeHeader fills the fixed header of data for tile (z, x, y) with n cells
-// per side over box.
-func writeHeader(data []byte, z int, x, y uint64, n int, box tileBox) {
-	copy(data[0:4], tileMagic)
-	binary.LittleEndian.PutUint16(data[4:], tileVersion)
+// writeHeader fills the fixed header of a tile or mask response with the
+// magic and version, the tile coordinates, and the box.
+func writeHeader(data []byte, magic string, version uint16, z int, x, y uint64, n int, box tileBox) {
+	copy(data[0:4], magic)
+	binary.LittleEndian.PutUint16(data[4:], version)
 	binary.LittleEndian.PutUint16(data[6:], uint16(z))
 	binary.LittleEndian.PutUint32(data[8:], uint32(x))
 	binary.LittleEndian.PutUint32(data[12:], uint32(y))

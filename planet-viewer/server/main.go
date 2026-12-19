@@ -174,6 +174,8 @@ func (s *server) routes(web string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/tile", s.handleTile)
 	mux.HandleFunc("/tile/", s.handleTile)
+	mux.HandleFunc("/mask", s.handleMask)
+	mux.HandleFunc("/mask/", s.handleMask)
 	mux.HandleFunc("/meta", s.handleMeta)
 	mux.HandleFunc("/facts", s.handleFacts)
 	mux.HandleFunc("/classes", s.handleClasses)
