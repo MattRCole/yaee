@@ -69,6 +69,7 @@ function statusText(stats, cells) {
 async function start() {
   const canvas = document.getElementById("globe");
   const statusNode = document.getElementById("status");
+  const busyNode = document.getElementById("busy");
   const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
   if (!gl) {
     statusNode.textContent = "WebGL2 is unavailable in this browser.";
@@ -115,6 +116,10 @@ async function start() {
   let featureLayer = saved.featureLayer;
   let featureClass = "";
   let featureDepth = 0;
+  // The depth slider fires many times a second; apply the settled value once
+  // so a drag does not queue a refresh per pixel.
+  const DEPTH_DELAY_MS = 180;
+  let depthTimer = 0;
 
   // ---- URL state ----------------------------------------------------------
   // Lightweight view state lives in the query string so a refresh or a shared
@@ -239,8 +244,11 @@ async function start() {
     },
     onDepthChange: value => {
       featureDepth = value;
-      manager.setDepth(value);
-      requestDraw();
+      clearTimeout(depthTimer);
+      depthTimer = setTimeout(() => {
+        manager.setDepth(featureDepth);
+        requestDraw();
+      }, DEPTH_DELAY_MS);
     }
   });
   featureLayer = features.layer;
@@ -390,6 +398,7 @@ async function start() {
     scaleBar.update(frame, canvas.clientWidth, canvas.clientHeight, meta.radius_km || 6370);
     ui.setCameraState(camera.describe());
     ui.setStatus(statusText(stats, n));
+    busyNode.hidden = !manager.busy();
     if (lastMode !== camera.mode) {
       lastMode = camera.mode;
       ui.setMode(camera.mode);

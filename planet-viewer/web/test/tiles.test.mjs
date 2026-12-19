@@ -120,7 +120,7 @@ test("a truncated tile is rejected", () => {
   assert.throws(() => parseTileBuffer(full.slice(0, full.byteLength - 1)), /truncated/);
 });
 
-test("invalidate drops every mesh and the tiles are fetched again", async () => {
+test("invalidate keeps the old meshes until the tiles are fetched again", async () => {
   const { gl, counters } = stubGL();
   const manager = new TileManager(gl, {}, { meta, mock: true, n: 64, maxCachedMeshes: 400 });
   const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -131,10 +131,12 @@ test("invalidate drops every mesh and the tiles are fetched again", async () => 
   const loaded = counters.meshes;
   assert.ok(loaded > 0, "nothing was loaded before invalidating");
   manager.invalidate();
-  assert.equal(counters.deleted, loaded, "invalidate did not delete every mesh");
+  assert.equal(counters.deleted, 0, "invalidate deleted a mesh instead of keeping it stale");
+  assert.ok(manager.busy(), "a refresh in progress should be busy");
   for (let frame = 0; frame < 40; frame++) {
     manager.update(orbit);
     await tick();
   }
   assert.ok(counters.meshes > loaded, "the tiles were not fetched again");
+  assert.ok(counters.deleted > 0, "the stale meshes were never replaced");
 });

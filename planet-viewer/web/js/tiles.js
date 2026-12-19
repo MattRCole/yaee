@@ -161,7 +161,7 @@ export class TileManager {
     }
     node = {
       id, z, x, y, bounds, center, angularRadius,
-      mesh: null, children: null, split: false,
+      mesh: null, stale: false, children: null, split: false,
       queued: false, loading: false, failed: false, lastUsed: 0
     };
     this.nodes.set(id, node);
@@ -169,7 +169,7 @@ export class TileManager {
   }
 
   request(node, priority) {
-    if (node.mesh || node.loading || node.queued || node.failed) return;
+    if ((node.mesh && !node.stale) || node.loading || node.queued || node.failed) return;
     node.queued = true;
     this.queue.push({ node, priority });
   }
@@ -179,7 +179,7 @@ export class TileManager {
     while (this.pendingCount < MAX_PENDING_REQUESTS && this.queue.length) {
       const { node } = this.queue.shift();
       node.queued = false;
-      if (node.mesh || node.loading) continue;
+      if ((node.mesh && !node.stale) || node.loading) continue;
       node.loading = true;
       this.pendingCount++;
       const generation = this.generation;
@@ -191,7 +191,12 @@ export class TileManager {
           // A load that started before a stack change is stale: drop it and
           // let the next update request the tile again.
           if (generation !== this.generation) return;
+          if (node.mesh) {
+            deleteTileMesh(this.gl, node.mesh);
+            this.meshCount--;
+          }
           node.mesh = createTileMesh(this.gl, this.program, tile);
+          node.stale = false;
           this.meshCount++;
         })
         .catch(error => {
@@ -253,21 +258,25 @@ export class TileManager {
     this.invalidate();
   }
 
-  // invalidate drops every cached mesh and ignores loads already in flight,
-  // so the next update refetches the tiles with the current stack.
+  // invalidate starts a refresh: loads already in flight are ignored, and
+  // every cached mesh is marked stale so it keeps being drawn until its
+  // replacement arrives. The view never goes blank between the old and the
+  // new.
   invalidate() {
     this.generation++;
     for (const node of this.nodes.values()) {
-      if (node.mesh) {
-        deleteTileMesh(this.gl, node.mesh);
-        node.mesh = null;
-      }
+      if (node.mesh) node.stale = true;
       node.split = false;
       node.queued = false;
     }
     this.queue = [];
-    this.meshCount = 0;
-    this.leaves = [];
+  }
+
+  // busy reports whether a refresh is still in progress: requests pending, or
+  // a visible mesh waiting for its replacement.
+  busy() {
+    if (this.pendingCount > 0) return true;
+    return this.leaves.some(node => node.stale);
   }
 
   evict(leaves, needed) {
