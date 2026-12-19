@@ -224,11 +224,7 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 	maxAge := param(params, "max_age_my", 300)
 	b.peak = peak
 
-	reached := make([]bool, n)
-	for i, d := range b.distance {
-		reached[i] = d >= 0
-	}
-	edge := boundaryDistance(env, reached, b.distance, 2*env.MeanSpacingKm())
+	edge := frontBoundaryDistance(env, frontOverriding)
 	foldMask := make([]float64, n)
 	for i := range n {
 		f := [3]float64{fold.Float64s[3*i], fold.Float64s[3*i+1], fold.Float64s[3*i+2]}

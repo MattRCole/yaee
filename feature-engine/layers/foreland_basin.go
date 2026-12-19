@@ -195,13 +195,9 @@ func newForelandBasin(env *fengine.Env, seed uint64, params fengine.Params) (fen
 	}
 	if f.crust != nil {
 		coastFade := param(params, "coast_fade_km", 100)
-		continent, err := continentalContext(env)
+		coast, err := continentalCoast(env)
 		if err != nil {
 			return nil, err
-		}
-		coast := make([]float64, world.NumSamples())
-		for i, p := range world.Positions {
-			coast[i] = max(0, continent.distance(p))
 		}
 		f.interior = interiorWeights(coast, coastFade)
 	}

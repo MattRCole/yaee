@@ -151,6 +151,49 @@ func (b *plateBoundaries) search(node int32, p [3]float64, keep func(int) bool, 
 	b.search(right, p, keep, best, index)
 }
 
+// divergentNearest is, per sample, the nearest boundary edge whose plates move
+// apart: its index and great-circle distance in km, or -1 and +Inf when there
+// is none.
+type divergentNearest struct {
+	index []int32
+	km    []float64
+}
+
+// divergentBoundaryContext returns the nearest divergent boundary edge of
+// every sample, shared through the Env. fissure_volcanism and rift_relief both
+// read it, and it is one full pass over the samples. The result is read-only.
+func divergentBoundaryContext(env *fengine.Env) (*divergentNearest, error) {
+	value, err := env.Context("layers.divergent-boundaries", func() (any, error) {
+		boundaries, err := plateBoundaryContext(env)
+		if err != nil {
+			return nil, err
+		}
+		n := env.World.NumSamples()
+		out := &divergentNearest{index: make([]int32, n), km: make([]float64, n)}
+		for i := range out.km {
+			out.km[i] = math.Inf(1)
+			out.index[i] = -1
+		}
+		if boundaries == nil {
+			return out, nil
+		}
+		divergent := func(k int) bool { return boundaries.segments[k].normalSpeed > 0 }
+		radius := env.Radius()
+		positions := env.World.Positions
+		parallelRange(n, func(lo, hi int) {
+			for i := lo; i < hi; i++ {
+				out.index[i], out.km[i] = boundaries.nearest(positions[i], radius, divergent)
+			}
+		})
+		return out, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	nearest, _ := value.(*divergentNearest)
+	return nearest, nil
+}
+
 // sampleGraph is a k-nearest-neighbour adjacency over the sample positions,
 // in compressed rows. It is a spatial graph from the kd-tree, not the mesh's
 // triangulation.
@@ -165,19 +208,36 @@ func sampleNeighbourContext(env *fengine.Env, k int) (*sampleGraph, error) {
 	value, err := env.Context("layers.knn-"+strconv.Itoa(k), func() (any, error) {
 		world := env.World
 		n := world.NumSamples()
-		tree := newPointTree(world.Positions)
-		g := &sampleGraph{offsets: make([]int32, n+1)}
-		for i := range n {
-			count := 0
-			for _, j := range tree.nearestK(world.Positions[i], k+1) {
-				if int(j) == i || count == k {
-					continue
-				}
-				g.neighbours = append(g.neighbours, j)
-				count++
-			}
-			g.offsets[i+1] = int32(len(g.neighbours))
+		// The sample tree is shared with the smooth surface lookups: both
+		// want the same kd-tree over the same positions.
+		tree, err := sampleTreeContext(env)
+		if err != nil || tree == nil {
+			return nil, err
 		}
+		g := &sampleGraph{offsets: make([]int32, n+1), neighbours: make([]int32, n*k)}
+		counts := make([]int32, n)
+		parallelRange(n, func(lo, hi int) {
+			for i := lo; i < hi; i++ {
+				count := 0
+				for _, j := range tree.nearestK(world.Positions[i], k+1) {
+					if int(j) == i || count == k {
+						continue
+					}
+					g.neighbours[i*k+count] = j
+					count++
+				}
+				counts[i] = int32(count)
+			}
+		})
+		// Gather each row's kept neighbours in sample order.
+		total := 0
+		for i := range n {
+			row := g.neighbours[i*k : i*k+int(counts[i])]
+			copy(g.neighbours[total:], row)
+			total += len(row)
+			g.offsets[i+1] = int32(total)
+		}
+		g.neighbours = g.neighbours[:total]
 		return g, nil
 	})
 	if err != nil {

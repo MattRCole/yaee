@@ -5,6 +5,7 @@ package fengine
 import (
 	"fmt"
 	"sort"
+	"sync"
 )
 
 // Params are a layer's tunable numeric parameters, by documented name. A
@@ -112,26 +113,55 @@ func Info(name string) (info FeatureInfo, ok bool) {
 // Build constructs the enabled layers as one Composer, keeping their order.
 // env supplies the shared world context and must not be nil when a layer is
 // enabled.
+//
+// The layers are independent, so they are constructed concurrently, one
+// goroutine each. Each goroutine writes only its own slot, and no constructor
+// shares a random source or a sum: the result is the same as constructing them
+// one at a time, and stack order is kept. Env.Context serialises the shared
+// context a constructor needs, so a context is still built at most once.
 func Build(env *Env, layers []Layer) (*Composer, error) {
+	type built struct {
+		entry Entry
+		err   error
+	}
+	results := make([]built, len(layers))
+	var wg sync.WaitGroup
+	for i, layer := range layers {
+		if !layer.Enabled {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			constructor, ok := registry[layer.Type]
+			if !ok {
+				known := Types()
+				results[i].err = fmt.Errorf("layer %d: unknown feature type %q; registered types are %v", i, layer.Type, known)
+				return
+			}
+			feature, err := constructor(env, layer.Seed, layer.Params)
+			if err != nil {
+				results[i].err = fmt.Errorf("layer %d (%s): %w", i, layer.Type, err)
+				return
+			}
+			mode, err := ParseMode(layer.Mode)
+			if err != nil {
+				results[i].err = fmt.Errorf("layer %d (%s): %w", i, layer.Type, err)
+				return
+			}
+			results[i].entry = Entry{Feature: feature, Weight: layer.Weight, Mode: mode}
+		}()
+	}
+	wg.Wait()
 	composer := &Composer{}
 	for i, layer := range layers {
 		if !layer.Enabled {
 			continue
 		}
-		constructor, ok := registry[layer.Type]
-		if !ok {
-			known := Types()
-			return nil, fmt.Errorf("layer %d: unknown feature type %q; registered types are %v", i, layer.Type, known)
+		if results[i].err != nil {
+			return nil, results[i].err
 		}
-		feature, err := constructor(env, layer.Seed, layer.Params)
-		if err != nil {
-			return nil, fmt.Errorf("layer %d (%s): %w", i, layer.Type, err)
-		}
-		mode, err := ParseMode(layer.Mode)
-		if err != nil {
-			return nil, fmt.Errorf("layer %d (%s): %w", i, layer.Type, err)
-		}
-		composer.AddEntry(Entry{Feature: feature, Weight: layer.Weight, Mode: mode})
+		composer.AddEntry(results[i].entry)
 	}
 	return composer, nil
 }

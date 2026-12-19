@@ -107,16 +107,19 @@ func newTransformFabric(env *fengine.Env, seed uint64, params fengine.Params) (f
 		featureSize: featureSize,
 		noise:       newValueNoise(seed),
 	}
-	for i := range n {
-		_, d := boundaries.nearest(world.Positions[i], radius, lateral)
-		if math.IsInf(d, 1) || d > maxDistance {
-			continue
+	positions := world.Positions
+	parallelRange(n, func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			_, d := boundaries.nearest(positions[i], radius, lateral)
+			if math.IsInf(d, 1) || d > maxDistance {
+				continue
+			}
+			decay := math.Exp(-d / fade)
+			layer.fabric[i] = amplitude * decay * math.Sin(2*math.Pi*d/wavelength)
+			layer.trough[i] = -trenchDepth * math.Exp(-0.5*(d/trenchWidth)*(d/trenchWidth))
+			layer.influence[i] = decay
 		}
-		decay := math.Exp(-d / fade)
-		layer.fabric[i] = amplitude * decay * math.Sin(2*math.Pi*d/wavelength)
-		layer.trough[i] = -trenchDepth * math.Exp(-0.5*(d/trenchWidth)*(d/trenchWidth))
-		layer.influence[i] = decay
-	}
+	})
 	layer.extent = extent{
 		scaleKm: min(wavelength, 2*trenchWidth, 2*featureSize),
 		bounds:  capOfMask(world.Positions, layer.influence, marginRadians(world)),

@@ -75,14 +75,10 @@ func newForearc(env *fengine.Env, seed uint64, params fengine.Params) (fengine.F
 		noise:       newValueNoise(seed),
 	}
 	distances := frontDistance(env, frontOverriding)
-	reached := make([]bool, n)
-	for i, d := range distances {
-		reached[i] = d >= 0
-	}
 	// The distance cannot cross to another plate, so it ends at the overriding
 	// plate's edge. Fade over edgeTaper before that edge: a hard cut leaves a
 	// straight truncation through the middle of the Gaussian bands.
-	edge := boundaryDistance(env, reached, distances, 2*env.MeanSpacingKm())
+	edge := frontBoundaryDistance(env, frontOverriding)
 	for i, d := range distances {
 		if d < 0 || d > maxDistance {
 			continue

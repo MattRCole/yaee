@@ -86,7 +86,30 @@ func frontTreeContext(env *fengine.Env, side frontSide) (*frontTrees, error) {
 //
 // The distance is the exact great-circle distance to the nearest front vertex
 // of that identity, from a kd-tree over the vertices. No mesh walk is involved.
+//
+// The result is shared through the Env: several layers need the same side, and
+// it is one full pass over the samples. The returned slice is read-only.
 func frontDistance(env *fengine.Env, side frontSide) []float64 {
+	key := "layers.front-distance-downgoing"
+	if side == frontOverriding {
+		key = "layers.front-distance-overriding"
+	}
+	value, err := env.Context(key, func() (any, error) {
+		return computeFrontDistance(env, side), nil
+	})
+	if err != nil {
+		distance := make([]float64, env.World.NumSamples())
+		for i := range distance {
+			distance[i] = -1
+		}
+		return distance
+	}
+	distance, _ := value.([]float64)
+	return distance
+}
+
+// computeFrontDistance does the work of frontDistance, once per side.
+func computeFrontDistance(env *fengine.Env, side frontSide) []float64 {
 	world := env.World
 	n := world.NumSamples()
 	distance := make([]float64, n)
@@ -106,29 +129,32 @@ func frontDistance(env *fengine.Env, side frontSide) []float64 {
 		return distance
 	}
 	radius := env.Radius()
-	for i := range n {
-		var tree *pointTree
-		if useLineage {
-			label := plate.Int32s[i]
-			if label < 0 || int(label) >= len(finalPlates) {
+	positions := world.Positions
+	parallelRange(n, func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			var tree *pointTree
+			if useLineage {
+				label := plate.Int32s[i]
+				if label < 0 || int(label) >= len(finalPlates) {
+					continue
+				}
+				tree = trees.byIdentity[finalPlates[label]]
+			} else {
+				if side == frontDowngoing && (crust == nil || crust.Type != yaee.Uint8 || crust.Uint8s[i] != yaee.CrustOceanic) {
+					continue
+				}
+				tree = trees.all
+			}
+			if tree == nil {
 				continue
 			}
-			tree = trees.byIdentity[finalPlates[label]]
-		} else {
-			if side == frontDowngoing && (crust == nil || crust.Type != yaee.Uint8 || crust.Uint8s[i] != yaee.CrustOceanic) {
+			index, chord := tree.nearest(positions[i])
+			if index < 0 {
 				continue
 			}
-			tree = trees.all
+			distance[i] = radius * 2 * math.Asin(min(1, chord/2))
 		}
-		if tree == nil {
-			continue
-		}
-		index, chord := tree.nearest(world.Positions[i])
-		if index < 0 {
-			continue
-		}
-		distance[i] = radius * 2 * math.Asin(min(1, chord/2))
-	}
+	})
 	return distance
 }
 
@@ -191,22 +217,71 @@ func boundaryDistance(env *fengine.Env, reached []bool, front []float64, skipBel
 	if err != nil || boundaries == nil {
 		return dist
 	}
-	keep := func(k int) bool {
-		s := boundaries.segments[k]
+	// Keep only the edges that bound the reached region. Searching the whole
+	// boundary for each sample would visit every node wherever no kept edge is
+	// near, because the best distance stays infinite and nothing prunes. A
+	// tree over the kept edges prunes by their own extent instead.
+	subset := &plateBoundaries{}
+	for k := range boundaries.segments {
+		s := &boundaries.segments[k]
 		if reached[s.i] == reached[s.j] {
-			return false
-		}
-		// A front edge is the layer's anchor, not a seam to fade from.
-		return max(front[s.i], front[s.j]) >= skipBelow
-	}
-	radius := env.Radius()
-	for i := range n {
-		if !reached[i] {
 			continue
 		}
-		if _, km := boundaries.nearest(world.Positions[i], radius, keep); !math.IsInf(km, 1) {
-			dist[i] = km
+		// A front edge is the layer's anchor, not a seam to fade from.
+		if max(front[s.i], front[s.j]) < skipBelow {
+			continue
+		}
+		subset.segments = append(subset.segments, *s)
+	}
+	if len(subset.segments) == 0 {
+		return dist
+	}
+	mids := make([][3]float64, len(subset.segments))
+	for k, s := range subset.segments {
+		mids[k] = s.mid
+		subset.maxHalf = max(subset.maxHalf, max(lengthVec(subVec(s.a, s.mid)), lengthVec(subVec(s.b, s.mid))))
+	}
+	subset.tree = newPointTree(mids)
+	radius := env.Radius()
+	positions := world.Positions
+	parallelRange(n, func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			if !reached[i] {
+				continue
+			}
+			if _, km := subset.nearest(positions[i], radius, nil); !math.IsInf(km, 1) {
+				dist[i] = km
+			}
+		}
+	})
+	return dist
+}
+
+// frontBoundaryDistance returns boundaryDistance for one side of the latest
+// front, shared through the Env: several layers need the same edge, and it is
+// one full pass over the samples. The returned slice is read-only, and +Inf
+// where the reached region has no edge.
+func frontBoundaryDistance(env *fengine.Env, side frontSide) []float64 {
+	key := "layers.front-edge-downgoing"
+	if side == frontOverriding {
+		key = "layers.front-edge-overriding"
+	}
+	value, err := env.Context(key, func() (any, error) {
+		front := frontDistance(env, side)
+		reached := make([]bool, len(front))
+		for i, d := range front {
+			reached[i] = d >= 0
+		}
+		return boundaryDistance(env, reached, front, 2*env.MeanSpacingKm()), nil
+	})
+	if err == nil {
+		if edge, ok := value.([]float64); ok {
+			return edge
 		}
 	}
-	return dist
+	edge := make([]float64, env.World.NumSamples())
+	for i := range edge {
+		edge[i] = math.Inf(1)
+	}
+	return edge
 }

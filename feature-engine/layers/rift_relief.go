@@ -79,7 +79,6 @@ func newRiftRelief(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 	shoulderOffset := param(params, "shoulder_offset_km", 400)
 	maxDistance := param(params, "max_distance_km", 1500)
 
-	radius := world.Config.Radius
 	n := world.NumSamples()
 
 	boundaries, err := plateBoundaryContext(env)
@@ -90,9 +89,11 @@ func newRiftRelief(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 		return nil, fmt.Errorf("needs plate boundaries")
 	}
 	// A boundary edge is divergent when its two plates move apart across it;
-	// records.go classified every edge once.
-	divergent := func(k int) bool {
-		return boundaries.segments[k].normalSpeed > 0
+	// records.go classified every edge once, and the nearest one per sample is
+	// shared with fissure_volcanism.
+	nearest, err := divergentBoundaryContext(env)
+	if err != nil {
+		return nil, err
 	}
 
 	featureSize := param(params, "feature_size_km", 500)
@@ -106,7 +107,7 @@ func newRiftRelief(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 		noise:          newValueNoise(seed),
 	}
 	for i := range n {
-		_, d := boundaries.nearest(world.Positions[i], radius, divergent)
+		d := nearest.km[i]
 		if math.IsInf(d, 1) || d > maxDistance {
 			continue
 		}

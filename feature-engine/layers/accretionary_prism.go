@@ -94,16 +94,12 @@ func newAccretionaryPrism(env *fengine.Env, seed uint64, params fengine.Params) 
 	oceanicShare := param(params, "oceanic_share", 0.5)
 	edgeTaper := param(params, "edge_taper_km", 150)
 
-	reached := make([]bool, n)
-	for i, d := range f.distance {
-		reached[i] = d >= 0
-	}
 	// The distance cannot cross to another plate, so it ends at the overriding
 	// plate's edge. Fade over edgeTaper before that edge: a hard cut leaves a
 	// straight truncation through the wedge.
 	var edge []float64
 	if edgeTaper > 0 {
-		edge = boundaryDistance(env, reached, f.distance, 2*env.MeanSpacingKm())
+		edge = frontBoundaryDistance(env, frontOverriding)
 	}
 
 	crust := world.Attribute(yaee.AttrCrustType)

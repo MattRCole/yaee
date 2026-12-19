@@ -97,9 +97,11 @@ func newFissureVolcanism(env *fengine.Env, seed uint64, params fengine.Params) (
 		return nil, fmt.Errorf("needs plate boundaries")
 	}
 	// A boundary edge is divergent when its two plates move apart across it;
-	// records.go classified every edge once.
-	divergent := func(k int) bool {
-		return boundaries.segments[k].normalSpeed > 0
+	// records.go classified every edge once, and the nearest one per sample is
+	// shared with rift_relief.
+	nearest, err := divergentBoundaryContext(env)
+	if err != nil {
+		return nil, err
 	}
 
 	layer := &fissureVolcanism{
@@ -113,7 +115,7 @@ func newFissureVolcanism(env *fengine.Env, seed uint64, params fengine.Params) (
 	}
 	spacing := env.MeanSpacingKm()
 	for i := range n {
-		k, d := boundaries.nearest(world.Positions[i], radius, divergent)
+		k, d := nearest.index[i], nearest.km[i]
 		if k < 0 || math.IsInf(d, 1) || d > maxDistance {
 			continue
 		}

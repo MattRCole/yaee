@@ -93,13 +93,9 @@ func newIntracratonicBasin(env *fengine.Env, seed uint64, params fengine.Params)
 		layer.rims[i] = maxRim * (0.5 + 0.5*hash01(seed, int64(i), 5, 0))
 	}
 	if len(layer.crust) == world.NumSamples() {
-		continent, err := continentalContext(env)
+		coast, err := continentalCoast(env)
 		if err != nil {
 			return nil, err
-		}
-		coast := make([]float64, world.NumSamples())
-		for i, p := range world.Positions {
-			coast[i] = max(0, continent.distance(p))
 		}
 		layer.centres = basinCentres(seed, count, layer.crust, coast, world.Positions,
 			layer.radii, rimWidth, 2*maxRadius/world.Config.Radius)

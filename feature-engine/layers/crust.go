@@ -147,6 +147,31 @@ func (c *continentContext) distance(p [3]float64) float64 {
 	return -km
 }
 
+// continentalCoast returns, per sample, the distance in km inland from the
+// continental margin, 0 at sea. It is shared through the Env: several layers
+// need the same field. The returned slice is read-only.
+func continentalCoast(env *fengine.Env) ([]float64, error) {
+	value, err := env.Context("layers.continent-coast", func() (any, error) {
+		continent, err := continentalContext(env)
+		if err != nil {
+			return nil, err
+		}
+		positions := env.World.Positions
+		coast := make([]float64, len(positions))
+		parallelRange(len(positions), func(lo, hi int) {
+			for i := lo; i < hi; i++ {
+				coast[i] = max(0, continent.distance(positions[i]))
+			}
+		})
+		return coast, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	coast, _ := value.([]float64)
+	return coast, nil
+}
+
 // continentalContext returns the continental margin, shared by every layer
 // through the Env.
 func continentalContext(env *fengine.Env) (*continentContext, error) {
