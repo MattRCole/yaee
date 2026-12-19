@@ -301,6 +301,14 @@ settings.
 
 ### 7. Later, optional
 
+- Smooth-fit conditioning: on a world with very few samples the quadratic
+  normal matrix is nearly singular, and the solve can return a wild
+  extrapolation - an all-ones field came back as -13 at three tile vertices of
+  the 6-sample viewer test world. Planned fix: scale the basis by the kernel
+  width, add a ridge on the non-constant terms, and use a relative pivot
+  threshold; decide whether the fallback is the weighted average or a
+  lower-order fit. (The 2026-12-19 review's `solve6` note is related.)
+
 - The remaining findings of the 2026-12-19 review are deferred; see
   [docs/review-2026-12-19.md](docs/review-2026-12-19.md). Revisit one when its
   file is next touched; noise normalization needs a versioning decision first.
