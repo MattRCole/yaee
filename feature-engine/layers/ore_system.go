@@ -37,8 +37,8 @@ const (
 // oreEvidenceCutoff is the least weighted evidence that is named in a record.
 const oreEvidenceCutoff = 0.02
 
-// oreWeight is one evidence term of a class.
-type oreWeight struct {
+// evidenceWeight is one evidence term of a class.
+type evidenceWeight struct {
 	evidence string
 	weight   float64
 }
@@ -48,7 +48,7 @@ type oreWeight struct {
 type oreClass struct {
 	name    string
 	lo, hi  float64 // depth envelope, km
-	weights []oreWeight
+	weights []evidenceWeight
 	// downstream classes are secondary: they need climate, water, erosion, or
 	// transport, so feature-engine reports only their pre-erosion part.
 	downstream bool
@@ -57,19 +57,19 @@ type oreClass struct {
 // oreClasses are the reported systems, in output order. Weights express how
 // much each evidence supports the class, not a probability.
 var oreClasses = []oreClass{
-	{name: "porphyry", lo: 1, hi: 6, weights: []oreWeight{{"arc", 0.6}, {"convergent", 0.4}, {"igneous", 0.3}, {"orogenic", 0.2}}},
-	{name: "epithermal_vein", lo: 0, hi: 2, weights: []oreWeight{{"arc", 0.5}, {"lateral", 0.3}, {"igneous", 0.3}, {"folded", 0.2}}},
-	{name: "volcanic_massive_sulphide", lo: 0, hi: 3, weights: []oreWeight{{"divergent", 0.6}, {"oceanic", 0.4}, {"young_ocean", 0.2}, {"igneous", 0.2}}},
-	{name: "sediment_exhalative", lo: 0.5, hi: 4, weights: []oreWeight{{"interior", 0.4}, {"sedimentary", 0.4}, {"convergent", 0.2}}},
-	{name: "magmatic_sulphide", lo: 1, hi: 10, weights: []oreWeight{{"divergent", 0.4}, {"igneous", 0.4}, {"interior", 0.2}}},
-	{name: "chromite", lo: 1, hi: 10, weights: []oreWeight{{"collision", 0.4}, {"metamorphic", 0.4}, {"orogenic", 0.2}}},
-	{name: "skarn", lo: 1, hi: 5, weights: []oreWeight{{"arc", 0.4}, {"metamorphic", 0.3}, {"sedimentary", 0.3}, {"convergent", 0.2}}},
-	{name: "banded_iron", lo: 0, hi: 5, weights: []oreWeight{{"interior", 0.5}, {"sedimentary", 0.4}}},
-	{name: "phosphorite", lo: 0, hi: 1, weights: []oreWeight{{"shelf", 0.5}, {"sedimentary", 0.3}}},
-	{name: "evaporite", lo: 0, hi: 5, weights: []oreWeight{{"interior", 0.4}, {"sedimentary", 0.4}, {"shelf", 0.2}}},
-	{name: "laterite", lo: 0, hi: 0.05, downstream: true, weights: []oreWeight{{"shelf", 0.3}, {"igneous", 0.2}}},
-	{name: "placer", lo: 0, hi: 0.05, downstream: true, weights: []oreWeight{{"shelf", 0.3}, {"sedimentary", 0.3}}},
-	{name: "supergene", lo: 0.01, hi: 0.5, downstream: true, weights: []oreWeight{{"lateral", 0.3}, {"folded", 0.2}}},
+	{name: "porphyry", lo: 1, hi: 6, weights: []evidenceWeight{{"arc", 0.6}, {"convergent", 0.4}, {"igneous", 0.3}, {"orogenic", 0.2}}},
+	{name: "epithermal_vein", lo: 0, hi: 2, weights: []evidenceWeight{{"arc", 0.5}, {"lateral", 0.3}, {"igneous", 0.3}, {"folded", 0.2}}},
+	{name: "volcanic_massive_sulphide", lo: 0, hi: 3, weights: []evidenceWeight{{"divergent", 0.6}, {"oceanic", 0.4}, {"young_ocean", 0.2}, {"igneous", 0.2}}},
+	{name: "sediment_exhalative", lo: 0.5, hi: 4, weights: []evidenceWeight{{"interior", 0.4}, {"sedimentary", 0.4}, {"convergent", 0.2}}},
+	{name: "magmatic_sulphide", lo: 1, hi: 10, weights: []evidenceWeight{{"divergent", 0.4}, {"igneous", 0.4}, {"interior", 0.2}}},
+	{name: "chromite", lo: 1, hi: 10, weights: []evidenceWeight{{"collision", 0.4}, {"metamorphic", 0.4}, {"orogenic", 0.2}}},
+	{name: "skarn", lo: 1, hi: 5, weights: []evidenceWeight{{"arc", 0.4}, {"metamorphic", 0.3}, {"sedimentary", 0.3}, {"convergent", 0.2}}},
+	{name: "banded_iron", lo: 0, hi: 5, weights: []evidenceWeight{{"interior", 0.5}, {"sedimentary", 0.4}}},
+	{name: "phosphorite", lo: 0, hi: 1, weights: []evidenceWeight{{"shelf", 0.5}, {"sedimentary", 0.3}}},
+	{name: "evaporite", lo: 0, hi: 5, weights: []evidenceWeight{{"interior", 0.4}, {"sedimentary", 0.4}, {"shelf", 0.2}}},
+	{name: "laterite", lo: 0, hi: 0.05, downstream: true, weights: []evidenceWeight{{"shelf", 0.3}, {"igneous", 0.2}}},
+	{name: "placer", lo: 0, hi: 0.05, downstream: true, weights: []evidenceWeight{{"shelf", 0.3}, {"sedimentary", 0.3}}},
+	{name: "supergene", lo: 0.01, hi: 0.5, downstream: true, weights: []evidenceWeight{{"lateral", 0.3}, {"folded", 0.2}}},
 }
 
 func init() {
