@@ -128,7 +128,7 @@ func EntryFor(layer Layer, feature Feature) (Entry, error) {
 	if layer.AmplitudeKm > 0 {
 		amplitude, ok := feature.(AmplitudeFeature)
 		if !ok {
-			return Entry{}, fmt.Errorf("layer %q has no amplitude to scale", layer.Type)
+			return Entry{}, fmt.Errorf("layer %q: %w", layer.Type, ErrNoAmplitude)
 		}
 		if natural := amplitude.AmplitudeKm(); natural > 0 {
 			scale = layer.AmplitudeKm / natural
@@ -163,7 +163,7 @@ func Build(env *Env, layers []Layer) (*Composer, error) {
 			constructor, ok := registry[layer.Type]
 			if !ok {
 				known := Types()
-				results[i].err = fmt.Errorf("layer %d: unknown feature type %q; registered types are %v", i, layer.Type, known)
+				results[i].err = fmt.Errorf("layer %d: %w %q; registered types are %v", i, ErrUnknownFeature, layer.Type, known)
 				return
 			}
 			feature, err := constructor(env, layer.Seed, layer.Params)

@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package fengine composes procedural geological feature layers over a
-// generated yaee world.
-//
-// Every feature has the same interface: it takes a point on or below the
-// sphere and the world context, and returns a signed height modifier. A
-// Composer sums the modifiers of a stack of features, so detail grows by
-// adding layers rather than by changing the world. Features are pure and
-// deterministic: the same point, parameters, and world give the same result.
-//
-// The model is a height field, so there are no overhangs. Subsurface features
-// such as caves or ore veins are represented as separate volume records, not
-// as folds of the surface.
 package fengine
 
 import (
@@ -120,8 +108,14 @@ type CoverageFeature interface {
 // Env is the shared, read-only context of one world. Mesh-wide values that
 // layers share are computed on first use and cached, so building many layers
 // over one Env does that work once.
+//
+// An Env is safe for concurrent use after NewEnv returns.
 type Env struct {
-	World   *yaee.World
+	// World is the world the layers read.
+	World *yaee.World
+
+	// Locator finds the samples around a direction in World. NewEnv builds
+	// it once and every layer shares it.
 	Locator *yaee.Locator
 
 	spacingOnce sync.Once

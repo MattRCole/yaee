@@ -44,7 +44,7 @@ func (m *Mode) UnmarshalText(text []byte) error {
 }
 
 // ParseMode returns the mode named s: "" and "add" are ModeAdd, "attenuate"
-// is ModeAttenuate.
+// is ModeAttenuate. Any other name is an error wrapping ErrUnknownMode.
 func ParseMode(s string) (Mode, error) {
 	switch s {
 	case "", "add":
@@ -52,15 +52,22 @@ func ParseMode(s string) (Mode, error) {
 	case "attenuate":
 		return ModeAttenuate, nil
 	default:
-		return ModeAdd, fmt.Errorf("unknown mode %q; modes are add and attenuate", s)
+		return ModeAdd, fmt.Errorf("%w %q; modes are add and attenuate", ErrUnknownMode, s)
 	}
 }
 
 // Entry is one feature in a stack, with the weight and mode the stack gives it.
 type Entry struct {
+	// Feature is the built feature.
 	Feature Feature
-	Weight  float64
-	Mode    Mode
+
+	// Weight multiplies the feature's modifier: 0 contributes nothing and a
+	// negative value subtracts under ModeAdd.
+	Weight float64
+
+	// Mode is how the entry combines with the value so far.
+	Mode Mode
+
 	// Scale maps the feature's own amplitude to the layer's amplitude_km: 1
 	// keeps it. The composer applies it to add entries only.
 	Scale float64

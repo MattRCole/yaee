@@ -80,42 +80,52 @@ func (a Artifact) Encode() ([]byte, error) {
 }
 
 // Decode parses an artifact and decompresses its world.
+//
+// Errors wrap ErrNotArtifact, ErrUnsupportedVersion, ErrTruncated, or
+// ErrCorrupt.
 func Decode(data []byte) (Artifact, error) {
-	if len(data) < artifactHeader || string(data[:4]) != artifactMagic {
-		return Artifact{}, fmt.Errorf("not a feature-engine artifact")
+	if len(data) < artifactHeader {
+		return Artifact{}, fmt.Errorf("%w: the input is %d bytes, want at least %d", ErrNotArtifact, len(data), artifactHeader)
 	}
-	if version := binary.LittleEndian.Uint32(data[4:8]); version != artifactVersion {
-		return Artifact{}, fmt.Errorf("artifact format version %d, want %d", version, artifactVersion)
+	if magic := string(data[:4]); magic != artifactMagic {
+		return Artifact{}, fmt.Errorf("%w: magic is %q, want %q", ErrNotArtifact, magic, artifactMagic)
+	}
+	version := binary.LittleEndian.Uint32(data[4:8])
+	if version != artifactVersion {
+		return Artifact{}, fmt.Errorf("%w: found version %d, can read version %d", ErrUnsupportedVersion, version, artifactVersion)
 	}
 	flags := binary.LittleEndian.Uint32(data[8:12])
 	stackLen := int(binary.LittleEndian.Uint32(data[12:16]))
 	if stackLen > len(data)-artifactHeader {
-		return Artifact{}, fmt.Errorf("artifact stack length %d exceeds the data", stackLen)
+		return Artifact{}, fmt.Errorf("%w: the stack length %d is past the data", ErrTruncated, stackLen)
 	}
 	stackJSON := data[artifactHeader : artifactHeader+stackLen]
 	rest := data[artifactHeader+stackLen:]
 	if len(rest) < 8 {
-		return Artifact{}, fmt.Errorf("artifact is missing the world length")
+		return Artifact{}, fmt.Errorf("%w: the world length is missing", ErrTruncated)
 	}
 	worldLen := binary.LittleEndian.Uint64(rest[:8])
 	world := rest[8:]
-	if worldLen != uint64(len(world)) {
-		return Artifact{}, fmt.Errorf("artifact world length %d, but %d bytes follow", worldLen, len(world))
+	if worldLen > uint64(len(world)) {
+		return Artifact{}, fmt.Errorf("%w: the world length is %d, but %d bytes follow", ErrTruncated, worldLen, len(world))
+	}
+	if worldLen < uint64(len(world)) {
+		return Artifact{}, fmt.Errorf("%w: the world length is %d, but %d bytes follow", ErrCorrupt, worldLen, len(world))
 	}
 	var stack []Layer
 	if err := json.Unmarshal(stackJSON, &stack); err != nil {
-		return Artifact{}, fmt.Errorf("artifact stack: %w", err)
+		return Artifact{}, fmt.Errorf("%w: stack JSON: %w", ErrCorrupt, err)
 	}
 	gzipped := flags&artifactFlagGzip != 0
 	if gzipped {
 		zr, err := gzip.NewReader(bytes.NewReader(world))
 		if err != nil {
-			return Artifact{}, fmt.Errorf("artifact world: %w", err)
+			return Artifact{}, fmt.Errorf("%w: world gzip: %w", ErrCorrupt, err)
 		}
 		defer zr.Close()
 		var plain bytes.Buffer
 		if _, err := plain.ReadFrom(zr); err != nil {
-			return Artifact{}, fmt.Errorf("artifact world: %w", err)
+			return Artifact{}, fmt.Errorf("%w: world gzip: %w", ErrCorrupt, err)
 		}
 		world = plain.Bytes()
 	}

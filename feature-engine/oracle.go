@@ -65,6 +65,7 @@ type Record struct {
 // Report is the oracle answer at one query: world facts first, then layers in
 // stack order.
 type Report struct {
+	// Infos holds the records in reporting order.
 	Infos []Record `json:"infos"`
 }
 

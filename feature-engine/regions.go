@@ -10,8 +10,12 @@ import (
 // Raster is a latitude/longitude grid over the sphere, about one cell per a
 // requested spacing. It is the mesh-free domain for derived region queries.
 type Raster struct {
-	Rows, Cols       int
-	LatStep, LonStep float64 // degrees
+	// Rows and Cols are the grid's dimensions: Rows spans -90 to 90 degrees,
+	// Cols spans -180 to 180 and wraps.
+	Rows, Cols int
+
+	// LatStep and LonStep are the cell sizes in degrees.
+	LatStep, LonStep float64
 }
 
 // NewRaster sizes a raster from a spacing in km and the sphere's radius.
@@ -82,15 +86,25 @@ func angleOf(a, b [3]float64) float64 {
 
 // Region is one connected region of a field above a threshold.
 type Region struct {
-	Class    string  `json:"class"`
-	ID       string  `json:"id"`
-	Lat      float64 `json:"lat"`
-	Lon      float64 `json:"lon"`
+	// Class is the queried class name.
+	Class string `json:"class"`
+	// ID is the class and the region's lowest cell index, such as "karst#15234".
+	ID string `json:"id"`
+	// Lat is the region centre's latitude in degrees.
+	Lat float64 `json:"lat"`
+	// Lon is the region centre's longitude in degrees.
+	Lon float64 `json:"lon"`
+	// RadiusKm is the greatest angular span from the centre to a member cell,
+	// times the sphere radius, in km.
 	RadiusKm float64 `json:"radius_km"`
-	AreaKm2  float64 `json:"area_km2"`
-	Cells    int     `json:"cells"`
-	Peak     float64 `json:"peak"`
-	Mean     float64 `json:"mean"`
+	// AreaKm2 is the sum of the member cells' spherical areas, in km².
+	AreaKm2 float64 `json:"area_km2"`
+	// Cells is the number of member cells.
+	Cells int `json:"cells"`
+	// Peak is the greatest field value in the region.
+	Peak float64 `json:"peak"`
+	// Mean is the mean field value over the member cells, not area-weighted.
+	Mean float64 `json:"mean"`
 }
 
 // Regions finds the 4-connected regions of field above threshold on the
