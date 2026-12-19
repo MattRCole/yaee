@@ -107,7 +107,7 @@ func newContinentContext(env *fengine.Env, seed uint64, p pathContextParams, smo
 	curve := &pathContext{radius: env.Radius(), env: env}
 	noise := newValueNoise(seed)
 	for _, loop := range loops {
-		curve.addPolyline(loop, true, p, noise, nil, nil)
+		curve.addPolyline(resampleLoop(loop, env.Radius(), p.DenseKm), true, p, noise, nil, nil)
 	}
 	if len(curve.points) > 0 {
 		curve.tree = newPointTree(curve.points)

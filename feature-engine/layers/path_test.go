@@ -141,8 +141,30 @@ func TestPathContextDistance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a, b := context.distance(centre), noised.distance(centre); math.Abs(a-b) < 0.5 {
-		t.Errorf("renoising changed the centre distance by %v km, want a visible change", math.Abs(a-b))
+	// The displacement is at most the sum of the octave amplitudes, under
+	// 2 × NoiseAmplitude; a larger change means the offset was applied in the
+	// wrong units.
+	if a, b := context.distance(centre), noised.distance(centre); math.Abs(a-b) > 2.5*params.NoiseAmplitude {
+		t.Errorf("renoising changed the centre distance by %v km, want at most %v", math.Abs(a-b), 2.5*params.NoiseAmplitude)
+	}
+}
+
+// TestResampleLoopMatchesSpacing: a loop resampled at a spacing has no gap
+// much larger than it.
+func TestResampleLoopMatchesSpacing(t *testing.T) {
+	const radius = 6370.0
+	loop := [][3]float64{{1, 0, 0}, {0, 1, 0}, {-1, 0, 0}, {0, -1, 0}}
+	const spacing = 100.0
+	out := resampleLoop(loop, radius, spacing)
+	if len(out) < len(loop) {
+		t.Fatalf("resampled to %d points from %d", len(out), len(loop))
+	}
+	for i := range out {
+		a, b := out[i], out[(i+1)%len(out)]
+		km := radius * math.Acos(min(1, max(-1, dotVec(a, b))))
+		if km > 1.5*spacing {
+			t.Errorf("gap %v km at %d, want about %v", km, i, spacing)
+		}
 	}
 }
 

@@ -147,6 +147,41 @@ func samplePath(path yaee.Path, radius, spacingKm float64) ([][3]float64, []int3
 	return points, controlOf
 }
 
+// resampleLoop returns a closed polyline resampled at about spacingKm along
+// great-circle arcs, so downstream smoothing windows and noise bands, which
+// are in km, match the point spacing.
+func resampleLoop(loop [][3]float64, radius, spacingKm float64) [][3]float64 {
+	if len(loop) < 2 || !(spacingKm > 0) || !(radius > 0) {
+		return loop
+	}
+	out := make([][3]float64, 0, len(loop))
+	for i := range loop {
+		a, b := loop[i], loop[(i+1)%len(loop)]
+		angle := radius * math.Acos(min(1, max(-1, dotVec(a, b))))
+		steps := max(1, int(math.Ceil(angle/spacingKm)))
+		for step := range steps {
+			out = append(out, arcPoint(a, b, float64(step)/float64(steps)))
+		}
+	}
+	return out
+}
+
+// arcPoint interpolates between two unit vectors along their great circle.
+func arcPoint(a, b [3]float64, t float64) [3]float64 {
+	dot := min(1, max(-1, dotVec(a, b)))
+	angle := math.Acos(dot)
+	if angle < 1e-9 {
+		return a
+	}
+	sin := math.Sin(angle)
+	wa, wb := math.Sin((1-t)*angle)/sin, math.Sin(t*angle)/sin
+	return normalizeVec([3]float64{
+		wa*a[0] + wb*b[0],
+		wa*a[1] + wb*b[1],
+		wa*a[2] + wb*b[2],
+	})
+}
+
 // hermitePoint is the spherical cubic Hermite H(t), normalized, from the
 // datafile's PATH semantics.
 func hermitePoint(p0, m0, p1, m1 [3]float64, t float64) [3]float64 {
@@ -239,10 +274,13 @@ func renoisePolyline(points [][3]float64, noise valueNoise, radius float64, p pa
 			offset += math.Ldexp(p.NoiseAmplitude, -octave) *
 				noise.at(points[i], radius, size, p.DenseKm)
 		}
+		// offset is in km; the points are unit vectors, so the displacement is
+		// its angle, offset/radius.
+		shift := offset / radius
 		out[i] = normalizeVec([3]float64{
-			points[i][0] + normal[0]*offset,
-			points[i][1] + normal[1]*offset,
-			points[i][2] + normal[2]*offset,
+			points[i][0] + normal[0]*shift,
+			points[i][1] + normal[1]*shift,
+			points[i][2] + normal[2]*shift,
 		})
 	}
 	return out
