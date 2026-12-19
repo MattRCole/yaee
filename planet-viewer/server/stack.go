@@ -99,15 +99,15 @@ func (s *server) rebuildStack(layers []fengine.Layer) (*fengine.Composer, error)
 		if !layer.Enabled {
 			continue
 		}
-		mode, err := fengine.ParseMode(layer.Mode)
-		if err != nil {
-			return nil, fmt.Errorf("layer %d (%s): %w", at, layer.Type, err)
-		}
 		feature, err := s.featureOf(layer)
 		if err != nil {
 			return nil, fmt.Errorf("layer %d (%s): %w", at, layer.Type, err)
 		}
-		entries = append(entries, fengine.Entry{Feature: feature, Weight: layer.Weight, Mode: mode})
+		entry, err := fengine.EntryFor(layer, feature)
+		if err != nil {
+			return nil, fmt.Errorf("layer %d (%s): %w", at, layer.Type, err)
+		}
+		entries = append(entries, entry)
 	}
 	return fengine.New(entries...), nil
 }
