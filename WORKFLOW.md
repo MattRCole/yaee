@@ -63,10 +63,14 @@ The library left alpha at v1.0.0. `version.go` has no `PreRelease`.
 
 ## Git workflow
 
-- Commit directly to `main`.
-  No feature branches or pull requests; history is the recovery mechanism.
-- Agents are authorized to commit and push each task to `origin` as it is completed, provided all checks pass and Go code changes include a version bump.
-- Agents are authorized to create GitHub labels as needed.
+- Do not rewrite shared history, and never move or delete a pushed tag (see Tags).
+- A commit that changes Go code carries the version bump and its tag decision from Versioning.
+
+## Local workflow
+
+`WORKFLOW_LOCAL.md` is a git-ignored file that may or may not exist in a checkout.
+It is descriptive: it records how the user directing the agents there prefers them to work, and may clarify this document for them.
+It is a preference, not a rule for anyone else; read it if it exists, and follow it where it does not conflict with the rules here.
 
 ## CI
 
