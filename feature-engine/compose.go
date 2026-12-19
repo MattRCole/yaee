@@ -69,7 +69,8 @@ type Entry struct {
 // Composer is an ordered stack of weighted features.
 //
 // Entries are applied in stack order. An Add entry contributes
-// weight × DZ to the running value; an Attenuate entry multiplies it by
+// weight × scale × DZ to the running value, where scale maps the feature's own
+// amplitude to the entry's; an Attenuate entry multiplies it by
 // 1 − weight × Influence. Order therefore changes the result once a stack
 // mixes the two modes.
 type Composer struct {

@@ -83,6 +83,7 @@ Each element is one layer object:
 | `mode` | string | no | `add` or `attenuate`. An omitted member is `add`; `""` is also `add` |
 | `seed` | integer | no | Selects the feature's random detail, from 0 to 18446744073709551615 (2^64 − 1) |
 | `params` | object | no | The feature's tuning values: member name to number |
+| `amplitude_km` | number | no | Scales the feature's output in km, relative to its declared amplitude. An omitted member is 0, which keeps the feature's own |
 
 An empty stack is `null` when the stack is a nil slice and `[]` when it is an empty slice; both mean no layers.
 An array element that is `null` decodes to a zero layer, with every member at its zero value.
@@ -103,7 +104,7 @@ The artifact format carries the stack but does not interpret it.
 
 This is what `Encode` does.
 
-1. Encode the stack with Go's `encoding/json`: no whitespace, members in the order `type`, `enabled`, `weight`, `mode`, `seed`, `params`, with `mode` omitted when `""` and `params` omitted when empty or nil.
+1. Encode the stack with Go's `encoding/json`: no whitespace, members in the order `type`, `enabled`, `weight`, `mode`, `seed`, `params`, `amplitude_km`, with `mode` omitted when `""`, `params` omitted when empty or nil, and `amplitude_km` omitted when 0.
    `params` member names are sorted. Each number is written with the fewest digits that give the same value back.
 2. If gzipped, compress the world with `compress/gzip` and set bit 0.
 3. Write the header, the stack JSON, the world length, and the world.

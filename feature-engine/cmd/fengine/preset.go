@@ -24,10 +24,10 @@ import (
 //
 // layers is the same array a -stack file holds, so a preset introduces no new
 // layer schema: each entry has the fengine.Layer members type, enabled,
-// weight, mode, seed, and params. name and description are metadata for
-// people; generation reads only layers, so a preset and the stack file of its
-// layers produce the same output. readPreset accepts a missing name or
-// description as empty, and a missing layers member as an empty stack.
+// weight, mode, seed, params, and amplitude_km. name and description are
+// metadata for people; generation reads only layers, so a preset and the stack
+// file of its layers produce the same output. readPreset accepts a missing name
+// or description as empty, and a missing layers member as an empty stack.
 type preset struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`

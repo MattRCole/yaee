@@ -32,8 +32,11 @@ way, octave by octave.
 A `Composer` applies an ordered stack of features. An entry either adds:
 
 ```text
-z += weight × feature(q).DZ
+z += weight × scale × feature(q).DZ
 ```
+
+`scale` is 1 unless the stack entry sets `amplitude_km`, which scales the
+feature relative to the amplitude it declares.
 
 or, with mode `attenuate`, scales what came before:
 
@@ -122,7 +125,7 @@ defaults by the feature.
 The [layer contract](docs/layer-contract.md) says what "correct" means for a layer; these are the steps.
 
 1. Add a file under `layers/` with a constructor:
-   `func newFeature(world *yaee.World, seed uint64, params fengine.Params) (fengine.Feature, error)`.
+   `func newFeature(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error)`.
 2. Register it in `init` with `fengine.Register("feature_name", newFeature)`.
 3. Describe it in the same `init` with `fengine.Describe`: a summary, what a
    reviewer should look for, a reference term and optional link, and the

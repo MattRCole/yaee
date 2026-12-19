@@ -43,6 +43,10 @@ A `Layer` is plain data:
 - `seed` selects the layer's random detail; the same seed and world give the
   same output.
 - `params` are the layer's tuning values.
+- `amplitude_km` scales the layer's output in km, relative to the amplitude it
+  declares (`AmplitudeFeature`). It applies to `add` entries only; an omitted
+  member keeps the layer's own amplitude, and setting it on a layer that
+  declares none is an error.
 
 ## 4. Geometry and support
 

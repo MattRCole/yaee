@@ -13,7 +13,7 @@ there: must, should, may.
 | Channel | Answers | Shape | Status |
 |---------|---------|-------|--------|
 | Topology | Where does the surface rise or fall, and by how much? | `Modifier{DZ, Influence}` per layer, composed into a height field | Built |
-| Oracle | What is at this point and depth, and why? | Records: facts and potentials | Proposed |
+| Oracle | What is at this point and depth, and why? | Records: facts and potentials | Built (`oracle.go`) |
 
 - Topology is surface-only: a `Query`'s depth is ignored by surface features.
 - The oracle is point and depth aware: it may answer about a subsurface point.
@@ -35,12 +35,12 @@ reports classes and evidence.
 
 ## 3. Record shape
 
-Proposed:
+As built:
 
 ```go
 type Kind uint8 // Fact or Potential
 
-type Info struct {
+type Record struct {
     Source   string   // "world" or a registered layer type name
     Class    string   // "crust_type", "karst", "hydrothermal_vein", ...
     Kind     Kind
@@ -51,7 +51,7 @@ type Info struct {
 }
 
 type Report struct {
-    Infos []Info // world facts first, then layers in stack order
+    Infos []Record // world facts first, then layers in stack order
 }
 ```
 
@@ -68,14 +68,13 @@ type Report struct {
    threshold) is the client's, so the query stays simple and stateless.
 3. **Region**: a class, a threshold, a spacing, and an optional depth. Returns
    the connected components of that class above the threshold: each with an
-   id, centroid, area or radius, the peak and mean potential, and the depth of
-   the peak. Regions are derived, never stored; the threshold stays a
-   parameter.
+   id, centroid, radius, area, cells, and the peak and mean potential. Regions
+   are per depth, so the depth of a region is the query's. Regions are
+   derived, never stored; the threshold stays a parameter.
 
-Region ids are derived from content, so they are stable across runs of one
-artifact: for example a hash of the class, the threshold, and the region's
-quantized centroid and area. A different threshold is a different region set
-and may give different ids.
+Region ids are the class and the region's lowest cell index on the raster, so
+they are stable across runs of one artifact. A different threshold is a
+different region set and may give different ids.
 
 ## 5. Invariants
 
@@ -103,16 +102,16 @@ and may give different ids.
 
 ## 7. Library and command surface
 
-Proposed:
+As built:
 
-- Library: `(*Composer).Info(q Query, env *Env) Report`, and a region query
-  function beside it.
-- Command: an `oracle` subcommand for point and depth-series queries (`-lat`,
-  `-lon`, `-depth`, `-depth-to`, `-step`, `-spacing`, `-class`), and a
-  `regions` subcommand for region queries (`-class`, `-threshold`, `-spacing`,
-  `-depth`), both printing JSON.
+- Library: `(*Composer).Info(q Query, env *Env) Report`, and `Regions` /
+  `RegionsOf` for region queries.
+- Command: `fengine oracle` for point and depth-series queries (`-lat`,
+  `-lon`, `-depth`, `-depth-to`, `-step`, `-spacing`, `-class`), `fengine
+  regions` for region queries (`-class`, `-threshold`, `-spacing`, `-depth`),
+  and `fengine potentials` for every class and depth as JSON. All print JSON.
 - `planet-viewer`'s `/facts` may report potentials alongside the region facts
-  it reports today.
+  it reports today; it does not yet.
 
 ## 8. Not in scope
 
