@@ -57,9 +57,12 @@ A `Layer` is plain data:
   material cohorts), never from the sign of elevation alone.
 - A zero mask returns a zero modifier.
 - Support should be as small as the feature's physics allows.
-- A layer declares its expected coverage bounds, so a mask that swallows the
-  sphere fails loudly instead of reading as fuzz after exaggeration. The
-  declaration mechanism is not built yet.
+- A layer declares its expected coverage bounds by implementing
+  `fengine.CoverageFeature`: `Coverage()` returns the least and greatest share
+  of the sphere its influence is expected to cover. The coverage test checks
+  every registered layer against its declaration, so a mask that swallows the
+  sphere - or one that silently stops acting - fails loudly instead of reading
+  as fuzz after exaggeration.
 
 ## 5. Band limit and level of detail
 

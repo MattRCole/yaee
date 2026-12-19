@@ -94,6 +94,19 @@ type Feature interface {
 	Bounds() Cap
 }
 
+// CoverageFeature is a Feature that declares the share of the sphere its
+// influence is expected to cover, from 0 to 1. A declaration of [0, 0] means
+// the layer never affects the surface. The declaration is checked against a
+// measured coverage, so a mask that swallows the sphere - or one that silently
+// stops acting - fails loudly instead of passing review as fuzz.
+type CoverageFeature interface {
+	Feature
+
+	// Coverage returns the least and greatest expected share of the sphere's
+	// area where Influence is above the review cutoff.
+	Coverage() (min, max float64)
+}
+
 // Env is the shared, read-only context of one world. Mesh-wide values that
 // layers share are computed on first use and cached, so building many layers
 // over one Env does that work once.
