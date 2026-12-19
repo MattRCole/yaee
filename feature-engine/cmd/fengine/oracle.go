@@ -30,6 +30,10 @@ func oracleCommand(args []string) {
 	if *in == "" {
 		fail(fmt.Errorf("oracle needs -in"))
 	}
+	finite("lat", *lat)
+	finite("lon", *lon)
+	finite("depth", *depth)
+	finite("step", *step)
 	w := loadWorld(*in)
 	env := loadEnv(w)
 	layers, err := stack.layers(w)
@@ -54,6 +58,7 @@ func oracleCommand(args []string) {
 
 	last := *depth
 	if !math.IsNaN(*depthTo) {
+		finite("depth-to", *depthTo)
 		last = *depthTo
 	}
 	if last < *depth {
@@ -64,8 +69,13 @@ func oracleCommand(args []string) {
 		if !(*step > 0) {
 			fail(fmt.Errorf("-step must be greater than 0 for a depth range"))
 		}
-		for d := *depth + *step; d <= last+1e-9; d += *step {
-			depths = append(depths, d)
+		const maxDepthSteps = 10000
+		count := int(math.Floor((last-*depth) / *step)) + 1
+		if count > maxDepthSteps {
+			fail(fmt.Errorf("a depth range of %d steps is more than the %d allowed", count, maxDepthSteps))
+		}
+		for i := 1; i < count; i++ {
+			depths = append(depths, *depth+float64(i)**step)
 		}
 	}
 	for _, d := range depths {

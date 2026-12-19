@@ -391,7 +391,7 @@ func (c *pathContext) distance(p [3]float64) float64 {
 	}
 	sign := 1.0
 	if elevation := c.env.World.Attribute(yaee.AttrElevation); elevation != nil && elevation.Type == yaee.Float64 {
-		if elevation.Float64s[c.env.NearestSample(p)] < 0 {
+		if at := c.env.NearestSample(p); at >= 0 && at < len(elevation.Float64s) && elevation.Float64s[at] < 0 {
 			sign = -1
 		}
 	}

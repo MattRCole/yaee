@@ -143,9 +143,14 @@ func NewEnv(w *yaee.World) (*Env, error) {
 func (e *Env) Radius() float64 { return e.World.Config.Radius }
 
 // SampleWeights returns the triangle of samples that contains p and the
-// barycentric weight of each of its three corners.
+// barycentric weight of each of its three corners. An invalid direction (a
+// non-finite coordinate, which the locator reports as -1) gives zero corners
+// and weights instead of a panic.
 func (e *Env) SampleWeights(p [3]float64) ([3]int32, [3]float64) {
 	tri, weights := e.Locator.Locate(p[0], p[1], p[2])
+	if tri < 0 || tri >= len(e.World.Triangles) {
+		return [3]int32{}, [3]float64{}
+	}
 	return e.World.Triangles[tri], weights
 }
 
@@ -170,11 +175,15 @@ func (e *Env) Scalar(p [3]float64, name string) (value float64, ok bool) {
 
 // Categorical returns the value at p of the named uint8 attribute with one
 // component, taken from the nearest sample. ok is false if the world has no
-// such attribute.
+// such attribute, or p is an invalid direction.
 func (e *Env) Categorical(p [3]float64, name string) (value uint8, ok bool) {
 	a := e.World.Attribute(name)
 	if a == nil || a.Type != yaee.Uint8 || a.Components != 1 {
 		return 0, false
 	}
-	return a.Uint8s[e.NearestSample(p)], true
+	at := e.NearestSample(p)
+	if at < 0 || at >= len(a.Uint8s) {
+		return 0, false
+	}
+	return a.Uint8s[at], true
 }

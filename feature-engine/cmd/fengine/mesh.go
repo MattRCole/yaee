@@ -58,6 +58,10 @@ func meshCommand(args []string) {
 	var stack stackFlags
 	stack.add(fs)
 	_ = fs.Parse(args)
+	finite("lat0", *lat0)
+	finite("lon0", *lon0)
+	finite("lat1", *lat1)
+	finite("lon1", *lon1)
 	if *format != "csv" && *format != "obj" {
 		fail(fmt.Errorf("format %q is not csv or obj", *format))
 	}

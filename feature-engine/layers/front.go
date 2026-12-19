@@ -169,6 +169,9 @@ func frontDistanceAt(env *fengine.Env, p [3]float64, side frontSide) float64 {
 	}
 	world := env.World
 	nearest := env.NearestSample(p)
+	if nearest < 0 {
+		return -1
+	}
 	plate := world.Attribute(yaee.AttrPlate)
 	crust := world.Attribute(yaee.AttrCrustType)
 	var finalPlates []uint64

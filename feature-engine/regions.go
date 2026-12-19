@@ -162,6 +162,12 @@ func RegionsOf(r Raster, radius float64, class string, threshold float64, values
 			lowest = min(lowest, j)
 		}
 		centre := unitVec(sum)
+		if magnitude := math.Sqrt(sum[0]*sum[0] + sum[1]*sum[1] + sum[2]*sum[2]); magnitude < 0.1*float64(len(members)) {
+			// A ring-like region has no meaningful centroid: use its lowest
+			// member, deterministically.
+			lat, lon := r.Centre(int(lowest))
+			centre = directionAt(lat, lon)
+		}
 		span := 0.0
 		for _, j := range members {
 			lat, lon := r.Centre(int(j))

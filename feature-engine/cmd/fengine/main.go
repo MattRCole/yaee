@@ -147,6 +147,14 @@ func direction(lat, lon float64) [3]float64 {
 	return [3]float64{c * math.Cos(lambda), c * math.Sin(lambda), math.Sin(phi)}
 }
 
+// finite fails on a NaN or infinite angle, which would reach the locator as an
+// invalid direction.
+func finite(name string, value float64) {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		fail(fmt.Errorf("%s must be a finite number, got %v", name, value))
+	}
+}
+
 // multiFlag collects the values of a repeated flag.
 type multiFlag []string
 

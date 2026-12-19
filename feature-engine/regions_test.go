@@ -23,6 +23,28 @@ func TestRasterCellAndCentre(t *testing.T) {
 	}
 }
 
+func TestRegionsRingCentreStaysOnTheRing(t *testing.T) {
+	r := NewRaster(2000, 6370)
+	// A band around the equator: its members' centroid cancels, so the centre
+	// must fall back to a member rather than snapping to the pole.
+	field := func(p [3]float64) float64 {
+		if math.Abs(p[2]) < 0.2 {
+			return 1
+		}
+		return 0
+	}
+	regions := Regions(r, 6370, "ring", 0.5, field)
+	if len(regions) != 1 {
+		t.Fatalf("got %d regions, want 1", len(regions))
+	}
+	if lat := regions[0].Lat; math.Abs(lat) > 45 {
+		t.Errorf("centre latitude %v, want on the band, not the pole", lat)
+	}
+	if again := Regions(r, 6370, "ring", 0.5, field); !reflect.DeepEqual(regions, again) {
+		t.Errorf("two runs differ: %+v then %+v", regions, again)
+	}
+}
+
 func TestRegionsFindsBlobsAndWraps(t *testing.T) {
 	r := NewRaster(2000, 6370)
 	blobs := [][2]float64{{0, 0}, {0, 180}} // the second straddles the antimeridian

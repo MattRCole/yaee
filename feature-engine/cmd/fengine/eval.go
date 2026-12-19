@@ -25,6 +25,9 @@ func evalCommand(args []string) {
 	if *in == "" {
 		fail(fmt.Errorf("eval needs -in"))
 	}
+	finite("lat", *lat)
+	finite("lon", *lon)
+	finite("depth", *depth)
 	w := loadWorld(*in)
 	env := loadEnv(w)
 	layers, err := stack.layers(w)

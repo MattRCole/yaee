@@ -221,9 +221,9 @@ func (f *forelandBasin) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier
 		return fengine.Modifier{}
 	}
 	if f.crust != nil {
-		// The nearest sample decides, so a point in the ocean is exactly
-		// outside, matching the crust map the reviewer compares against.
-		if crust, ok := env.Categorical(p.P, yaee.AttrCrustType); ok && crust != yaee.CrustContinental {
+		// The coast field's sign decides, not the nearest sample, so coastal
+		// membership agrees with the drawn coastline.
+		if continent, err := continentalContext(env); err == nil && continent.distance(p.P) <= 0 {
 			return fengine.Modifier{}
 		}
 	}
