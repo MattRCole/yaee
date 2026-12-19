@@ -19,6 +19,7 @@ A generated world has:
 - mountains where two continents have collided and joined;
 - continents kept apart by plates that break into smaller plates from time to time;
 - land that erodes, and low-frequency noise of up to 0.5 km added to the elevation after the last step.
+- a rock type for every sample: igneous, metamorphic, or sedimentary.
 - stable plate identities and exact per-step plate-motion history, alongside the existing final-motion snapshot.
 - independent, end-of-step snapshots of YAEE-model subduction-front components, with stable overriding/downgoing identities and local relative motion.
 - event-time snapshots for successful terrane transfers and rift splits: collision-front point sets linked to `COLL`/`PLIN`, plus one `RiftAt` seed-sample anchor per child and optional mesh-derived post-split child-boundary traces.
@@ -30,7 +31,7 @@ With the defaults about a quarter of the sphere is land, half of the continental
 What it does not have:
 
 - Relief finer than the sample spacing. The world is the coarse crust; a client adds detail.
-- Erosion by water, or rivers. Erosion is planned.
+- Erosion by water, or rivers. Erosion is planned ([#34](https://github.com/maloquacious/yaee/issues/34)).
 - Climate or biomes. A client computes them.
 - Clean coasts. Continents contain channels of oceanic crust 1 to 6 samples wide, which the generator leaves in place; [docs/datafile.md](docs/datafile.md) gives their extent under `crust_type`.
 - Geological feature histories and authoritative feature geometry. `SFRN` and `TEVT` are independent YAEE-model snapshots at native sample scale, not episodes or geological observations. Collision points are not connected suture geometry; rift traces are not faults or grabens. They add no sub-grid detail.
@@ -48,7 +49,15 @@ What it does not have:
 - Writes a datafile specified in [docs/datafile.md](docs/datafile.md), completely enough to write a reader in another language.
 - Provides a command, `cmd/yaee`, for developing and testing the generator, which also renders images so a person can check the look of a world.
 
-Tectonics is the first stage. Rock type is planned next, then erosion. Climate and biomes are left to the client.
+Tectonics and rock type are the stages built so far. River erosion is planned next. Climate and biomes are left to the client.
+
+## Projects in this repository
+
+- The root package, `yaee`: the generator described here.
+- [`feature-engine/`](feature-engine/README.md): a separate Go module that composes procedural geological feature layers over a generated world into a queryable artifact. It never changes the yaee datafile.
+- [`planet-viewer/`](planet-viewer/README.md): a Go tile server and a WebGL2 front end that view a packed feature-engine artifact.
+
+[docs/pipeline.md](docs/pipeline.md) maps how a world flows between them, and [docs/project-direction.md](docs/project-direction.md) records where they are going.
 
 ## The model
 
@@ -107,11 +116,21 @@ go run ./cmd/yaee help
 
 ## Development
 
-Requires Go 1.27.4 or later.
+Requires Go 1.27.4 or later, and Node for the front-end tests.
+
+The root module:
 
 ```sh
 go vet ./...
 go test ./...
+```
+
+The subprojects are separate modules:
+
+```sh
+(cd feature-engine && go vet ./... && go test ./...)
+(cd planet-viewer/server && go vet ./... && go test ./...)
+node --test planet-viewer/web/test/
 ```
 
 [CLAUDE.md](CLAUDE.md) describes what is being built and the design rules.
