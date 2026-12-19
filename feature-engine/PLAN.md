@@ -226,16 +226,17 @@ a zero modifier; same seed gives the same answer.
 
 ### 2. Shared derived context
 
-**Done.** `Env` caches the sample adjacency, the mean sample spacing, and the
-distance to the nearest oceanic sample, and `Constructor` takes the `Env` so
-every layer shares them. A test checks the cache is not recomputed, and
-`bench_test.go` builds the stack at full scale.
+**Done.** `Env` caches the mean sample spacing and named derived contexts
+through `Env.Context`, and `Constructor` takes the `Env` so every layer shares
+them. A test checks the cache is not recomputed, and `bench_test.go` builds
+the stack at full scale.
 
-Measured at full scale (942,059 samples): one layer builds in 3.3 ms, the
-nine-layer stack in 0.91 s. The criterion "construction time does not grow
-with the number of layers" was too strong: each layer still scans the samples
-to build its own mask and runs its own seeded search from its own boundary
-set, which only it needs. What was shared is now computed once.
+Measured at full scale (942,059 samples, arm64, 10 cores): one layer builds
+in 3.1 ms and the nine-layer benchmark stack in 0.84 s. The whole default
+stack built in about 3 s after the parallel construction (2026-12-18). The
+criterion "construction time does not grow with the number of layers" was too
+strong: each layer still builds its own mask and runs its own seeded search,
+which only it needs. What was shared is computed once.
 
 ### 3. Culling and query cost
 
@@ -244,10 +245,13 @@ before evaluating it, and a test counts evaluations to prove the skip. There
 is no wall-clock assertion: timing tests are flaky, so the cost is recorded
 by `BenchmarkQueryStack` instead.
 
-Measured at full scale (942,059 samples, the nine-layer stack): 1.33 µs per
-composed query at the finest detail, 1.22 µs at 25 km spacing, 1.20 µs at
-100 km, and 0.61 µs at 400 km - coarser spacings include fewer features by
-band.
+Measured at full scale (942,059 samples, arm64, 10 cores, 2026-12-19, after
+sharing the smooth-fit preparation): 14.1 µs per composed query of the
+nine-layer benchmark stack at the finest detail, 13.3 µs at 25 km spacing,
+13.5 µs at 100 km, and 9.4 µs at 400 km - coarser spacings include fewer
+features by band. The 25-layer default stack is 27.8 µs at the finest detail.
+An earlier record claimed 1.33 µs; it predated the quadratic surface lookup and
+was wrong by an order of magnitude.
 
 ### 4. The artifact, embedding, and mesh output
 

@@ -29,7 +29,9 @@ func TestFitQuadraticReproducesAQuadratic(t *testing.T) {
 		values = append(values, want+2*xx-3*yy+0.5*xx*xx+xx*yy-2*yy*yy)
 	}
 	tree := newPointTree(points)
-	if got := fitQuadratic(tree, values, p, 0.01); math.Abs(got-want) > 1e-6 {
+	fit := &smoothFit{}
+	fit.prepare(p, 0.01, tree)
+	if got := fit.value(values); math.Abs(got-want) > 1e-6 {
 		t.Fatalf("fit at the centre = %v, want %v", got, want)
 	}
 }

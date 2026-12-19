@@ -4,6 +4,7 @@ package layers
 
 import (
 	"math"
+	"sync"
 
 	"github.com/maloquacious/yaee"
 	"github.com/maloquacious/yaee/feature-engine"
@@ -16,6 +17,82 @@ const smoothK = 12
 // The fit mixes neighbours, so a field that is zero around p can come out as
 // rounding residue instead of exactly 0.
 const negligible = 1e-9
+
+// smoothFit is the point-only preparation of the smooth fits at one point:
+// the nearest samples, their kernel weights, their basis values, and the
+// factored normal matrix. One Eval typically asks for several fields at the
+// same point, so a fit is prepared once and solved per field.
+type smoothFit struct {
+	prepared bool
+	p        [3]float64
+	h        float64
+	index    []int32
+	weight   []float64
+	basis    [][6]float64
+	lu       [6][6]float64
+	pivots   [6]int
+	ok       bool
+}
+
+// fits is the scratch pool of smooth fits. Each lookup takes one, prepares it
+// for its point (a no-op when it is already prepared there), and returns it.
+var fits = sync.Pool{New: func() any { return &smoothFit{} }}
+
+// prepare caches everything that depends only on the point.
+func (f *smoothFit) prepare(p [3]float64, h float64, tree *pointTree) {
+	if f.prepared && f.p == p && f.h == h {
+		return
+	}
+	f.prepared, f.p, f.h = true, p, h
+	e1, e2 := tangentBasis(p)
+	f.index = f.index[:0]
+	f.weight = f.weight[:0]
+	f.basis = f.basis[:0]
+	var ata [6][6]float64
+	for _, i := range tree.nearestK(p, smoothK) {
+		q := tree.points[i]
+		x := dotVec(q, e1)
+		y := dotVec(q, e2)
+		w := math.Exp(-(x*x + y*y) / (h * h))
+		basis := [6]float64{1, x, y, x * x, x * y, y * y}
+		f.index = append(f.index, i)
+		f.weight = append(f.weight, w)
+		f.basis = append(f.basis, basis)
+		for r := range 6 {
+			for c := range 6 {
+				ata[r][c] += w * basis[r] * basis[c]
+			}
+		}
+	}
+	f.lu, f.pivots, f.ok = factor6(ata)
+}
+
+// value returns the fitted field at the prepared point.
+func (f *smoothFit) value(field []float64) float64 {
+	if !f.ok {
+		// Too few independent samples: fall back to a weighted average.
+		var sum, total float64
+		for k, i := range f.index {
+			sum += f.weight[k] * field[i]
+			total += f.weight[k]
+		}
+		if total > 0 {
+			return sum / total
+		}
+		return 0
+	}
+	var atb [6]float64
+	for k, i := range f.index {
+		w := f.weight[k]
+		basis := f.basis[k]
+		value := field[i]
+		for r := range 6 {
+			atb[r] += w * basis[r] * value
+		}
+	}
+	coef := solve6(f.lu, f.pivots, atb)
+	return coef[0]
+}
 
 // sampleTreeContext returns a kd-tree over the sample positions, shared
 // through the Env.
@@ -40,27 +117,7 @@ func SmoothScalar(env *fengine.Env, p [3]float64, name string) (float64, bool) {
 	if a == nil || a.Type != yaee.Float64 || a.Components != 1 {
 		return 0, false
 	}
-	tree, err := sampleTreeContext(env)
-	if err != nil || tree == nil {
-		return 0, false
-	}
-	h := env.MeanSpacingKm() / env.Radius()
-	if !(h > 0) {
-		h = 0.01
-	}
-	return fitQuadratic(tree, a.Float64s, p, h), true
-}
-
-// tangentBasis returns a right-handed orthonormal basis of the tangent plane
-// at p, with e1 chosen deterministically.
-func tangentBasis(p [3]float64) (e1, e2 [3]float64) {
-	axis := [3]float64{1, 0, 0}
-	if math.Abs(p[0]) > 0.9 {
-		axis = [3]float64{0, 1, 0}
-	}
-	e1 = normalizeVec(crossVec(p, axis))
-	e2 = crossVec(p, e1)
-	return e1, e2
+	return SmoothField(env, p, a.Float64s), true
 }
 
 // SmoothField returns the value of a per-sample field at p, fitted by the same
@@ -76,82 +133,70 @@ func SmoothField(env *fengine.Env, p [3]float64, field []float64) float64 {
 	if !(h > 0) {
 		h = 0.01
 	}
-	return fitQuadratic(tree, field, p, h)
+	fit := fits.Get().(*smoothFit)
+	defer fits.Put(fit)
+	fit.prepare(p, h, tree)
+	return fit.value(field)
 }
 
-// fitQuadratic fits a quadratic in the tangent plane at p to the nearest
-// samples and returns its value at p. h is the kernel width, in chord units on
-// the unit sphere.
-func fitQuadratic(tree *pointTree, values []float64, p [3]float64, h float64) float64 {
-	e1, e2 := tangentBasis(p)
-	near := tree.nearestK(p, smoothK)
-	var ata [6][6]float64
-	var atb [6]float64
-	for _, i := range near {
-		q := tree.points[i]
-		x := dotVec(q, e1)
-		y := dotVec(q, e2)
-		w := math.Exp(-(x*x + y*y) / (h * h))
-		basis := [6]float64{1, x, y, x * x, x * y, y * y}
-		for r := range 6 {
-			for c := range 6 {
-				ata[r][c] += w * basis[r] * basis[c]
-			}
-			atb[r] += w * basis[r] * values[i]
-		}
+// tangentBasis returns a right-handed orthonormal basis of the tangent plane
+// at p, with e1 chosen deterministically.
+func tangentBasis(p [3]float64) (e1, e2 [3]float64) {
+	axis := [3]float64{1, 0, 0}
+	if math.Abs(p[0]) > 0.9 {
+		axis = [3]float64{0, 1, 0}
 	}
-	coef, ok := solve6(ata, atb)
-	if ok {
-		return coef[0]
-	}
-	// Too few independent samples: fall back to a weighted average.
-	var sum, total float64
-	for _, i := range near {
-		q := tree.points[i]
-		x := dotVec(q, e1)
-		y := dotVec(q, e2)
-		w := math.Exp(-(x*x + y*y) / (h * h))
-		sum += w * values[i]
-		total += w
-	}
-	if total > 0 {
-		return sum / total
-	}
-	return 0
+	e1 = normalizeVec(crossVec(p, axis))
+	e2 = crossVec(p, e1)
+	return e1, e2
 }
 
-// solve6 solves a 6×6 system by Gaussian elimination with partial pivoting.
-// ok is false when the matrix is singular.
-func solve6(a [6][6]float64, b [6]float64) ([6]float64, bool) {
+// factor6 returns the LU decomposition and pivot rows of a. ok is false when
+// a is singular.
+func factor6(a [6][6]float64) (lu [6][6]float64, pivots [6]int, ok bool) {
+	lu = a
 	for col := range 6 {
 		pivot := col
 		for row := col + 1; row < 6; row++ {
-			if math.Abs(a[row][col]) > math.Abs(a[pivot][col]) {
+			if math.Abs(lu[row][col]) > math.Abs(lu[pivot][col]) {
 				pivot = row
 			}
 		}
-		if math.Abs(a[pivot][col]) < 1e-12 {
-			return [6]float64{}, false
+		if math.Abs(lu[pivot][col]) < 1e-12 {
+			return [6][6]float64{}, [6]int{}, false
 		}
+		pivots[col] = pivot
 		if pivot != col {
-			a[pivot], a[col] = a[col], a[pivot]
+			lu[pivot], lu[col] = lu[col], lu[pivot]
+		}
+		for row := col + 1; row < 6; row++ {
+			f := lu[row][col] / lu[col][col]
+			for k := col; k < 6; k++ {
+				lu[row][k] -= f * lu[col][k]
+			}
+			lu[row][col] = f
+		}
+	}
+	return lu, pivots, true
+}
+
+// solve6 solves LU x = b, from factor6.
+func solve6(lu [6][6]float64, pivots [6]int, b [6]float64) [6]float64 {
+	for col := range 6 {
+		if pivot := pivots[col]; pivot != col {
 			b[pivot], b[col] = b[col], b[pivot]
 		}
 		for row := col + 1; row < 6; row++ {
-			f := a[row][col] / a[col][col]
-			for k := col; k < 6; k++ {
-				a[row][k] -= f * a[col][k]
-			}
-			b[row] -= f * b[col]
+			b[row] -= lu[row][col] * b[col]
 		}
 	}
 	var x [6]float64
 	for row := 5; row >= 0; row-- {
 		sum := b[row]
 		for k := row + 1; k < 6; k++ {
-			sum -= a[row][k] * x[k]
+			sum -= lu[row][k] * x[k]
 		}
-		x[row] = sum / a[row][row]
+		x[row] = sum / lu[row][row]
 	}
-	return x, true
+	return x
 }

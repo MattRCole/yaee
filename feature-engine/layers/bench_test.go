@@ -75,6 +75,49 @@ func BenchmarkSampleWeightsAtSamples(b *testing.B) {
 	}
 }
 
+// benchDefaultLayers lists every registered layer at its defaults, the shape
+// of the default stack, to measure the full query cost. It is a function, not
+// a variable: package variables initialize before the init functions that
+// register the layers.
+func benchDefaultLayers() []fengine.Layer {
+	layers := make([]fengine.Layer, 0, len(fengine.Types()))
+	for i, name := range fengine.Types() {
+		layers = append(layers, fengine.Layer{Type: name, Enabled: true, Weight: 1, Seed: uint64(i)})
+	}
+	return layers
+}
+
+func BenchmarkEachLayer(b *testing.B) {
+	env := benchWorld(b)
+	points := randomPoints(256)
+	for _, layer := range benchDefaultLayers() {
+		b.Run(layer.Type, func(b *testing.B) {
+			composer, err := fengine.Build(env, []fengine.Layer{layer})
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				composer.Z(fengine.Query{Point: fengine.Point{P: points[i%len(points)]}}, env)
+			}
+		})
+	}
+}
+
+func BenchmarkQueryDefaultStack(b *testing.B) {
+	env := benchWorld(b)
+	composer, err := fengine.Build(env, benchDefaultLayers())
+	if err != nil {
+		b.Fatal(err)
+	}
+	points := randomPoints(1024)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		q := fengine.Query{Point: fengine.Point{P: points[i%len(points)]}}
+		composer.Z(q, env)
+	}
+}
+
 // randomPoints returns n deterministic, uniformly spread unit directions.
 func randomPoints(n int) [][3]float64 {
 	rng := rand.New(rand.NewPCG(1, 2))
