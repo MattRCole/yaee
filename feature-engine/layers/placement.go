@@ -104,6 +104,17 @@ func maskMax(a, b []float64) []float64 {
 	return out
 }
 
+// smoothingPasses is the number of neighbour-averaging passes whose diffusion
+// reaches about widthKm, calibrated so 15 passes span 100 km at 25 km spacing.
+// It is a rule in km, not in steps.
+func smoothingPasses(widthKm, spacingKm float64) int {
+	if !(widthKm > 0) || !(spacingKm > 0) {
+		return 1
+	}
+	x := widthKm / spacingKm
+	return max(1, int(math.Round(15.0/16.0*x*x)))
+}
+
 // uniformPoint returns the i-th deterministic point of the sphere for seed.
 func uniformPoint(seed uint64, i int) [3]float64 {
 	z := 1 - 2*hash01(seed, int64(i), 3, 0)

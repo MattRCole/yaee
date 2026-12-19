@@ -117,13 +117,26 @@ func evaluate(composer *fengine.Composer, env *fengine.Env, width, height int) [
 // evaluateAt is evaluate with an explicit band-limit spacing in km. A spacing
 // finer than the image's own keeps a narrow layer from being dropped just
 // because the image is small.
+//
+// A lone attenuate entry composes to zero, so its view draws the share it cuts
+// instead: weight × influence.
 func evaluateAt(composer *fengine.Composer, env *fengine.Env, width, height int, spacingKm float64) []float64 {
 	values := make([]float64, width*height)
+	cut, attenuate := 0.0, false
+	if entries := composer.Entries(); len(entries) == 1 && entries[0].Mode == fengine.ModeAttenuate {
+		cut, attenuate = entries[0].Weight, true
+	}
 	for y := range height {
 		lat := 90 - (float64(y)+0.5)*180/float64(height)
 		for x := range width {
 			lon := -180 + (float64(x)+0.5)*360/float64(width)
 			q := fengine.Query{Point: fengine.Point{P: direction(lat, lon)}, SpacingKm: spacingKm}
+			if attenuate {
+				if r := composer.Evaluate(q, env); len(r.Contributions) > 0 {
+					values[y*width+x] = cut * r.Contributions[0].Influence
+				}
+				continue
+			}
 			values[y*width+x] = composer.Z(q, env)
 		}
 	}

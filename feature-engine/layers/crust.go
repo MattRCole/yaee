@@ -178,7 +178,7 @@ func continentalContext(env *fengine.Env) (*continentContext, error) {
 	value, err := env.Context("layers.continent", func() (any, error) {
 		return newContinentContext(env, env.World.Config.Seed, pathContextParams{
 			DenseKm: 10, SmoothKm: 100, NoiseAmplitude: 10, NoiseSize: 300,
-		}, 20)
+		}, smoothingPasses(115, env.MeanSpacingKm()))
 	})
 	if err != nil {
 		return nil, err

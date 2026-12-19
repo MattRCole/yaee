@@ -103,17 +103,27 @@ func computeStats(w *yaee.World, env *fengine.Env, layers []fengine.Layer, compo
 			fail(err)
 		}
 		stat := layerStats{Feature: layer.Type, Weight: layer.Weight}
+		mode, err := fengine.ParseMode(layer.Mode)
+		if err != nil {
+			fail(err)
+		}
+		attenuate := mode == fengine.ModeAttenuate
 		var covered int
 		abs := make([]float64, 0, w.NumSamples())
 		for _, p := range w.Positions {
 			point.P = p
 			r := one.Evaluate(point, env)
 			for _, c := range r.Contributions {
+				dz := math.Abs(c.DZ)
+				if attenuate {
+					// Alone, an attenuate entry composes to zero; what it does
+					// is cut, so report the cut share instead of a height.
+					dz = layer.Weight * c.Influence
+				}
 				if c.Influence > 0 {
 					covered++
-					abs = append(abs, math.Abs(c.DZ))
+					abs = append(abs, dz)
 				}
-				dz := math.Abs(c.DZ)
 				stat.MeanAbsDZKm += dz
 				stat.MaxAbsDZKm = max(stat.MaxAbsDZKm, dz)
 			}

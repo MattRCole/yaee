@@ -234,7 +234,7 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 	// The per-sample fold cue is patchy; gating each sample with it chops the
 	// belt. Smoothing over the mesh turns it into connected belts, gated as a
 	// whole.
-	gate := smoothMask(env, foldMask, 15)
+	gate := smoothMask(env, foldMask, smoothingPasses(100, env.MeanSpacingKm()))
 
 	// The recorded shortening sets how hard the belt is working. Without the
 	// proxy, every belt is at full strength.
