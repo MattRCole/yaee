@@ -74,6 +74,9 @@ go run ./cmd/fengine layers
 go run ./cmd/fengine eval -in ../tmp/world.yaee -lat 10 -lon 20 [-spacing 100]
 go run ./cmd/fengine render -in ../tmp/world.yaee -out ../tmp/features.png
 go run ./cmd/fengine stats -in ../tmp/world.yaee
+go run ./cmd/fengine oracle -in ../tmp/world.yaee -lat 10 -lon 20 -depth 2
+go run ./cmd/fengine regions -in ../tmp/world.yaee -class karst
+go run ./cmd/fengine potentials -in ../tmp/world.yaee -spacing 100 -out ../tmp/potentials.json
 go run ./cmd/fengine preset -in ../tmp/world.yaee -name demo -description "demo stack" -out ../tmp/demo.preset.json
 go run ./cmd/fengine review -in ../tmp/world.yaee -out ../tmp/review.html
 ```
@@ -83,6 +86,10 @@ that had an effect. `render` draws the modifier as an equirectangular PNG,
 warm colours raising and cool colours lowering; `-split` also writes one image
 per layer. `stats` prints per-layer coverage, strength, and share. `diff` takes
 two stack files (`-a`, `-b`) and draws the change.
+`oracle` prints the information records at a point (or a depth series),
+`regions` prints the connected regions of one potential class, and
+`potentials` writes them for every class and depth as JSON, the handoff
+downstream.
 
 `review` writes a self-contained HTML page for a person: context maps (crust,
 plates, orogeny, events), the composite map, orthographic globe views, and for

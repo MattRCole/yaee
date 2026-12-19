@@ -91,7 +91,7 @@ Settled:
 | Representation | Functions of the query point: base world plus layer records. No stored per-LOD mesh. |
 | What LOD means | A low-pass band limit derived from the query spacing; features declare their shortest wavelength. |
 | Combining layers | `Add` by default; `Attenuate` (`z ← z × (1 − weight × mask)`) as an explicit mode, applied in stack order. No number range carries a second meaning. |
-| Normalized layer output | Intended: a layer returns a dimensionless shape and its stack entry carries an amplitude in km, so tuning is shape × weight and the artifact bakes the final amplitudes. Staged: `DZ` stays in km until the layers' amplitudes are stable. |
+| Normalized layer output | Every layer declares its characteristic amplitude (`AmplitudeFeature`), and a stack entry's `amplitude_km` scales it without rebuilding the feature. Layers still return km: the shape/amplitude split is relative, not yet dimensionless. |
 | Groups | Not now. A child relative to a group's base only when a layer needs reset rather than attenuation. |
 | Erosion | Out of scope now. If added, it is a pack-time stage that writes new data, never a query-time step, because its result has no closed form. |
 | Facts at query time | Optional: answering the height must not require the facts data. |

@@ -39,12 +39,22 @@ not depend on latitude); the server bands features to it.
 
 ## Requests
 
-    GET /tile/{z}/{x}/{y}?n={n}&layer={type}
+    GET /tile/{z}/{x}/{y}?n={n}&layer={type}&class={name}&depth={km}
 
 `n` is the number of cells per side: optional, default 64, from 1 to 256.
 `layer` is optional: a layer type in the current stack, whose mask the tile
-then carries for feature colouring. An unknown layer type is `400`. The
+then carries for feature colouring. An unknown layer type is `400`. `class`
+is optional and needs `layer`: it selects what the mask carries - the
+potential of a named oracle class, or `all` for the dominant class packed
+into one byte. `depth` is optional, in km below the surface: it only changes
+what an oracle class reports, since the surface is always at depth 0. The
 response is binary, `application/octet-stream`, laid out below.
+
+    GET /classes?layer={type}
+
+returns JSON: the oracle class names the layer declares, in order, and an
+empty list for a layer with none. The order is the index order of the packed
+mask.
 
     GET /meta
 
@@ -105,8 +115,12 @@ sphere of radius `radius_km + height`.
 
 The feature mask is the selected layer's influence at each point, 0 to 255
 for 0 to 1, in the same row-major order as the heights. It is all zero when
-the request selects no layer. A renderer colours the surface by blending a
-per-layer colour over the height shading with this mask and a fade.
+the request selects no layer. With `class={name}` it is that class's
+potential, 0 to 255; with `class=all` it is packed as `intensity<<4 |
+(index+1)`, where intensity is the dominant class's potential in 0 to 15 and
+index is its place in the `/classes` order (0 is no class). A renderer
+colours the surface by blending a per-layer colour over the height shading
+with this mask and a fade.
 
 The crust type is the `crust_type` attribute of the nearest world sample:
 0 is oceanic crust and 1 is continental crust (yaee's `CrustOceanic` and
