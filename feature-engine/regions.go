@@ -99,17 +99,27 @@ type Region struct {
 // region's ID is the class and its lowest cell index, so it depends only on
 // the input.
 func Regions(r Raster, radius float64, class string, threshold float64, field func(p [3]float64) float64) []Region {
-	n := r.Cells()
-	values := make([]float64, n)
-	for cell := range n {
+	values := make([]float64, r.Cells())
+	for cell := range values {
 		lat, lon := r.Centre(cell)
 		values[cell] = field(directionAt(lat, lon))
+	}
+	return RegionsOf(r, radius, class, threshold, values)
+}
+
+// RegionsOf finds the 4-connected regions of values above threshold, like
+// Regions but on a field already evaluated. values is indexed by cell; a
+// short slice gives no regions.
+func RegionsOf(r Raster, radius float64, class string, threshold float64, values []float64) []Region {
+	n := r.Cells()
+	if len(values) < n {
+		return nil
 	}
 	region := make([]int32, n)
 	for i := range region {
 		region[i] = -1
 	}
-	var regions []Region
+	regions := make([]Region, 0)
 	for i := range n {
 		if region[i] >= 0 || values[i] < threshold {
 			continue

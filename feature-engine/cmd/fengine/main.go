@@ -13,6 +13,7 @@
 //	fengine mesh [-in artifact.yaee] [-lat0 -90 -lon0 -180 -lat1 90 -lon1 180] [-step 1] [-lod 0] [-format csv|obj] [-out file]
 //	fengine oracle -in world.yaee -lat 10 -lon 20 [-depth 0] [-depth-to 10 -step 2] [-spacing 0] [-class name]
 //	fengine regions -in world.yaee -class karst [-threshold 0.5] [-spacing 0] [-depth 0]
+//	fengine potentials -in world.yaee [-spacing 0] [-threshold 0.5] [-depths 0,2,5] [-out file]
 //
 // Every command that builds a stack accepts -stack, -param, -weight, and
 // -disable. mesh and pack accept them too; mesh uses the artifact's stack
@@ -55,6 +56,8 @@ func main() {
 		oracleCommand(os.Args[2:])
 	case "regions":
 		regionsCommand(os.Args[2:])
+	case "potentials":
+		potentialsCommand(os.Args[2:])
 	case "review":
 		reviewCommand(os.Args[2:])
 	case "help", "-h", "--help":
@@ -80,6 +83,7 @@ Usage:
   fengine mesh [-in artifact.yaee] [-lat0 -90 -lon0 -180 -lat1 90 -lon1 180] [-step 1] [-lod 0] [-format csv|obj] [-out file]
   fengine oracle -in world.yaee -lat 10 -lon 20 [-depth 0] [-depth-to 10 -step 2] [-spacing 0] [-class name]
   fengine regions -in world.yaee -class karst [-threshold 0.5] [-spacing 0] [-depth 0]
+  fengine potentials -in world.yaee [-spacing 0] [-threshold 0.5] [-depths 0,2,5] [-out file]
 
 layers lists the registered feature types. eval prints the composed height
 modifier at one latitude and longitude as JSON. render draws the modifier as an
