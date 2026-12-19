@@ -110,7 +110,7 @@ func newContinentContext(env *fengine.Env, seed uint64, p pathContextParams, smo
 		curve.addPolyline(resampleLoop(loop, env.Radius(), p.DenseKm), true, p, noise, nil, nil)
 	}
 	if len(curve.points) > 0 {
-		curve.tree = newPointTree(curve.points)
+		curve.prepareSegments()
 	}
 	return &continentContext{
 		curve:  curve,

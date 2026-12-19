@@ -103,7 +103,7 @@ func newIntracratonicBasin(env *fengine.Env, seed uint64, params fengine.Params)
 	}
 	layer.extent = extent{
 		scaleKm: min(2*rimWidth, 2*layer.featureSize),
-		bounds:  capOfCentres(layer.centres, maxRadius/world.Config.Radius, marginRadians(world)),
+		bounds:  capOfCentres(layer.centres, (maxRadius+3*rimWidth)/world.Config.Radius, marginRadians(world)),
 	}
 	return layer, nil
 }
@@ -221,7 +221,7 @@ func (i *intracratonicBasin) Eval(p fengine.Query, env *fengine.Env) fengine.Mod
 			bowl = (1 - x*x) * (1 - x*x)
 		}
 		rimX := (angle - r) / rimWidth
-		rim := math.Exp(-0.5 * rimX * rimX)
+		rim := math.Exp(-0.5*rimX*rimX) * (1 - smoothstep(2, 3, math.Abs(rimX)))
 		d := -i.depths[k]*bowl + i.rims[k]*rim
 		if math.Abs(d) > math.Abs(dz) {
 			dz = d

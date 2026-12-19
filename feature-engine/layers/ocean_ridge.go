@@ -36,6 +36,7 @@ func init() {
 type oceanRidge struct {
 	extent
 	mask        []float64 // per sample: 1 on the youngest ocean floor, 0 on old or continental crust
+	oceanic     []float64 // per sample: 1 on oceanic crust, 0 on continental
 	amplitude   float64   // km
 	roughness   float64   // share of amplitude the noise may change
 	featureSize float64   // km
@@ -50,11 +51,16 @@ func newOceanRidge(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 		return nil, fmt.Errorf("needs the %s and %s attributes", yaee.AttrCrustType, yaee.AttrOceanicAge)
 	}
 	scale := param(params, "age_scale_my", 60)
+	if !(scale > 0) {
+		return nil, fmt.Errorf("age_scale_my must be greater than 0")
+	}
 	mask := make([]float64, len(crust.Uint8s))
+	oceanic := make([]float64, len(crust.Uint8s))
 	for i := range mask {
 		if crust.Uint8s[i] != yaee.CrustOceanic {
 			continue
 		}
+		oceanic[i] = 1
 		mask[i] = math.Exp(-age.Float64s[i] / scale)
 	}
 	featureSize := param(params, "feature_size_km", 600)
@@ -64,6 +70,7 @@ func newOceanRidge(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 			bounds:  capOfMask(world.Positions, mask, marginRadians(world)),
 		},
 		mask:        mask,
+		oceanic:     oceanic,
 		amplitude:   param(params, "amplitude_km", 1.5),
 		roughness:   param(params, "roughness", 0.25),
 		featureSize: featureSize,
@@ -74,7 +81,15 @@ func newOceanRidge(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 // Name returns the registered type name.
 func (o *oceanRidge) Name() string { return OceanRidge }
 
-// Eval interpolates the young-ocean mask at p and raises it.
+// Eval interpolates the young-ocean mask at p and raises it, gated by the
+// crust at the query so the smooth mask cannot bleed onto a continent.
 func (o *oceanRidge) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	return raiseByMask(p, env, o.mask, o.amplitude, o.roughness, o.featureSize, o.noise)
+	m := raiseByMask(p, env, o.mask, o.amplitude, o.roughness, o.featureSize, o.noise)
+	if o.oceanic == nil || m.Influence == 0 {
+		return m
+	}
+	gate := min(1, max(0, SmoothField(env, p.P, o.oceanic)))
+	m.DZ *= gate
+	m.Influence *= gate
+	return m
 }

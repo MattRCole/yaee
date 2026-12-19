@@ -134,7 +134,7 @@ func (r *riftRelief) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	}
 	n := r.noise.at(p.P, env.Radius(), r.featureSize, p.SpacingKm)
 	dz := r.shoulderHeight*shoulder*(1+r.roughness*n) - r.valleyDepth*valley*(1+r.roughness*n)
-	return fengine.Modifier{DZ: dz, Influence: max(valley, shoulder)}
+	return fengine.Modifier{DZ: dz, Influence: min(1, max(valley, shoulder))}
 }
 
 func subVec(a, b [3]float64) [3]float64 {

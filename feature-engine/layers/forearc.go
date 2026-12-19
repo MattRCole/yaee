@@ -112,5 +112,5 @@ func (f *forearc) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	}
 	n := f.noise.at(p.P, env.Radius(), f.featureSize, p.SpacingKm)
 	dz := f.highHeight*high*(1+f.roughness*n) - f.basinDepth*basin*(1+f.roughness*n)
-	return fengine.Modifier{DZ: dz, Influence: max(high, basin)}
+	return fengine.Modifier{DZ: dz, Influence: min(1, max(high, basin))}
 }

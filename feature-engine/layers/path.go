@@ -27,7 +27,13 @@ type pathContext struct {
 	next   []int32   // per point: the following point of the same path, or -1
 	normal []float64 // per point: boundary normal speed in km/My, when flags says so
 	flags  []uint8   // per point: frame availability, as BoundaryKinematicSample
-	tree   *pointTree
+
+	// The segment index: a kd-tree over segment midpoints with the longest
+	// half segment as the pruning bound, so nearest is exact at any spacing.
+	segmentStart []int32 // per segment: its start point
+	segmentMid   [][3]float64
+	segmentTree  *pointTree
+	maxHalf      float64
 }
 
 // pathContextParams are the tunables of newPathContext.
@@ -84,9 +90,7 @@ func newPathContext(env *fengine.Env, kind yaee.PathKind, seed uint64, p pathCon
 		}
 		c.addPolyline(dense, path.Closed, p, noise, controls, kinematics[uint32(pathIndex)])
 	}
-	if len(c.points) > 0 {
-		c.tree = newPointTree(c.points)
-	}
+	c.prepareSegments()
 	return c, nil
 }
 
@@ -286,24 +290,65 @@ func renoisePolyline(points [][3]float64, noise valueNoise, radius float64, p pa
 	return out
 }
 
-// nearest returns the nearest dense point's index and its distance in km.
+// prepareSegments builds the segment index. Call it once all polylines are
+// added.
+func (c *pathContext) prepareSegments() {
+	c.segmentStart = c.segmentStart[:0]
+	c.segmentMid = c.segmentMid[:0]
+	c.maxHalf = 0
+	for i := range c.points {
+		next := c.next[i]
+		if next < 0 {
+			continue
+		}
+		a, b := c.points[i], c.points[next]
+		mid := normalizeVec([3]float64{a[0] + b[0], a[1] + b[1], a[2] + b[2]})
+		c.segmentStart = append(c.segmentStart, int32(i))
+		c.segmentMid = append(c.segmentMid, mid)
+		c.maxHalf = max(c.maxHalf, max(lengthVec(subVec(a, mid)), lengthVec(subVec(b, mid))))
+	}
+	if len(c.segmentMid) > 0 {
+		c.segmentTree = newPointTree(c.segmentMid)
+	}
+}
+
+// nearest returns the start point of the nearest segment and its distance in
+// km. The search is exact: the kd-tree is over segment midpoints and the prune
+// bound uses each segment's half length.
 func (c *pathContext) nearest(p [3]float64) (int32, float64) {
-	if c.tree == nil {
+	if c.segmentTree == nil {
 		return -1, math.Inf(1)
 	}
-	index, chord := c.tree.nearest(p)
+	best, index := math.Inf(1), int32(-1)
+	c.searchSegment(0, p, &best, &index)
 	if index < 0 {
 		return -1, math.Inf(1)
 	}
-	// The nearest dense point bounds the nearest point on its segments.
-	best := chord
-	for _, j := range []int32{index, c.next[index]} {
-		if j < 0 {
-			continue
-		}
-		best = min(best, distanceToSegment(p, c.points[index], c.points[j]))
+	return c.segmentStart[index], c.radius * 2 * math.Asin(min(1, best/2))
+}
+
+// searchSegment walks the segment kd-tree, nearest child first.
+func (c *pathContext) searchSegment(node int32, p [3]float64, best *float64, index *int32) {
+	n := &c.segmentTree.nodes[node]
+	if boxChord(n.min, n.max, p)-c.maxHalf >= *best {
+		return
 	}
-	return index, c.radius * 2 * math.Asin(min(1, best/2))
+	if n.left < 0 {
+		for k := n.lo; k < n.hi; k++ {
+			i := int(c.segmentTree.order[k])
+			start := int(c.segmentStart[i])
+			if chord := distanceToSegment(p, c.points[start], c.points[c.next[start]]); chord < *best {
+				*best, *index = chord, int32(i)
+			}
+		}
+		return
+	}
+	left, right := n.left, n.right
+	if boxChord(c.segmentTree.nodes[right].min, c.segmentTree.nodes[right].max, p) < boxChord(c.segmentTree.nodes[left].min, c.segmentTree.nodes[left].max, p) {
+		left, right = right, left
+	}
+	c.searchSegment(left, p, best, index)
+	c.searchSegment(right, p, best, index)
 }
 
 // tangent returns the unit direction of the path at a dense point.

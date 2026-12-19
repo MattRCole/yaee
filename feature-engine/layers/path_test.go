@@ -168,6 +168,36 @@ func TestResampleLoopMatchesSpacing(t *testing.T) {
 	}
 }
 
+// TestNearestMatchesBruteForce: the kd-tree candidate plus both adjacent
+// segments gives the exact nearest distance.
+func TestNearestMatchesBruteForce(t *testing.T) {
+	const radius = 6370.0
+	c := &pathContext{radius: radius}
+	loop := [][3]float64{
+		{1, 0, 0}, {0.5, 0.5, 0}, {0.5, 0, 0.5}, {0, 1, 0}, {-0.5, 0.5, 0.2}, {0, 0, 1},
+	}
+	dense := make([][3]float64, len(loop))
+	for i, p := range loop {
+		dense[i] = normalizeVec(p)
+	}
+	c.addPolyline(dense, true, pathContextParams{DenseKm: 1}, valueNoise{}, nil, nil)
+	c.prepareSegments()
+	for i := range 200 {
+		p := uniformPoint(11, i)
+		_, km := c.nearest(p)
+		want := math.Inf(1)
+		for j := range c.points {
+			if next := c.next[j]; next >= 0 {
+				want = min(want, distanceToSegment(p, c.points[j], c.points[next]))
+			}
+		}
+		wantKm := radius * 2 * math.Asin(min(1, want/2))
+		if math.Abs(km-wantKm) > 1e-9 {
+			t.Fatalf("point %d: nearest = %v km, brute force %v km", i, km, wantKm)
+		}
+	}
+}
+
 // TestPathParamsFollowTheWorld: at a coarse sample spacing the dense curve is
 // capped at half a spacing, and the smoothing window stays as configured.
 func TestPathParamsFollowTheWorld(t *testing.T) {
