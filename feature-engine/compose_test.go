@@ -173,3 +173,29 @@ func TestBuildSkipsDisabledLayers(t *testing.T) {
 		t.Fatalf("disabled layer was added: %d entries", c.Len())
 	}
 }
+
+// amplitudeFeature is a fakeFeature with a declared amplitude.
+type amplitudeFeature struct {
+	fakeFeature
+	amplitude float64
+}
+
+func (f amplitudeFeature) AmplitudeKm() float64 { return f.amplitude }
+
+func TestEntryForScalesTheAmplitude(t *testing.T) {
+	feature := amplitudeFeature{fakeFeature: fakeFeature{name: "a", dz: 2}, amplitude: 2}
+	plain, err := EntryFor(Layer{Type: "a", Weight: 1}, feature)
+	if err != nil || plain.Scale != 1 {
+		t.Fatalf("unset amplitude gave %+v, %v; want scale 1", plain, err)
+	}
+	scaled, err := EntryFor(Layer{Type: "a", Weight: 1, AmplitudeKm: 4}, feature)
+	if err != nil || scaled.Scale != 2 {
+		t.Fatalf("amplitude 4 of 2 gave %+v, %v; want scale 2", scaled, err)
+	}
+	if got := New(scaled).Z(Query{}, nil); got != 4 {
+		t.Fatalf("Z = %v, want 4", got)
+	}
+	if _, err := EntryFor(Layer{Type: "b", AmplitudeKm: 4}, fakeEntry{name: "b"}); err == nil {
+		t.Fatal("EntryFor accepted an amplitude on a feature that declares none")
+	}
+}

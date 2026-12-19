@@ -222,6 +222,14 @@ far, so it may never be necessary. It matches the execution strategy already
 recorded in `feature-engine/PLAN.md`: the artifact stays semantic, and native
 codegen happens only if profiling justifies it.
 
+## Later: erosion prior
+
+A continuous query-time erosion prior - a slope-aligned gully filter, after
+Rune Skovbo Johansen's erosion filter - is researched in
+`feature-engine/docs/research/erosion.md`. It would be an optional layer, not
+erosion simulation, and never in the default stack. Deferred 2026-12-18 until
+world-sim's Landlab erosion has been reviewed; if that looks wonky, revisit.
+
 ## Housekeeping done (2026-12-17)
 
 - `CLAUDE.md`'s layout table now lists `feature-engine/` and `planet-viewer/`.

@@ -31,3 +31,12 @@ Subsurface information, which is oracle data rather than surface features:
 |---|-------|----------|
 | 14 | Ore deposit systems | [14-ore-deposit-systems.md](14-ore-deposit-systems.md) |
 | 15 | Cave systems | [15-cave-systems.md](15-cave-systems.md) |
+
+Cross-cutting methods: [erosion.md](erosion.md) - a continuous query-time
+erosion prior (a slope-aligned gully filter), not a simulation.
+
+Cross-cutting topics, not one glossary feature:
+
+| Topic | Document |
+|-------|----------|
+| Erosion prior: continuous, query-time erosion from fengine | [erosion.md](erosion.md) |

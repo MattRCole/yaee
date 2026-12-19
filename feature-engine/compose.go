@@ -61,6 +61,9 @@ type Entry struct {
 	Feature Feature
 	Weight  float64
 	Mode    Mode
+	// Scale maps the feature's own amplitude to the layer's amplitude_km: 1
+	// keeps it. The composer applies it to add entries only.
+	Scale float64
 }
 
 // Composer is an ordered stack of weighted features.
@@ -121,12 +124,15 @@ func inBand(f Feature, spacingKm float64) bool {
 }
 
 // apply combines one modifier with z as the mode says.
-func apply(mode Mode, weight float64, m Modifier, z float64) float64 {
+func apply(mode Mode, weight, scale float64, m Modifier, z float64) float64 {
 	if mode == ModeAttenuate {
 		factor := 1 - weight*m.Influence
 		return z * min(1, max(0, factor))
 	}
-	return z + weight*m.DZ
+	if scale == 0 {
+		scale = 1
+	}
+	return z + weight*scale*m.DZ
 }
 
 // evaluate reports whether entry e takes part in a query at q.
@@ -141,7 +147,7 @@ func (c *Composer) Z(q Query, env *Env) float64 {
 		if !e.evaluate(q) {
 			continue
 		}
-		z = apply(e.Mode, e.Weight, e.Feature.Eval(q, env), z)
+		z = apply(e.Mode, e.Weight, e.Scale, e.Feature.Eval(q, env), z)
 	}
 	return z
 }
@@ -186,7 +192,7 @@ func (c *Composer) Evaluate(q Query, env *Env) Result {
 		}
 		m := e.Feature.Eval(q, env)
 		before := r.Z
-		r.Z = apply(e.Mode, e.Weight, m, r.Z)
+		r.Z = apply(e.Mode, e.Weight, e.Scale, m, r.Z)
 		dz := r.Z - before
 		if dz == 0 && m.Influence == 0 {
 			continue

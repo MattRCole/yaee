@@ -38,6 +38,11 @@ type Layer struct {
 
 	// Params are the feature's tuning values.
 	Params Params `json:"params,omitempty"`
+
+	// AmplitudeKm scales the feature's output for add entries, in km,
+	// relative to its own characteristic amplitude. 0 keeps the feature's
+	// own amplitude, so an omitted member changes nothing.
+	AmplitudeKm float64 `json:"amplitude_km,omitempty"`
 }
 
 // Constructor builds one feature for one world. It reads whatever it needs
@@ -110,6 +115,28 @@ func Info(name string) (info FeatureInfo, ok bool) {
 	return info, ok
 }
 
+// EntryFor returns the composer entry for one layer and its built feature:
+// the parsed mode, the weight, and the scale that maps the feature's own
+// amplitude to the layer's amplitude_km (1 when it is unset or the feature
+// declares none).
+func EntryFor(layer Layer, feature Feature) (Entry, error) {
+	mode, err := ParseMode(layer.Mode)
+	if err != nil {
+		return Entry{}, err
+	}
+	scale := 1.0
+	if layer.AmplitudeKm > 0 {
+		amplitude, ok := feature.(AmplitudeFeature)
+		if !ok {
+			return Entry{}, fmt.Errorf("layer %q has no amplitude to scale", layer.Type)
+		}
+		if natural := amplitude.AmplitudeKm(); natural > 0 {
+			scale = layer.AmplitudeKm / natural
+		}
+	}
+	return Entry{Feature: feature, Weight: layer.Weight, Mode: mode, Scale: scale}, nil
+}
+
 // Build constructs the enabled layers as one Composer, keeping their order.
 // env supplies the shared world context and must not be nil when a layer is
 // enabled.
@@ -144,12 +171,12 @@ func Build(env *Env, layers []Layer) (*Composer, error) {
 				results[i].err = fmt.Errorf("layer %d (%s): %w", i, layer.Type, err)
 				return
 			}
-			mode, err := ParseMode(layer.Mode)
+			entry, err := EntryFor(layer, feature)
 			if err != nil {
 				results[i].err = fmt.Errorf("layer %d (%s): %w", i, layer.Type, err)
 				return
 			}
-			results[i].entry = Entry{Feature: feature, Weight: layer.Weight, Mode: mode}
+			results[i].entry = entry
 		}()
 	}
 	wg.Wait()

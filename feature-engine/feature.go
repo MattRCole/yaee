@@ -94,6 +94,16 @@ type Feature interface {
 	Bounds() Cap
 }
 
+// AmplitudeFeature is a Feature whose output has a characteristic amplitude
+// in km. A stack entry's amplitude_km is applied relative to it, so a layer's
+// strength can change without rebuilding it.
+type AmplitudeFeature interface {
+	Feature
+
+	// AmplitudeKm is the feature's own characteristic amplitude, in km.
+	AmplitudeKm() float64
+}
+
 // CoverageFeature is a Feature that declares the share of the sphere its
 // influence is expected to cover, from 0 to 1. A declaration of [0, 0] means
 // the layer never affects the surface. The declaration is checked against a
