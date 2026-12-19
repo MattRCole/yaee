@@ -54,6 +54,8 @@ type transformFabric struct {
 	fabric      []float64 // per sample: parallel ridge profile
 	trough      []float64 // per sample: central trough profile
 	influence   []float64 // per sample: decay from the boundary
+	amplitude   float64   // km, ridge fabric at the boundary
+	trenchDepth float64   // km, trough depth at the boundary
 	roughness   float64
 	featureSize float64
 	noise       valueNoise
@@ -103,6 +105,8 @@ func newTransformFabric(env *fengine.Env, seed uint64, params fengine.Params) (f
 		fabric:      make([]float64, n),
 		trough:      make([]float64, n),
 		influence:   make([]float64, n),
+		amplitude:   amplitude,
+		trenchDepth: trenchDepth,
 		roughness:   param(params, "roughness", 0.4),
 		featureSize: featureSize,
 		noise:       newValueNoise(seed),
