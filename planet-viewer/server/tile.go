@@ -59,6 +59,11 @@ func (s *server) handleTile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "class needs layer", http.StatusBadRequest)
 		return
 	}
+	depth, err := s.depthParam(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if z > uint64(s.maxLevel) {
 		http.Error(w, fmt.Sprintf("level %d is past the maximum %d", z, s.maxLevel), http.StatusNotFound)
 		return
@@ -68,7 +73,7 @@ func (s *server) handleTile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("tile (%d, %d) is outside level %d: x is 0 to %d, y is 0 to %d", x, y, z, cols-1, rows-1), http.StatusNotFound)
 		return
 	}
-	data, err := s.tile(int(z), x, y, n, layer, class)
+	data, err := s.tile(int(z), x, y, n, layer, class, depth)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -153,6 +158,23 @@ func (s *server) classParam(r *http.Request) (string, error) {
 	return values[0], nil
 }
 
+// depthParam returns the depth query parameter in km, 0 when absent. It only
+// changes what an oracle class reports; the surface is always at depth 0.
+func (s *server) depthParam(r *http.Request) (float64, error) {
+	values, present := r.URL.Query()["depth"]
+	if !present {
+		return 0, nil
+	}
+	if len(values) != 1 {
+		return 0, fmt.Errorf("depth must be given once, got %d values", len(values))
+	}
+	depth, err := strconv.ParseFloat(values[0], 64)
+	if err != nil || math.IsNaN(depth) || math.IsInf(depth, 0) || depth < 0 {
+		return 0, fmt.Errorf("depth must be a number at least 0, got %q", values[0])
+	}
+	return depth, nil
+}
+
 // tileBox is a tile's latitude/longitude rectangle in degrees.
 type tileBox struct {
 	lat0, lon0, lat1, lon1 float64
@@ -180,7 +202,7 @@ func boxOf(z int, x, y uint64) tileBox {
 // grid's meridional spacing, (lat1-lat0)·π/180·radius/n km, which does not
 // depend on latitude. Crust type and plate number are those of the nearest
 // world sample.
-func (s *server) tile(z int, x, y uint64, n int, layer, class string) ([]byte, error) {
+func (s *server) tile(z int, x, y uint64, n int, layer, class string, depth float64) ([]byte, error) {
 	box := boxOf(z, x, y)
 	side := n + 1
 	count := side * side
@@ -230,7 +252,7 @@ func (s *server) tile(z int, x, y uint64, n int, layer, class string) ([]byte, e
 		for col := range side {
 			lon := box.lon0 + float64(col)*lonStep
 			p := direction(lat, lon)
-			query := fengine.Query{Point: fengine.Point{P: p}, SpacingKm: spacing}
+			query := fengine.Query{Point: fengine.Point{P: p, Depth: depth}, SpacingKm: spacing}
 			base, ok := layers.SmoothScalar(s.env, p, yaee.AttrElevation)
 			if !ok {
 				return nil, fmt.Errorf("world has no %s attribute", yaee.AttrElevation)

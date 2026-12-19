@@ -118,12 +118,14 @@ export function initUI({
 // set() changes the selection without firing onLayerChange, for callers that
 // already know the stack has the layer (the tuner's solo restore).
 export function initFeatureControls(layers, {
-  onLayerChange, onMixChange, onClassChange, initialLayer = "", initialMix
+  onLayerChange, onMixChange, onClassChange, onDepthChange, initialLayer = "", initialMix
 }) {
   const controls = document.getElementById("featureControls");
   const select = document.getElementById("featureLayer");
   const classSelect = document.getElementById("featureClass");
   const classLabel = document.getElementById("featureClassLabel");
+  const depth = document.getElementById("featureDepth");
+  const depthLabel = document.getElementById("featureDepthLabel");
   const mix = document.getElementById("featureMix");
   if (layers.length === 0) {
     controls.hidden = true;
@@ -137,6 +139,7 @@ export function initFeatureControls(layers, {
   }
   select.addEventListener("change", () => onLayerChange(select.value));
   classSelect.addEventListener("change", () => onClassChange(classSelect.value));
+  bindSlider(depth, onDepthChange, document.getElementById("featureDepthValue"));
   bindSlider(mix, onMixChange, document.getElementById("featureMixValue"), initialMix);
   function set(type) {
     // Only a layer in the stack can be selected; anything else is "none".
@@ -154,7 +157,7 @@ export function initFeatureControls(layers, {
       option.textContent = text;
       classSelect.append(option);
     }
-    classSelect.hidden = classLabel.hidden = list.length === 0;
+    classSelect.hidden = classLabel.hidden = depth.hidden = depthLabel.hidden = list.length === 0;
     classSelect.value = list.length ? "all" : "";
     return classSelect.value;
   }

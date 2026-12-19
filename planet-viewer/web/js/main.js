@@ -114,6 +114,7 @@ async function start() {
   let featureMix = saved.featureMix;
   let featureLayer = saved.featureLayer;
   let featureClass = "";
+  let featureDepth = 0;
 
   // ---- URL state ----------------------------------------------------------
   // Lightweight view state lives in the query string so a refresh or a shared
@@ -234,6 +235,11 @@ async function start() {
     onClassChange: value => {
       featureClass = value;
       manager.setClass(value);
+      requestDraw();
+    },
+    onDepthChange: value => {
+      featureDepth = value;
+      manager.setDepth(value);
       requestDraw();
     }
   });

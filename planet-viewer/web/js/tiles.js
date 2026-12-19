@@ -68,10 +68,11 @@ export function parseTileBuffer(buffer) {
   };
 }
 
-export async function fetchTile(baseUrl, z, x, y, n, layer, featureClass = "") {
+export async function fetchTile(baseUrl, z, x, y, n, layer, featureClass = "", depth = 0) {
   const mask = layer ? `&layer=${encodeURIComponent(layer)}` : "";
   const classes = featureClass ? `&class=${encodeURIComponent(featureClass)}` : "";
-  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}${mask}${classes}`);
+  const deep = depth ? `&depth=${encodeURIComponent(depth)}` : "";
+  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}${mask}${classes}${deep}`);
   if (!response.ok) throw new Error(`tile ${z}/${x}/${y}: HTTP ${response.status}`);
   return parseTileBuffer(await response.arrayBuffer());
 }
@@ -116,7 +117,7 @@ export function mockTile(z, x, y, n) {
 // replaced by a hole while its children load.
 export class TileManager {
   constructor(gl, program, {
-    meta, mock = false, baseUrl = TILE_BASE_URL, n, layer = "", featureClass = "",
+    meta, mock = false, baseUrl = TILE_BASE_URL, n, layer = "", featureClass = "", featureDepth = 0,
     maxCachedMeshes = MAX_CACHED_MESHES, onUpdate = () => {}
   }) {
     this.gl = gl;
@@ -127,6 +128,7 @@ export class TileManager {
     this.n = n;
     this.layer = layer;
     this.featureClass = featureClass;
+    this.featureDepth = featureDepth;
     this.maxCachedMeshes = maxCachedMeshes;
     this.onUpdate = onUpdate;
     this.nodes = new Map();
@@ -183,7 +185,7 @@ export class TileManager {
       const generation = this.generation;
       const load = this.mock
         ? Promise.resolve(mockTile(node.z, node.x, node.y, this.n))
-        : fetchTile(this.baseUrl, node.z, node.x, node.y, this.n, this.layer, this.featureClass);
+        : fetchTile(this.baseUrl, node.z, node.x, node.y, this.n, this.layer, this.featureClass, this.featureDepth);
       load
         .then(tile => {
           // A load that started before a stack change is stale: drop it and
@@ -240,6 +242,14 @@ export class TileManager {
   setClass(featureClass) {
     if (featureClass === this.featureClass) return;
     this.featureClass = featureClass;
+    this.invalidate();
+  }
+
+  // setDepth changes the depth an oracle class is read at, dropping the
+  // cached meshes when it changes.
+  setDepth(featureDepth) {
+    if (featureDepth === this.featureDepth) return;
+    this.featureDepth = featureDepth;
     this.invalidate();
   }
 

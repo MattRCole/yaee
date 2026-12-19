@@ -46,7 +46,7 @@ func TestClassesEndpoint(t *testing.T) {
 func TestPackedClassTile(t *testing.T) {
 	s := oreServer(t)
 	const n = 8
-	data, err := s.tile(1, 0, 0, n, "ore_system", "all")
+	data, err := s.tile(1, 0, 0, n, "ore_system", "all", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestPackedClassTile(t *testing.T) {
 
 	// A single class carries its intensity alone, so the byte is 0..255 of
 	// that class's potential.
-	single, err := s.tile(1, 0, 0, n, "ore_system", "epithermal_vein")
+	single, err := s.tile(1, 0, 0, n, "ore_system", "epithermal_vein", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,10 +79,10 @@ func TestPackedClassTile(t *testing.T) {
 		t.Fatal("epithermal_vein has no intensity at the surface")
 	}
 
-	if _, err := s.tile(1, 0, 0, n, "ore_system", "no_such_class"); err == nil {
+	if _, err := s.tile(1, 0, 0, n, "ore_system", "no_such_class", 0); err == nil {
 		t.Fatal("an unknown class was accepted")
 	}
-	if _, err := s.tile(1, 0, 0, n, "ocean_ridge", "all"); err == nil {
+	if _, err := s.tile(1, 0, 0, n, "ocean_ridge", "all", 0); err == nil {
 		t.Fatal("a class was accepted for a classless layer")
 	}
 }
@@ -92,7 +92,7 @@ func TestPackedClassTile(t *testing.T) {
 func TestPackedClassDecodes(t *testing.T) {
 	s := oreServer(t)
 	const n = 4
-	data, err := s.tile(1, 0, 0, n, "ore_system", "all")
+	data, err := s.tile(1, 0, 0, n, "ore_system", "all", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
