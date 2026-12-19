@@ -290,9 +290,10 @@ command, and refreshing them after a stack change without a server restart.
 
 ### 6. Presets
 
-Deferred until the detail pass has settled the layers. Named tuned stacks for
-the fantasy settings the user asks for, each checked through the review page.
-A preset is a stack file plus a short description of what it is for.
+Done: the preset format (`name`, `description`, `layers`) and the
+`fengine preset` command exist; `-preset` reads one wherever `-stack` is
+accepted. Left: curating and reviewing the named stacks for the fantasy
+settings.
 
 ### 7. Later, optional
 

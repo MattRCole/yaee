@@ -74,6 +74,7 @@ go run ./cmd/fengine layers
 go run ./cmd/fengine eval -in ../tmp/world.yaee -lat 10 -lon 20 [-spacing 100]
 go run ./cmd/fengine render -in ../tmp/world.yaee -out ../tmp/features.png
 go run ./cmd/fengine stats -in ../tmp/world.yaee
+go run ./cmd/fengine preset -in ../tmp/world.yaee -name demo -description "demo stack" -out ../tmp/demo.preset.json
 go run ./cmd/fengine review -in ../tmp/world.yaee -out ../tmp/review.html
 ```
 
@@ -94,6 +95,8 @@ a reference term, with its parameter table and stats.
 
 A stack is a JSON array of layers. `-stack` reads one; `-param`,
 `-weight`, and `-disable` change it on the command line.
+A preset is a named, described stack: `-preset` reads one, and
+`fengine preset` writes one.
 
 ```json
 [
