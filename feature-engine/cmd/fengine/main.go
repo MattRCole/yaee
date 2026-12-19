@@ -9,15 +9,16 @@
 //	fengine render -in world.yaee -out features.png [-split]
 //	fengine stats -in world.yaee
 //	fengine diff -in world.yaee -a stack-a.json -b stack-b.json -out diff.png
+//	fengine preset -in world.yaee -name NAME [-description TEXT] -out preset.json
 //	fengine pack -in world.yaee -out artifact.yaee [-store]
 //	fengine mesh [-in artifact.yaee] [-lat0 -90 -lon0 -180 -lat1 90 -lon1 180] [-step 1] [-lod 0] [-format csv|obj] [-out file]
 //	fengine oracle -in world.yaee -lat 10 -lon 20 [-depth 0] [-depth-to 10 -step 2] [-spacing 0] [-class name]
 //	fengine regions -in world.yaee -class karst [-threshold 0.5] [-spacing 0] [-depth 0]
 //	fengine potentials -in world.yaee [-spacing 0] [-threshold 0.5] [-depths 0,2,5] [-out file]
 //
-// Every command that builds a stack accepts -stack, -param, -weight, and
-// -disable. mesh and pack accept them too; mesh uses the artifact's stack
-// when -stack is empty.
+// Every command that builds a stack accepts -stack or -preset, and -param,
+// -weight, and -disable. mesh and pack accept them too; mesh uses the
+// artifact's stack when neither -stack nor -preset is given.
 package main
 
 import (
@@ -48,6 +49,8 @@ func main() {
 		statsCommand(os.Args[2:])
 	case "diff":
 		diffCommand(os.Args[2:])
+	case "preset":
+		presetCommand(os.Args[2:])
 	case "pack":
 		packCommand(os.Args[2:])
 	case "mesh":
@@ -78,6 +81,7 @@ Usage:
   fengine render -in world.yaee -out features.png [-split]
   fengine stats -in world.yaee
   fengine diff -in world.yaee -a stack-a.json -b stack-b.json -out diff.png
+  fengine preset -in world.yaee -name NAME [-description TEXT] -out preset.json
   fengine review -in world.yaee -out review.html
   fengine pack -in world.yaee -out artifact.yaee [-store]
   fengine mesh [-in artifact.yaee] [-lat0 -90 -lon0 -180 -lat1 90 -lon1 180] [-step 1] [-lod 0] [-format csv|obj] [-out file]
@@ -89,8 +93,9 @@ layers lists the registered feature types. eval prints the composed height
 modifier at one latitude and longitude as JSON. render draws the modifier as an
 equirectangular image: warm colours raise, cool colours lower. With -split it
 also writes one image per layer. stats prints per-layer coverage and strength.
-diff draws the change from stack A to stack B. review writes a self-contained
-HTML page with context maps, intensity sweeps, globe views, and stats.
+diff draws the change from stack A to stack B. preset writes the effective
+stack as a named, described preset. review writes a self-contained HTML page
+with context maps, intensity sweeps, globe views, and stats.
 pack writes one artifact: a world datafile and a layer stack, the world
 gzipped unless -store. mesh samples a latitude/longitude box of that artifact
 and writes the surface as csv vertices or an obj mesh; with no -in it uses the
@@ -100,9 +105,16 @@ connected regions of one potential class above a threshold.
 
 Every command that builds a stack accepts:
   -stack file.json    layer stack to use instead of the built-in default
+  -preset file.json   named preset whose layers replace -stack; -stack and
+                      -preset cannot both be given
   -param type.name=v  set one layer parameter (repeatable)
   -weight type=v      set one layer weight (repeatable)
   -disable type       leave one layer out (repeatable)
+
+A preset is one JSON object:
+  {"name": "...", "description": "...", "layers": [ ...Layer objects... ]}
+"layers" is the same array a -stack file holds. "name" and "description" are
+metadata for people: they do not affect generation.
 `)
 }
 

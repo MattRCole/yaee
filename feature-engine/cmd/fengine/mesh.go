@@ -70,7 +70,7 @@ func meshCommand(args []string) {
 		fail(err)
 	}
 	env := loadEnv(w)
-	layers, err := readStack(stack.path)
+	layers, err := stack.read()
 	if err != nil {
 		fail(err)
 	}

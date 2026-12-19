@@ -49,6 +49,7 @@ func defaultStack(w *yaee.World) []fengine.Layer {
 // stackFlags are the flags every command accepts to choose and tune a stack.
 type stackFlags struct {
 	path    string
+	preset  string
 	params  multiFlag
 	weights multiFlag
 	disable multiFlag
@@ -56,6 +57,7 @@ type stackFlags struct {
 
 func (s *stackFlags) add(fs *flag.FlagSet) {
 	fs.StringVar(&s.path, "stack", "", "JSON file of the layer stack; the built-in default when empty")
+	fs.StringVar(&s.preset, "preset", "", "JSON file of a named preset; its layers replace -stack")
 	fs.Var(&s.params, "param", "override a layer parameter as type.name=value (repeatable)")
 	fs.Var(&s.weights, "weight", "override a layer weight as type=value (repeatable)")
 	fs.Var(&s.disable, "disable", "leave a layer type out (repeatable)")
@@ -81,9 +83,25 @@ func readStack(path string) ([]fengine.Layer, error) {
 	return layers, nil
 }
 
+// read returns the layers of -stack or -preset, or nil when neither is given,
+// so a caller can supply its own default. Giving both flags is an error.
+func (s *stackFlags) read() ([]fengine.Layer, error) {
+	if s.path != "" && s.preset != "" {
+		return nil, fmt.Errorf("-stack and -preset cannot both be given")
+	}
+	if s.preset != "" {
+		p, err := readPreset(s.preset)
+		if err != nil {
+			return nil, err
+		}
+		return p.Layers, nil
+	}
+	return readStack(s.path)
+}
+
 // layers reads the stack and applies the overrides.
 func (s *stackFlags) layers(w *yaee.World) ([]fengine.Layer, error) {
-	layers, err := readStack(s.path)
+	layers, err := s.read()
 	if err != nil {
 		return nil, err
 	}
