@@ -166,6 +166,11 @@ func (s *server) ensureLayerFacts(at int) error {
 			}
 		}
 		if len(members) < minFactCells {
+			// A dropped region must not keep the placeholder id: a later
+			// lookup in one of its cells would read another region's fact.
+			for _, j := range members {
+				region[j] = -1
+			}
 			continue
 		}
 		var sum [3]float64

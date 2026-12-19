@@ -147,6 +147,49 @@ func TestFactsUseRasterRegions(t *testing.T) {
 	}
 }
 
+// tinyFeature acts in a small cap around one direction, to test region
+// bookkeeping with a region too small to record.
+type tinyFeature struct{ centre [3]float64 }
+
+func (f tinyFeature) Name() string { return "test_tiny" }
+
+func (f tinyFeature) Eval(q fengine.Query, _ *fengine.Env) fengine.Modifier {
+	if angleBetween(q.P, f.centre) < 0.1 {
+		return fengine.Modifier{DZ: 1, Influence: 1}
+	}
+	return fengine.Modifier{}
+}
+
+func (f tinyFeature) ScaleKm() float64 { return 1 }
+
+func (f tinyFeature) Bounds() fengine.Cap {
+	return fengine.Cap{Center: f.centre, Radius: 0.2}
+}
+
+func init() {
+	fengine.Register("test_tiny", func(env *fengine.Env, _ uint64, _ fengine.Params) (fengine.Feature, error) {
+		// Centred on one raster cell, so exactly one cell is above the cutoff.
+		raster := fengine.NewRaster(env.MeanSpacingKm(), env.Radius())
+		lat, lon := raster.Centre(0)
+		return tinyFeature{centre: direction(lat, lon)}, nil
+	})
+}
+
+// TestDroppedRegionsKeepNoCellID: a region too small to record must leave its
+// cells at -1, or a later lookup there reads another region's fact.
+func TestDroppedRegionsKeepNoCellID(t *testing.T) {
+	s := testServerWith(t, []fengine.Layer{{Type: "test_tiny", Enabled: true, Seed: 1}})
+	ensureAllFacts(t, s)
+	if len(s.facts) != 0 {
+		t.Fatalf("a one-cell region became %d facts", len(s.facts))
+	}
+	for cell, id := range s.regionMaps[0] {
+		if id != -1 {
+			t.Fatalf("cell %d kept region id %d after its region was dropped", cell, id)
+		}
+	}
+}
+
 func TestFactsErrors(t *testing.T) {
 	s := testServer(t)
 	for _, target := range []string{
