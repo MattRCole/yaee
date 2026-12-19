@@ -2,9 +2,10 @@
 // quadtree. The tile scheme is PROTOCOL.md's: level z has 2^z rows and
 // 2^(z+1) columns, so a tile splits into 2x2 children.
 import { angleBetween, length3, normalize, radians, unitAt } from "./math.js";
-import { createTileMesh, deleteTileMesh } from "./buffers.js";
+import { createTileMesh, deleteTileMesh, updateTileMask } from "./buffers.js";
 
 export const TILE_BASE_URL = "/tile";
+export const MASK_BASE_URL = "/mask";
 
 // Refine a visible tile while one of its cells projects to more than this
 // many CSS pixels. Scaling by the tile's cells per side keeps the chosen level
@@ -77,6 +78,55 @@ export async function fetchTile(baseUrl, z, x, y, n, layer, featureClass = "", d
   return parseTileBuffer(await response.arrayBuffer());
 }
 
+// Parse the little-endian PMKS payload (PROTOCOL.md, "Mask-only requests").
+export function parseMaskBuffer(buffer) {
+  const view = new DataView(buffer);
+  if (buffer.byteLength < 36) throw new Error("mask is shorter than its header");
+  const magic = String.fromCharCode(
+    view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3)
+  );
+  if (magic !== "PMKS") throw new Error(`bad mask magic ${JSON.stringify(magic)}`);
+  const version = view.getUint16(4, true);
+  if (version !== 1) throw new Error(`unsupported mask format version ${version}`);
+  const z = view.getUint16(6, true);
+  const x = view.getUint32(8, true);
+  const y = view.getUint32(12, true);
+  const n = view.getUint32(16, true);
+  const count = (n + 1) * (n + 1);
+  if (buffer.byteLength < 36 + count) {
+    throw new Error(`mask ${z}/${x}/${y} is truncated`);
+  }
+  return {
+    z, x, y, n,
+    lat0: view.getFloat32(20, true),
+    lon0: view.getFloat32(24, true),
+    lat1: view.getFloat32(28, true),
+    lon1: view.getFloat32(32, true),
+    mask: new Uint8Array(buffer, 36, count)
+  };
+}
+
+// Fetch only the mask block: what a colour-layer, class, or depth change
+// needs, without the server resampling the surface.
+export async function fetchMask(baseUrl, z, x, y, n, layer, featureClass = "", depth = 0) {
+  const classes = featureClass ? `&class=${encodeURIComponent(featureClass)}` : "";
+  const deep = depth ? `&depth=${encodeURIComponent(depth)}` : "";
+  const response = await fetch(
+    `${baseUrl}/${z}/${x}/${y}?n=${n}&layer=${encodeURIComponent(layer)}${classes}${deep}`
+  );
+  if (!response.ok) throw new Error(`mask ${z}/${x}/${y}: HTTP ${response.status}`);
+  return parseMaskBuffer(await response.arrayBuffer());
+}
+
+// A stale tile refreshes just its mask when the mask is all that a change
+// affects: the layer, class, and depth feed only the mask block, while the
+// heights, crust type, and plate number are unchanged. Without a layer there
+// is no mask to ask for (the endpoint requires one), and mock mode has no
+// server, so both fall back to fetching the whole tile.
+export function canRefreshMask(node, { mock, layer }) {
+  return !mock && Boolean(layer) && node.stale && Boolean(node.mesh?.maskBuffer);
+}
+
 // Deterministic synthetic height in km: a fixed sum of sinusoids of the unit
 // direction, so two tiles sharing a border get identical values there. The
 // final shaping gives roughly half ocean, land rising to about 3 km.
@@ -117,7 +167,8 @@ export function mockTile(z, x, y, n) {
 // replaced by a hole while its children load.
 export class TileManager {
   constructor(gl, program, {
-    meta, mock = false, baseUrl = TILE_BASE_URL, n, layer = "", featureClass = "", featureDepth = 0,
+    meta, mock = false, baseUrl = TILE_BASE_URL, maskBaseUrl = MASK_BASE_URL,
+    n, layer = "", featureClass = "", featureDepth = 0,
     maxCachedMeshes = MAX_CACHED_MESHES, onUpdate = () => {}
   }) {
     this.gl = gl;
@@ -125,6 +176,7 @@ export class TileManager {
     this.meta = meta;
     this.mock = mock;
     this.baseUrl = baseUrl;
+    this.maskBaseUrl = maskBaseUrl;
     this.n = n;
     this.layer = layer;
     this.featureClass = featureClass;
@@ -183,14 +235,41 @@ export class TileManager {
       node.loading = true;
       this.pendingCount++;
       const generation = this.generation;
-      const load = this.mock
-        ? Promise.resolve(mockTile(node.z, node.x, node.y, this.n))
-        : fetchTile(this.baseUrl, node.z, node.x, node.y, this.n, this.layer, this.featureClass, this.featureDepth);
+      let load;
+      if (this.mock) {
+        load = Promise.resolve({ tile: mockTile(node.z, node.x, node.y, this.n) });
+      } else if (canRefreshMask(node, this)) {
+        load = fetchMask(
+          this.maskBaseUrl, node.z, node.x, node.y, this.n,
+          this.layer, this.featureClass, this.featureDepth
+        ).then(mask => ({ mask }));
+      } else {
+        load = fetchTile(
+          this.baseUrl, node.z, node.x, node.y, this.n,
+          this.layer, this.featureClass, this.featureDepth
+        ).then(tile => ({ tile }));
+      }
       load
-        .then(tile => {
+        .then(({ tile, mask }) => {
           // A load that started before a stack change is stale: drop it and
           // let the next update request the tile again.
           if (generation !== this.generation) return;
+          if (mask) {
+            // The mesh can be evicted while the mask is in flight.
+            if (!node.mesh?.maskBuffer) return;
+            // Uploading a grid other than the mesh's would leave the vertex
+            // attribute reading past the buffer.
+            if (mask.z !== node.z || mask.x !== node.x ||
+                mask.y !== node.y || mask.n !== this.n) {
+              throw new Error(
+                `mask ${mask.z}/${mask.x}/${mask.y} n=${mask.n}, ` +
+                `want ${node.z}/${node.x}/${node.y} n=${this.n}`
+              );
+            }
+            updateTileMask(this.gl, node.mesh, mask.mask);
+            node.stale = false;
+            return;
+          }
           if (node.mesh) {
             deleteTileMesh(this.gl, node.mesh);
             this.meshCount--;
@@ -234,24 +313,24 @@ export class TileManager {
     return node.angularRadius * viewportHeight / (distance * Math.tan(FOV_Y / 2));
   }
 
-  // setLayer changes which layer's mask the tiles carry, dropping the cached
-  // meshes when it changes.
+  // setLayer changes which layer's mask the tiles carry, refreshing the
+  // cached masks in place when it changes.
   setLayer(layer) {
     if (layer === this.layer) return;
     this.layer = layer;
     this.invalidate();
   }
 
-  // setClass changes which oracle class the mask carries, dropping the cached
-  // meshes when it changes.
+  // setClass changes which oracle class the mask carries, refreshing the
+  // cached masks in place when it changes.
   setClass(featureClass) {
     if (featureClass === this.featureClass) return;
     this.featureClass = featureClass;
     this.invalidate();
   }
 
-  // setDepth changes the depth an oracle class is read at, dropping the
-  // cached meshes when it changes.
+  // setDepth changes the depth an oracle class is read at, refreshing the
+  // cached masks in place when it changes.
   setDepth(featureDepth) {
     if (featureDepth === this.featureDepth) return;
     this.featureDepth = featureDepth;

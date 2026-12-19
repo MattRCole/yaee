@@ -2,19 +2,23 @@
 // Run with: node --test web/test/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TileManager, parseTileBuffer } from "../js/tiles.js";
+import {
+  TileManager, canRefreshMask, parseMaskBuffer, parseTileBuffer
+} from "../js/tiles.js";
 
-// stubGL stands in for WebGL2 and counts VAOs, one per loaded tile, and the
-// VAOs deleted.
+// stubGL stands in for WebGL2 and counts VAOs, one per loaded tile, the VAOs
+// deleted, and the mask uploads (bufferData with DYNAMIC_DRAW).
 function stubGL() {
-  const counters = { meshes: 0, deleted: 0 };
+  const counters = { meshes: 0, deleted: 0, masks: [] };
   const gl = {
-    ARRAY_BUFFER: 1, ELEMENT_ARRAY_BUFFER: 2, STATIC_DRAW: 3, FLOAT: 4,
+    ARRAY_BUFFER: 1, ELEMENT_ARRAY_BUFFER: 2, STATIC_DRAW: 3, DYNAMIC_DRAW: 4, FLOAT: 5,
     createVertexArray() { counters.meshes++; return {}; },
     bindVertexArray() {},
     createBuffer() { return {}; },
     bindBuffer() {},
-    bufferData() {},
+    bufferData(target, data, usage) {
+      if (usage === gl.DYNAMIC_DRAW) counters.masks.push(new Uint8Array(data));
+    },
     getAttribLocation() { return -1; },
     enableVertexAttribArray() {},
     vertexAttribPointer() {},
@@ -90,6 +94,25 @@ function tileBuffer(version, n, mask, crust = 0, plate = 0) {
   return buffer;
 }
 
+// maskBuffer builds a minimal PMKS payload: the header for tile (z, x, y) at
+// n cells per side, then the mask bytes all set to fill.
+function maskBuffer(n, fill, { z = 1, x = 0, y = 0, version = 1, magic = "PMKS" } = {}) {
+  const count = (n + 1) * (n + 1);
+  const buffer = new ArrayBuffer(36 + count);
+  const view = new DataView(buffer);
+  [...magic].forEach((ch, i) => view.setUint8(i, ch.charCodeAt(0)));
+  view.setUint16(4, version, true);
+  view.setUint16(6, z, true);
+  view.setUint32(8, x, true);
+  view.setUint32(12, y, true);
+  view.setUint32(16, n, true);
+  [[20, -90], [24, -180], [28, 90], [32, 180]].forEach(
+    ([offset, value]) => view.setFloat32(offset, value, true)
+  );
+  new Uint8Array(buffer, 36, count).fill(fill);
+  return buffer;
+}
+
 test("parseTileBuffer reads the version 2 feature mask", () => {
   const tile = parseTileBuffer(tileBuffer(2, 2, 7));
   assert.equal(tile.mask.length, 9);
@@ -139,4 +162,90 @@ test("invalidate keeps the old meshes until the tiles are fetched again", async 
   }
   assert.ok(counters.meshes > loaded, "the tiles were not fetched again");
   assert.ok(counters.deleted > 0, "the stale meshes were never replaced");
+});
+
+test("parseMaskBuffer reads the mask header and bytes", () => {
+  const mask = parseMaskBuffer(maskBuffer(2, 9, { z: 3, x: 5, y: 1 }));
+  assert.equal(mask.z, 3);
+  assert.equal(mask.x, 5);
+  assert.equal(mask.y, 1);
+  assert.equal(mask.n, 2);
+  assert.deepEqual([mask.lat0, mask.lon0, mask.lat1, mask.lon1], [-90, -180, 90, 180]);
+  assert.equal(mask.mask.length, 9);
+  assert.equal(mask.mask[0], 9);
+});
+
+test("a truncated mask is rejected", () => {
+  const full = maskBuffer(2, 9);
+  assert.throws(() => parseMaskBuffer(full.slice(0, full.byteLength - 1)), /truncated/);
+});
+
+test("a mask with the wrong magic is rejected", () => {
+  assert.throws(() => parseMaskBuffer(maskBuffer(2, 9, { magic: "PTIL" })), /magic/);
+});
+
+test("a mask with an unsupported version is rejected", () => {
+  assert.throws(() => parseMaskBuffer(maskBuffer(2, 9, { version: 2 })), /version/);
+});
+
+test("only a stale tile with a mask buffer refreshes just the mask", () => {
+  const mesh = { maskBuffer: {} };
+  const refresh = { mock: false, layer: "ore_system" };
+  assert.equal(canRefreshMask({ stale: true, mesh }, refresh), true);
+  assert.equal(canRefreshMask({ stale: false, mesh }, refresh), false, "a fresh tile is not refetched");
+  assert.equal(canRefreshMask({ stale: true, mesh: null }, refresh), false, "no mesh, no in-place update");
+  assert.equal(
+    canRefreshMask({ stale: true, mesh: { maskBuffer: null } }, refresh), false,
+    "a tile without a mask buffer needs the whole tile"
+  );
+  assert.equal(
+    canRefreshMask({ stale: true, mesh }, { mock: true, layer: "ore_system" }), false,
+    "mock mode has no mask endpoint"
+  );
+  assert.equal(
+    canRefreshMask({ stale: true, mesh }, { mock: false, layer: "" }), false,
+    "the mask endpoint requires a layer"
+  );
+});
+
+test("a colour change updates the mask buffer instead of the mesh", async () => {
+  const { gl, counters } = stubGL();
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    const [path, query] = String(url).split("?");
+    requests.push(path);
+    const params = new URLSearchParams(query);
+    const n = Number(params.get("n"));
+    const [z, x, y] = path.split("/").slice(2).map(Number);
+    const body = path.startsWith("/mask/")
+      ? maskBuffer(n, 9, { z, x, y })
+      : tileBuffer(2, n, 7);
+    return { ok: true, arrayBuffer: async () => body };
+  };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  try {
+    const manager = new TileManager(gl, {}, {
+      meta: { ...meta, max_level: 3 }, mock: false, n: 4, maxCachedMeshes: 400
+    });
+    for (let frame = 0; frame < 50; frame++) {
+      manager.update(orbit);
+      await tick();
+    }
+    const loaded = counters.meshes;
+    assert.ok(loaded > 0, "nothing was loaded before the colour change");
+    manager.setLayer("ore_system");
+    for (let frame = 0; frame < 50; frame++) {
+      manager.update(orbit);
+      await tick();
+    }
+    assert.ok(requests.some(path => path.startsWith("/mask/")), "no mask was requested");
+    assert.equal(counters.meshes, loaded, "a mask refresh created a mesh");
+    assert.equal(counters.deleted, 0, "a mask refresh deleted the old mesh");
+    assert.ok(counters.masks.length > 0, "no mask was uploaded");
+    assert.equal(counters.masks[0][0], 9);
+    assert.ok(!manager.busy(), "the refresh never finished");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

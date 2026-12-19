@@ -101,7 +101,8 @@ export function createTileMesh(gl, program, tile) {
     floatAttribute(gl, program, "aUnit", unit, 3),
     floatAttribute(gl, program, "aHeight", tile.heights, 1)
   ];
-  if (tile.mask) buffers.push(byteAttribute(gl, program, "aMask", tile.mask));
+  const maskBuffer = tile.mask ? byteAttribute(gl, program, "aMask", tile.mask) : null;
+  if (maskBuffer) buffers.push(maskBuffer);
   if (tile.crust) buffers.push(byteAttribute(gl, program, "aCrust", tile.crust));
   if (tile.plate) buffers.push(ushortAttribute(gl, program, "aPlate", tile.plate));
   const indexBuffer = gl.createBuffer();
@@ -110,7 +111,18 @@ export function createTileMesh(gl, program, tile) {
   buffers.push(indexBuffer);
   gl.bindVertexArray(null);
 
-  return { vao, buffers, indexCount: indices.length, vertexCount: count };
+  // maskBuffer is returned separately from buffers so a mask-only refresh can
+  // re-upload into it; the VAO already points at it, and the vertex count does
+  // not change, so nothing else of the mesh has to be touched.
+  return { vao, buffers, maskBuffer, indexCount: indices.length, vertexCount: count };
+}
+
+// updateTileMask replaces the bytes of a mesh's mask buffer in place. The
+// buffer object and the VAO's attribute pointer stay the same, so the next
+// draw uses the new mask without rebinding anything.
+export function updateTileMask(gl, mesh, mask) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.maskBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, mask, gl.DYNAMIC_DRAW);
 }
 
 export function deleteTileMesh(gl, mesh) {
