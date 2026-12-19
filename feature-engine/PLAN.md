@@ -301,6 +301,10 @@ settings.
 
 ### 7. Later, optional
 
+- The remaining findings of the 2026-12-19 review are deferred; see
+  [docs/review-2026-12-19.md](docs/review-2026-12-19.md). Revisit one when its
+  file is next touched; noise normalization needs a versioning decision first.
+
 - Erosion as a pack-time stage, storing a baked residual layer.
 - Ore and cave information, separate from the height field: ore distribution
   and cave presence as records, not geometry. Shape and storage are open; see
