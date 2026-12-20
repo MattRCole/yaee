@@ -69,6 +69,23 @@ func (f *smoothFit) prepare(p [3]float64, h float64, tree *pointTree) {
 
 // value returns the fitted field at the prepared point.
 func (f *smoothFit) value(field []float64) float64 {
+	// A constant neighborhood has a constant answer. On a tiny world the
+	// normal equations can be so ill-conditioned that rounding turns a field
+	// that is 1 everywhere into 0; returning the value directly avoids the
+	// solve and is what the fit means.
+	if len(f.index) > 0 {
+		first := field[f.index[0]]
+		constant := true
+		for _, i := range f.index[1:] {
+			if field[i] != first {
+				constant = false
+				break
+			}
+		}
+		if constant {
+			return first
+		}
+	}
 	if !f.ok {
 		// Too few independent samples: fall back to a weighted average.
 		var sum, total float64
