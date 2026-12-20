@@ -147,8 +147,8 @@ func (f *fissureVolcanism) Name() string { return FissureVolcanism }
 // Eval interpolates the rampart and swell fields at p and raises them,
 // roughened by band-limited noise. It never lowers the surface.
 func (f *fissureVolcanism) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	ridge := max(0, SmoothField(env, p.P, f.ridge))
-	rise := max(0, SmoothField(env, p.P, f.rise))
+	ridge := min(1, max(0, SmoothField(env, p.P, f.ridge)))
+	rise := min(1, max(0, SmoothField(env, p.P, f.rise)))
 	if !(ridge > negligible) && !(rise > negligible) {
 		return fengine.Modifier{}
 	}

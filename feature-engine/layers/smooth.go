@@ -29,6 +29,7 @@ type smoothFit struct {
 	index    []int32
 	weight   []float64
 	basis    [][6]float64
+	scale    [6]float64
 	lu       [6][6]float64
 	pivots   [6]int
 	ok       bool
@@ -64,7 +65,7 @@ func (f *smoothFit) prepare(p [3]float64, h float64, tree *pointTree) {
 			}
 		}
 	}
-	f.lu, f.pivots, f.ok = factor6(ata)
+	f.lu, f.pivots, f.ok = factor6(equilibrate(ata, &f.scale))
 }
 
 // value returns the fitted field at the prepared point.
@@ -107,8 +108,32 @@ func (f *smoothFit) value(field []float64) float64 {
 			atb[r] += w * basis[r] * value
 		}
 	}
+	for r := range 6 {
+		atb[r] *= f.scale[r]
+	}
 	coef := solve6(f.lu, f.pivots, atb)
-	return coef[0]
+	return f.scale[0] * coef[0]
+}
+
+// equilibrate scales a symmetric matrix to a unit diagonal and records the
+// scaling, so a rank test on the result is about collinearity rather than
+// columns in different units. A zero diagonal column gets a zero scale, which
+// leaves the matrix singular and the fit falls back.
+func equilibrate(a [6][6]float64, scale *[6]float64) [6][6]float64 {
+	for r := range 6 {
+		if a[r][r] > 0 {
+			scale[r] = 1 / math.Sqrt(a[r][r])
+		} else {
+			scale[r] = 0
+		}
+	}
+	var scaled [6][6]float64
+	for r := range 6 {
+		for c := range 6 {
+			scaled[r][c] = scale[r] * a[r][c] * scale[c]
+		}
+	}
+	return scaled
 }
 
 // sampleTreeContext returns a kd-tree over the sample positions, shared
@@ -169,9 +194,20 @@ func tangentBasis(p [3]float64) (e1, e2 [3]float64) {
 }
 
 // factor6 returns the LU decomposition and pivot rows of a. ok is false when
-// a is singular.
+// a is singular, judged against the matrix's own scale: an absolute threshold
+// would accept a system whose pivots are 1e-10 of its largest entry, whose
+// solution is then rounding noise.
 func factor6(a [6][6]float64) (lu [6][6]float64, pivots [6]int, ok bool) {
 	lu = a
+	scale := 0.0
+	for r := range 6 {
+		for c := range 6 {
+			scale = max(scale, math.Abs(a[r][c]))
+		}
+	}
+	if !(scale > 0) {
+		return [6][6]float64{}, [6]int{}, false
+	}
 	for col := range 6 {
 		pivot := col
 		for row := col + 1; row < 6; row++ {
@@ -179,7 +215,7 @@ func factor6(a [6][6]float64) (lu [6][6]float64, pivots [6]int, ok bool) {
 				pivot = row
 			}
 		}
-		if math.Abs(lu[pivot][col]) < 1e-12 {
+		if math.Abs(lu[pivot][col]) < 1e-10*scale {
 			return [6][6]float64{}, [6]int{}, false
 		}
 		pivots[col] = pivot
