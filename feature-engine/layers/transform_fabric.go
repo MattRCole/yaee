@@ -136,7 +136,7 @@ func (t *transformFabric) Name() string { return TransformFabric }
 
 // Eval interpolates the fabric and trough at p and roughens the fabric.
 func (t *transformFabric) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	influence := max(0, SmoothField(env, p.P, t.influence))
+	influence := min(1, max(0, SmoothField(env, p.P, t.influence)))
 	if !(influence > negligible) {
 		return fengine.Modifier{}
 	}

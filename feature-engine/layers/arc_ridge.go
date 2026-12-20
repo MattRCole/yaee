@@ -127,7 +127,7 @@ func (a *arcRidge) Name() string { return ArcRidge }
 // Eval interpolates the ridge, roughens its height, and adds small summits.
 // The summit field is banded to the query spacing before it is added.
 func (a *arcRidge) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	mask := max(0, SmoothField(env, p.P, a.ridge))
+	mask := min(1, max(0, SmoothField(env, p.P, a.ridge)))
 	if !(mask > negligible) {
 		return fengine.Modifier{}
 	}

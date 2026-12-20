@@ -85,7 +85,7 @@ func (t *trench) Name() string { return Trench }
 
 // Eval interpolates the trough and roughens its depth. It never raises.
 func (t *trench) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	mask := max(0, SmoothField(env, p.P, t.mask))
+	mask := min(1, max(0, SmoothField(env, p.P, t.mask)))
 	if !(mask > negligible) {
 		return fengine.Modifier{}
 	}

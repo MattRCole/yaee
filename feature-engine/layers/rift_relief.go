@@ -127,8 +127,8 @@ func (r *riftRelief) Name() string { return RiftRelief }
 
 // Eval interpolates the trough and shoulder profiles at p and combines them.
 func (r *riftRelief) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	valley := max(0, SmoothField(env, p.P, r.valley))
-	shoulder := max(0, SmoothField(env, p.P, r.shoulder))
+	valley := min(1, max(0, SmoothField(env, p.P, r.valley)))
+	shoulder := min(1, max(0, SmoothField(env, p.P, r.shoulder)))
 	if !(valley > negligible) && !(shoulder > negligible) {
 		return fengine.Modifier{}
 	}

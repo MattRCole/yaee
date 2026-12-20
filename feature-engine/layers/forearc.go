@@ -105,8 +105,8 @@ func (f *forearc) Name() string { return Forearc }
 
 // Eval interpolates both profiles and roughens the relief.
 func (f *forearc) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	high := max(0, SmoothField(env, p.P, f.high))
-	basin := max(0, SmoothField(env, p.P, f.basin))
+	high := min(1, max(0, SmoothField(env, p.P, f.high)))
+	basin := min(1, max(0, SmoothField(env, p.P, f.basin)))
 	if !(high > negligible) && !(basin > negligible) {
 		return fengine.Modifier{}
 	}

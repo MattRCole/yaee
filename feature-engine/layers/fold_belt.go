@@ -323,7 +323,7 @@ func (b *foldBelt) Name() string { return FoldBelt }
 // train and the crack network. It is a surface feature and ignores p.Depth.
 func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	corners, weights := env.SampleWeights(p.P)
-	belt := max(0, SmoothField(env, p.P, b.belt))
+	belt := min(1, max(0, SmoothField(env, p.P, b.belt)))
 	if !(belt > negligible) {
 		return fengine.Modifier{}
 	}
