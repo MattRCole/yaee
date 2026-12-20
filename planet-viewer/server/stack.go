@@ -90,6 +90,22 @@ func (s *server) featureOf(layer fengine.Layer) (fengine.Feature, error) {
 	return feature, nil
 }
 
+// pruneFeatures drops cached features that no layer of the new stack uses, so
+// tuning a parameter does not keep every value dragged through alive.
+func (s *server) pruneFeatures(layers []fengine.Layer) {
+	keep := make(map[string]bool, len(layers))
+	for _, layer := range layers {
+		keep[geometryKey(layer)] = true
+	}
+	s.features.mu.Lock()
+	defer s.features.mu.Unlock()
+	for key := range s.features.byKey {
+		if !keep[key] {
+			delete(s.features.byKey, key)
+		}
+	}
+}
+
 // rebuildStack returns a composer for layers, reusing every feature already
 // constructed for the same geometry. A weight, mode, or enabled change costs
 // nothing to construct; only a layer never seen before is built.
@@ -139,6 +155,7 @@ func (s *server) handleStack(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.snapshot.Store(&stackSnapshot{layers: layers, composer: composer})
+		s.pruneFeatures(layers)
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(layers); err != nil {
 			log.Printf("stack: %v", err)

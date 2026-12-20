@@ -2,6 +2,7 @@
 
 export const STACK_BASE_URL = "/stack";
 export const CLASSES_BASE_URL = "/classes";
+export const LAYERS_BASE_URL = "/layers";
 
 // fetchClasses returns the oracle classes a layer declares, in its order.
 export async function fetchClasses(layer, baseUrl = CLASSES_BASE_URL) {
@@ -13,6 +14,15 @@ export async function fetchClasses(layer, baseUrl = CLASSES_BASE_URL) {
 export async function fetchStack(baseUrl = STACK_BASE_URL) {
   const response = await fetch(baseUrl);
   if (!response.ok) throw new Error(`stack: HTTP ${response.status}`);
+  return response.json();
+}
+
+// fetchLayers returns the metadata of every registered feature type: its
+// summary and the params it declares, so the tuner builds controls from the
+// registry instead of a hard-coded list.
+export async function fetchLayers(baseUrl = LAYERS_BASE_URL) {
+  const response = await fetch(baseUrl);
+  if (!response.ok) throw new Error(`layers: HTTP ${response.status}`);
   return response.json();
 }
 

@@ -22,6 +22,10 @@ Built:
 - Node tests for the pure parts of the front end and Go tests for the server.
 - Facts are extracted lazily, one layer at a time, on the first `/facts` query
   that layer can affect; startup is instant and logs its phases.
+- The tuner's per-layer controls built from the registry: weight, mode,
+  amplitude, and one slider per declared param, with `GET /layers` serving the
+  metadata; plus preset export and import as the JSON `fengine` reads.
+  Replaced features are pruned from the server's cache.
 
 ## Approach
 
@@ -42,7 +46,8 @@ Built:
 - A per-layer colour map (several layers at once) if one at a time is not
   enough.
 - Refresh facts after a stack change instead of keeping the packed stack's.
-- Presets: named stacks the tuner can load.
+- Presets: a named library the tuner can load, beyond exporting and importing
+  one file.
 - Embed the artifact in the server binary, as `fengine` does with the
   `fengine_embedded` tag, instead of always reading `-in`.
 - Document the tile format for other clients and stabilise the package API.

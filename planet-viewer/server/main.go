@@ -179,6 +179,7 @@ func (s *server) routes(web string) http.Handler {
 	mux.HandleFunc("/meta", s.handleMeta)
 	mux.HandleFunc("/facts", s.handleFacts)
 	mux.HandleFunc("/classes", s.handleClasses)
+	mux.HandleFunc("/layers", s.handleLayers)
 	mux.HandleFunc("/stack", s.handleStack)
 	mux.Handle("/", http.FileServer(http.Dir(web)))
 	return mux
