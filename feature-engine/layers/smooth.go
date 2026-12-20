@@ -18,6 +18,13 @@ const smoothK = 12
 // rounding residue instead of exactly 0.
 const negligible = 1e-9
 
+func init() {
+	// The smooth quadratic is the surface lookup the engine uses for its base
+	// elevation, so the C API, the Python binding, and the tile renderer draw
+	// the same surface.
+	fengine.RegisterSurfaceLookup(SmoothScalar)
+}
+
 // smoothFit is the point-only preparation of the smooth fits at one point:
 // the nearest samples, their kernel weights, their basis values, and the
 // factored normal matrix. One Eval typically asks for several fields at the

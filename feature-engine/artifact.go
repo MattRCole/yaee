@@ -43,6 +43,10 @@ const (
 	artifactHeader   = 16 // magic, version, flags, stack length
 )
 
+// ArtifactFormatVersion returns the artifact format version this package
+// writes and reads.
+func ArtifactFormatVersion() uint32 { return artifactVersion }
+
 // Encode returns the artifact's bytes.
 func (a Artifact) Encode() ([]byte, error) {
 	stack, err := json.Marshal(a.Stack)

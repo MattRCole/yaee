@@ -92,6 +92,67 @@ class EngineTest(unittest.TestCase):
             got = list(pool.map(lambda _: self.engine.height(10, 20), range(64)))
         self.assertEqual(got, [want] * len(got))
 
+    def test_elevation_is_base_plus_height(self) -> None:
+        self.assertAlmostEqual(
+            self.engine.elevation(0, 0),
+            self.engine.base_elevation(0, 0) + self.engine.height(0, 0),
+        )
+
+    def test_surface_matches_single_queries(self) -> None:
+        points = [(0, 0), (10, 20), (-47.5, 57.5)]
+        base, dz, height = self.engine.surface(points)
+        self.assertEqual(len(base), len(points))
+        for i, (lat, lon) in enumerate(points):
+            self.assertAlmostEqual(base[i], self.engine.base_elevation(lat, lon))
+            self.assertAlmostEqual(dz[i], self.engine.height(lat, lon))
+            self.assertAlmostEqual(height[i], self.engine.elevation(lat, lon))
+            self.assertAlmostEqual(height[i], base[i] + dz[i])
+
+    def test_surface_is_empty_for_no_points(self) -> None:
+        self.assertEqual(self.engine.surface([]), ([], [], []))
+
+    def test_contributions_decompose_the_height(self) -> None:
+        contributions = self.engine.contributions(10, 20)
+        self.assertTrue(contributions)
+        self.assertAlmostEqual(
+            sum(c.dz for c in contributions), self.engine.height(10, 20)
+        )
+        self.assertTrue(all(c.mode in ("add", "attenuate") for c in contributions))
+        self.assertTrue(all(c.feature for c in contributions))
+        indexes = [c.index for c in contributions]
+        self.assertEqual(indexes, sorted(set(indexes)))
+        self.assertTrue(all(c.scale > 0 for c in contributions))
+
+    def test_stack_round_trips_and_can_be_replaced(self) -> None:
+        self.assertEqual(self.engine.stack(), STACK)
+        before = self.engine.height(0, 0)
+        try:
+            self.engine.set_stack(
+                [{"type": "broad_uplift", "enabled": True, "weight": 0.5, "seed": 42}]
+            )
+            self.assertEqual(len(self.engine.stack()), 1)
+            self.assertNotEqual(self.engine.height(0, 0), before)
+        finally:
+            self.engine.set_stack(STACK)
+        self.assertEqual(self.engine.stack(), STACK)
+
+    def test_set_stack_rejects_a_bad_stack(self) -> None:
+        with self.assertRaises(FeatureEngineError):
+            self.engine.set_stack([{"type": "no_such_layer", "enabled": True}])
+        self.assertEqual(self.engine.stack(), STACK)
+
+    def test_world_digest_is_stable(self) -> None:
+        self.assertEqual(self.engine.world_digest(), self.engine.world_digest())
+        self.assertNotEqual(self.engine.world_digest(), 0)
+
+    def test_versions(self) -> None:
+        from feature_engine import versions
+
+        got = versions(self.library)
+        self.assertEqual(set(got), {"abi", "artifact"})
+        self.assertGreaterEqual(got["abi"], 1)
+        self.assertEqual(got["artifact"], 1)
+
     def test_info_reports_facts_and_potentials(self) -> None:
         records = self.engine.info(0, 0)
         self.assertTrue(any(r.source == "world" and r.kind == "fact" for r in records))

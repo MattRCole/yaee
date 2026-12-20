@@ -162,6 +162,10 @@ func (c *Composer) Z(q Query, env *Env) float64 {
 
 // Contribution is one feature's effect at a point.
 type Contribution struct {
+	// Index is the entry's place in the stack, even when other entries did
+	// not act.
+	Index int
+
 	// Feature is the feature's registered type name.
 	Feature string
 
@@ -171,8 +175,13 @@ type Contribution struct {
 	// Mode is how the entry was combined.
 	Mode Mode
 
+	// Scale maps the feature's own amplitude to the entry's amplitude. It is
+	// 1 when the entry sets no amplitude or the feature declares none.
+	Scale float64
+
 	// DZ is the change the entry made to Z, in km: Weight × the feature's DZ
-	// for Add, or the scaled change for Attenuate.
+	// for Add, or the scaled change for Attenuate. It is the applied delta,
+	// not the feature's raw modifier.
 	DZ float64
 
 	// Influence is the feature's mask strength, from 0 to 1.
@@ -194,7 +203,7 @@ type Result struct {
 // omitted.
 func (c *Composer) Evaluate(q Query, env *Env) Result {
 	var r Result
-	for _, e := range c.entries {
+	for at, e := range c.entries {
 		if !e.evaluate(q) {
 			continue
 		}
@@ -206,9 +215,11 @@ func (c *Composer) Evaluate(q Query, env *Env) Result {
 			continue
 		}
 		r.Contributions = append(r.Contributions, Contribution{
+			Index:     at,
 			Feature:   e.Feature.Name(),
 			Weight:    e.Weight,
 			Mode:      e.Mode,
+			Scale:     e.Scale,
 			DZ:        dz,
 			Influence: m.Influence,
 		})

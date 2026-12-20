@@ -167,6 +167,28 @@ func (e *Env) Scalar(p [3]float64, name string) (value float64, ok bool) {
 		weights[2]*a.Float64s[corners[2]], true
 }
 
+// surfaceLookup is the optional smooth surface lookup, registered by a layer
+// package that implements one.
+var surfaceLookup func(*Env, [3]float64, string) (float64, bool)
+
+// RegisterSurfaceLookup installs the smooth surface lookup that SurfaceScalar
+// uses. A layer package calls it from init; a program that imports no layer
+// package keeps the triangle interpolation.
+func RegisterSurfaceLookup(lookup func(env *Env, p [3]float64, name string) (float64, bool)) {
+	surfaceLookup = lookup
+}
+
+// SurfaceScalar returns the value at p of the named float64 attribute with one
+// component, through the registered smooth lookup when there is one, and over
+// the containing triangle otherwise. It is the base lookup the renderer and
+// downstream clients use; ok is false if the world has no such attribute.
+func (e *Env) SurfaceScalar(p [3]float64, name string) (value float64, ok bool) {
+	if surfaceLookup != nil {
+		return surfaceLookup(e, p, name)
+	}
+	return e.Scalar(p, name)
+}
+
 // Categorical returns the value at p of the named uint8 attribute with one
 // component, taken from the nearest sample. ok is false if the world has no
 // such attribute, or p is an invalid direction.

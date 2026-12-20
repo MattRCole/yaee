@@ -13,29 +13,38 @@ Queries take a latitude and longitude in degrees, north and east positive,
 and return the engine's answer at that direction. Depth is km below the
 surface; spacing is the level of detail in km, 0 for the finest.
 
-An :class:`Engine` is immutable after it is opened, so its query methods may
-be called from many threads at once. Do not call :meth:`Engine.close` while
-another thread is querying.
+An :class:`Engine`'s query methods may be called from many threads at once.
+:meth:`Engine.set_stack` may replace the stack between queries, and each query
+reads one stack.
+Do not call :meth:`Engine.close` while another thread is querying.
 """
 
 from __future__ import annotations
 
 import ctypes
+import json
 import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
 __all__ = [
+    "Contribution",
     "Engine",
     "FeatureEngineError",
     "Record",
     "Region",
     "direction",
     "load_library",
+    "versions",
 ]
 
 _LIBRARY_ENV = "FEATURE_ENGINE_LIB"
+
+# _ABI_VERSION is the C ABI this binding was written for. The library reports
+# its own and a mismatch is refused at load, so a stale .so fails clearly
+# instead of misreading arguments.
+_ABI_VERSION = 1
 
 
 class FeatureEngineError(RuntimeError):
@@ -67,6 +76,31 @@ class _Region(ctypes.Structure):
         ("peak", ctypes.c_double),
         ("mean", ctypes.c_double),
     ]
+
+
+class _Contribution(ctypes.Structure):
+    _fields_ = [
+        ("index", ctypes.c_int),
+        ("feature", ctypes.c_char_p),
+        ("weight", ctypes.c_double),
+        ("mode", ctypes.c_int),
+        ("scale", ctypes.c_double),
+        ("dz", ctypes.c_double),
+        ("influence", ctypes.c_double),
+    ]
+
+
+@dataclass(frozen=True)
+class Contribution:
+    """One layer's effect at a point, in stack order."""
+
+    index: int
+    feature: str
+    weight: float
+    mode: str
+    scale: float
+    dz: float
+    influence: float
 
 
 @dataclass(frozen=True)
@@ -142,6 +176,40 @@ def load_library(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
         ctypes.POINTER(ctypes.c_void_p),
     ]
     lib.fengine_height.restype = ctypes.c_int
+    lib.fengine_elevation.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    lib.fengine_elevation.restype = ctypes.c_int
+    lib.fengine_base_elevation.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    lib.fengine_base_elevation.restype = ctypes.c_int
+    lib.fengine_surface.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.c_size_t,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    lib.fengine_surface.restype = ctypes.c_int
     lib.fengine_info.argtypes = [
         ctypes.c_void_p,
         ctypes.c_double,
@@ -156,6 +224,22 @@ def load_library(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
     lib.fengine_info.restype = ctypes.c_int
     lib.fengine_records_free.argtypes = [ctypes.POINTER(_Record), ctypes.c_size_t]
     lib.fengine_records_free.restype = None
+    lib.fengine_contributions.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.POINTER(ctypes.POINTER(_Contribution)),
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    lib.fengine_contributions.restype = ctypes.c_int
+    lib.fengine_contributions_free.argtypes = [
+        ctypes.POINTER(_Contribution), ctypes.c_size_t
+    ]
+    lib.fengine_contributions_free.restype = None
     lib.fengine_regions.argtypes = [
         ctypes.c_void_p,
         ctypes.c_char_p,
@@ -178,11 +262,45 @@ def load_library(path: str | os.PathLike[str] | None = None) -> ctypes.CDLL:
     lib.fengine_classes.restype = ctypes.c_int
     lib.fengine_strings_free.argtypes = [ctypes.POINTER(ctypes.c_char_p), ctypes.c_size_t]
     lib.fengine_strings_free.restype = None
+    lib.fengine_stack_json.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p)
+    ]
+    lib.fengine_stack_json.restype = ctypes.c_int
+    lib.fengine_set_stack_json.argtypes = [
+        ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)
+    ]
+    lib.fengine_set_stack_json.restype = ctypes.c_int
+    lib.fengine_world_digest.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulonglong), ctypes.POINTER(ctypes.c_void_p)
+    ]
+    lib.fengine_world_digest.restype = ctypes.c_int
+    lib.fengine_abi_version.argtypes = []
+    lib.fengine_abi_version.restype = ctypes.c_int
+    lib.fengine_artifact_version.argtypes = []
+    lib.fengine_artifact_version.restype = ctypes.c_int
+    # Refuse a stale library instead of misreading its arguments.
+    try:
+        abi = lib.fengine_abi_version()
+    except AttributeError as error:
+        raise FeatureEngineError(
+            "the library predates the version handshake; rebuild it from feature-engine/capi"
+        ) from error
+    if abi != _ABI_VERSION:
+        raise FeatureEngineError(
+            f"the library's C ABI is version {abi}, but this binding is for "
+            f"{_ABI_VERSION}; rebuild one of them"
+        )
     return lib
 
 
 def _text(value: bytes | None) -> str | None:
     return None if value is None else value.decode("utf-8", "replace")
+
+
+def versions(library: str | os.PathLike[str] | None = None) -> dict[str, int]:
+    """Return the library's C ABI and artifact format versions."""
+    lib = load_library(library)
+    return {"abi": lib.fengine_abi_version(), "artifact": lib.fengine_artifact_version()}
 
 
 class Engine:
@@ -243,6 +361,74 @@ class Engine:
         _check(self._lib, code, err)
         return out.value
 
+    def elevation(
+        self,
+        lat_deg: float,
+        lon_deg: float,
+        depth_km: float = 0.0,
+        spacing_km: float = 0.0,
+    ) -> float:
+        """Return the final surface elevation at a point, in km.
+
+        It is the base world's elevation plus the composed height modifier,
+        the quantity a tile draws.
+        """
+        x, y, z = direction(lat_deg, lon_deg)
+        out = ctypes.c_double()
+        err = ctypes.c_void_p()
+        code = self._lib.fengine_elevation(
+            self._require_handle(), x, y, z, depth_km, spacing_km, ctypes.byref(out), ctypes.byref(err)
+        )
+        _check(self._lib, code, err)
+        return out.value
+
+    def base_elevation(
+        self,
+        lat_deg: float,
+        lon_deg: float,
+        depth_km: float = 0.0,
+        spacing_km: float = 0.0,
+    ) -> float:
+        """Return the base world's elevation at a point, in km, before the stack."""
+        x, y, z = direction(lat_deg, lon_deg)
+        out = ctypes.c_double()
+        err = ctypes.c_void_p()
+        code = self._lib.fengine_base_elevation(
+            self._require_handle(), x, y, z, depth_km, spacing_km, ctypes.byref(out), ctypes.byref(err)
+        )
+        _check(self._lib, code, err)
+        return out.value
+
+    def surface(
+        self,
+        points,
+        depth_km: float = 0.0,
+        spacing_km: float = 0.0,
+    ) -> tuple[list[float], list[float], list[float]]:
+        """Return (base, dz, height) for each (lat, lon) point, in km.
+
+        ``height`` is ``base + dz``. This is the batch primitive: one call for
+        the whole array instead of one per point.
+        """
+        points = list(points)
+        n = len(points)
+        if n == 0:
+            return [], [], []
+        dirs = (ctypes.c_double * (3 * n))()
+        for i, (lat, lon) in enumerate(points):
+            x, y, z = direction(lat, lon)
+            dirs[3 * i], dirs[3 * i + 1], dirs[3 * i + 2] = x, y, z
+        base = (ctypes.c_double * n)()
+        dz = (ctypes.c_double * n)()
+        height = (ctypes.c_double * n)()
+        err = ctypes.c_void_p()
+        code = self._lib.fengine_surface(
+            self._require_handle(), dirs, n, depth_km, spacing_km,
+            base, dz, height, ctypes.byref(err)
+        )
+        _check(self._lib, code, err)
+        return list(base), list(dz), list(height)
+
     def info(
         self,
         lat_deg: float,
@@ -288,6 +474,39 @@ class Engine:
             return records
         finally:
             self._lib.fengine_records_free(out, count)
+
+    def contributions(
+        self,
+        lat_deg: float,
+        lon_deg: float,
+        depth_km: float = 0.0,
+        spacing_km: float = 0.0,
+    ) -> list[Contribution]:
+        """Return the layers that acted at a point, in stack order."""
+        x, y, z = direction(lat_deg, lon_deg)
+        out = ctypes.POINTER(_Contribution)()
+        count = ctypes.c_size_t()
+        err = ctypes.c_void_p()
+        code = self._lib.fengine_contributions(
+            self._require_handle(), x, y, z, depth_km, spacing_km,
+            ctypes.byref(out), ctypes.byref(count), ctypes.byref(err)
+        )
+        _check(self._lib, code, err)
+        try:
+            return [
+                Contribution(
+                    index=out[i].index,
+                    feature=_text(out[i].feature) or "",
+                    weight=out[i].weight,
+                    mode="attenuate" if out[i].mode else "add",
+                    scale=out[i].scale,
+                    dz=out[i].dz,
+                    influence=out[i].influence,
+                )
+                for i in range(count.value)
+            ]
+        finally:
+            self._lib.fengine_contributions_free(out, count)
 
     def regions(
         self,
@@ -346,6 +565,37 @@ class Engine:
             return [_text(out[i]) or "" for i in range(count.value)]
         finally:
             self._lib.fengine_strings_free(out, count)
+
+    def stack(self) -> list[dict]:
+        """Return the current stack as plain JSON objects."""
+        out = ctypes.c_void_p()
+        err = ctypes.c_void_p()
+        code = self._lib.fengine_stack_json(
+            self._require_handle(), ctypes.byref(out), ctypes.byref(err)
+        )
+        _check(self._lib, code, err)
+        try:
+            return json.loads(ctypes.string_at(out.value))
+        finally:
+            self._lib.fengine_string_free(out)
+
+    def set_stack(self, layers) -> None:
+        """Replace the stack. A bad stack raises and leaves the old one in place."""
+        err = ctypes.c_void_p()
+        code = self._lib.fengine_set_stack_json(
+            self._require_handle(), json.dumps(layers).encode(), ctypes.byref(err)
+        )
+        _check(self._lib, code, err)
+
+    def world_digest(self) -> int:
+        """Return a stable 64-bit digest of the world bytes in the artifact."""
+        out = ctypes.c_ulonglong()
+        err = ctypes.c_void_p()
+        code = self._lib.fengine_world_digest(
+            self._require_handle(), ctypes.byref(out), ctypes.byref(err)
+        )
+        _check(self._lib, code, err)
+        return out.value
 
 
 def _error_text(lib: ctypes.CDLL, err: ctypes.c_void_p) -> str:

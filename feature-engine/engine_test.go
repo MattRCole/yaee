@@ -11,7 +11,7 @@ import (
 
 	"github.com/maloquacious/yaee"
 	"github.com/maloquacious/yaee/feature-engine"
-	_ "github.com/maloquacious/yaee/feature-engine/layers"
+	"github.com/maloquacious/yaee/feature-engine/layers"
 )
 
 // packedEngine packs a small world with a cave and ore stack and opens it.
@@ -49,6 +49,60 @@ func TestEngineQueries(t *testing.T) {
 	height := engine.Height(q)
 	if math.IsNaN(height) || math.IsInf(height, 0) {
 		t.Errorf("height is %v, want finite", height)
+	}
+	base := engine.BaseElevation(q)
+	if got := engine.Elevation(q); math.Abs(got-(base+height)) > 1e-12 {
+		t.Errorf("elevation = %v, want base %v + height %v", got, base, height)
+	}
+	if want, ok := layers.SmoothScalar(engine.Env(), q.P, yaee.AttrElevation); !ok {
+		t.Fatal("smooth elevation lookup failed")
+	} else if got := engine.BaseElevation(q); math.Abs(got-want) > 1e-12 {
+		t.Errorf("base elevation = %v, want the smooth lookup %v", got, want)
+	}
+
+	queries := []fengine.Query{q, {Point: fengine.Point{P: [3]float64{0, 1, 0}}}}
+	surfaceBase := make([]float64, len(queries))
+	surfaceDZ := make([]float64, len(queries))
+	surfaceHeight := make([]float64, len(queries))
+	engine.Surface(queries, surfaceBase, surfaceDZ, surfaceHeight)
+	for i, query := range queries {
+		if want := engine.BaseElevation(query); math.Abs(surfaceBase[i]-want) > 1e-12 {
+			t.Errorf("surface base %d = %v, want %v", i, surfaceBase[i], want)
+		}
+		if want := engine.Height(query); math.Abs(surfaceDZ[i]-want) > 1e-12 {
+			t.Errorf("surface dz %d = %v, want %v", i, surfaceDZ[i], want)
+		}
+		if math.Abs(surfaceHeight[i]-(surfaceBase[i]+surfaceDZ[i])) > 1e-12 {
+			t.Errorf("surface height %d = %v, want %v", i, surfaceHeight[i], surfaceBase[i]+surfaceDZ[i])
+		}
+	}
+
+	var total float64
+	for _, c := range engine.Contributions(q) {
+		total += c.DZ
+	}
+	if math.Abs(total-height) > 1e-12 {
+		t.Errorf("contributions sum to %v, want the height %v", total, height)
+	}
+
+	stack := engine.Stack()
+	if len(stack) != 2 {
+		t.Fatalf("stack has %d layers, want 2", len(stack))
+	}
+	if err := engine.SetStack(stack); err != nil {
+		t.Fatalf("SetStack: %v", err)
+	}
+	if got := engine.Height(q); math.Abs(got-height) > 1e-12 {
+		t.Errorf("height after reloading the stack = %v, want %v", got, height)
+	}
+	if err := engine.SetStack([]fengine.Layer{{Type: "no_such_layer", Enabled: true}}); err == nil {
+		t.Error("SetStack accepted an unknown layer")
+	}
+	if got := engine.Height(q); math.Abs(got-height) > 1e-12 {
+		t.Errorf("height after a rejected stack = %v, want the old %v", got, height)
+	}
+	if engine.WorldDigest() == 0 {
+		t.Error("world digest is 0")
 	}
 	report := engine.Info(q)
 	if len(report.Infos) == 0 {
