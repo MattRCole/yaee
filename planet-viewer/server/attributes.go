@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
 
 	"github.com/mattrcole/yaee"
 )
@@ -20,6 +21,49 @@ type attributeInfo struct {
 	// Log suggests a logarithmic scale, for attributes whose values span
 	// orders of magnitude, such as drainage area.
 	Log bool `json:"log"`
+	// Group is the attribute's semantic type, for subdividing a long field
+	// list. It is one of the group constants below.
+	Group string `json:"group"`
+}
+
+// The attribute groups. A client shows them in this order, and "Other" holds
+// anything attributeGroup does not recognize, so a new attribute always has a
+// group.
+const (
+	groupSurface      = "Surface"
+	groupAges         = "Ages"
+	groupRates        = "Rates"
+	groupBudgets      = "Process budgets"
+	groupDisplacement = "Displacement proxies"
+	groupHydrology    = "Hydrology"
+	groupClimate      = "Climate"
+	groupOther        = "Other"
+)
+
+// attributeGroup classifies an attribute by its semantic type. The name tests
+// come first because they cover families that grow: every process budget ends
+// in _budget_km, and every displacement proxy carries "proxy" or
+// "availability".
+func attributeGroup(name string) string {
+	switch {
+	case strings.HasSuffix(name, "_budget_km"):
+		return groupBudgets
+	case strings.Contains(name, "proxy") || strings.Contains(name, "availability"):
+		return groupDisplacement
+	}
+	switch name {
+	case "elevation", "eroded_elevation", "thickness", "soil_depth":
+		return groupSurface
+	case "oceanic_age", "orogeny_age":
+		return groupAges
+	case "uplift":
+		return groupRates
+	case "drainage_area":
+		return groupHydrology
+	case "temperature_c", "precipitation", "runoff":
+		return groupClimate
+	}
+	return groupOther
 }
 
 // attributesOf lists the world's single-component float64 attributes with
@@ -30,7 +74,7 @@ func attributesOf(w *yaee.World) []attributeInfo {
 		if a.Type != yaee.Float64 || a.Components != 1 || len(a.Float64s) != w.NumSamples() {
 			continue
 		}
-		info := attributeInfo{Name: a.Name, Unit: a.Unit, Min: math.Inf(1), Max: math.Inf(-1)}
+		info := attributeInfo{Name: a.Name, Unit: a.Unit, Group: attributeGroup(a.Name), Min: math.Inf(1), Max: math.Inf(-1)}
 		sum, count := 0.0, 0
 		for _, v := range a.Float64s {
 			if math.IsNaN(v) || math.IsInf(v, 0) {

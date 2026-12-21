@@ -111,11 +111,33 @@ export function initUI({
   return { setMode, setStatus, setCameraState };
 }
 
+// FIELD_GROUPS is the order the field select shows the server's attribute
+// groups in. An attribute with an unknown or missing group goes in "Other".
+export const FIELD_GROUPS = [
+  "Surface", "Ages", "Rates", "Process budgets",
+  "Displacement proxies", "Hydrology", "Climate", "Other"
+];
+
+// groupAttributes buckets attributes by their group, preserving the server's
+// order inside each bucket. It returns [label, attributes] pairs in
+// FIELD_GROUPS order, leaving out empty groups.
+export function groupAttributes(attributes) {
+  const byGroup = new Map(FIELD_GROUPS.map(label => [label, []]));
+  for (const attribute of attributes) {
+    const label = byGroup.has(attribute.group) ? attribute.group : "Other";
+    byGroup.get(label).push(attribute);
+  }
+  return FIELD_GROUPS
+    .map(label => [label, byGroup.get(label)])
+    .filter(([, list]) => list.length > 0);
+}
+
 // initFieldControls fills the field select from /meta's attribute list and
 // wires it to onFieldChange. The controls are hidden when the world has no
-// scalar attributes. initialField is applied when the list still has it, and
-// the effective field is returned. set() changes the selection without firing
-// onFieldChange.
+// scalar attributes. Attributes are grouped by their semantic type, with the
+// empty "none" option from the markup left outside the groups. initialField
+// is applied when the list still has it, and the effective field is returned.
+// set() changes the selection without firing onFieldChange.
 export function initFieldControls(attributes, { onFieldChange, initialField = "" }) {
   const controls = document.getElementById("fieldControls");
   const select = document.getElementById("field");
@@ -123,13 +145,18 @@ export function initFieldControls(attributes, { onFieldChange, initialField = ""
     controls.hidden = true;
     return { field: "", set: () => "" };
   }
-  for (const attribute of attributes) {
-    const option = document.createElement("option");
-    option.value = attribute.name;
-    option.textContent = attribute.unit
-      ? `${attribute.name} (${attribute.unit})`
-      : attribute.name;
-    select.append(option);
+  for (const [label, members] of groupAttributes(attributes)) {
+    const group = document.createElement("optgroup");
+    group.label = label;
+    for (const attribute of members) {
+      const option = document.createElement("option");
+      option.value = attribute.name;
+      option.textContent = attribute.unit
+        ? `${attribute.name} (${attribute.unit})`
+        : attribute.name;
+      group.append(option);
+    }
+    select.append(group);
   }
   select.addEventListener("change", () => onFieldChange(select.value));
   function set(name) {
