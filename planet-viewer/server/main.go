@@ -2,14 +2,14 @@
 
 // Command server serves mesh tiles of a yaee world over HTTP.
 //
-// It reads one packed feature-engine artifact (a yaee datafile and a layer
-// stack), builds the world context and the feature composer once, and answers
-// the tile and metadata endpoints of PROTOCOL.md. Every other path is served
-// from the front-end directory.
+// It reads either a packed feature-engine artifact (a yaee datafile and a
+// layer stack) or a plain yaee datafile, builds the world context once, and
+// answers the tile and metadata endpoints of PROTOCOL.md. Every other path is
+// served from the front-end directory.
 //
 // Usage:
 //
-//	server -in artifact.yaee [-addr :8080] [-web ../web] [-max-level 9] [-n 64]
+//	server -in artifact.yaee [-height elevation] [-addr :8080] [-web ../web] [-max-level 9] [-n 64]
 package main
 
 import (
@@ -50,11 +50,12 @@ func main() {
 // fails.
 func run(args []string) error {
 	fs := flag.NewFlagSet("server", flag.ExitOnError)
-	in := fs.String("in", "", "packed feature-engine artifact to read (required)")
+	in := fs.String("in", "", "packed feature-engine artifact or yaee datafile to read (required)")
 	addr := fs.String("addr", ":8080", "address to listen on")
 	web := fs.String("web", "../web", "front-end directory to serve")
 	maxLevel := fs.Int("max-level", 9, fmt.Sprintf("highest tile level to serve, 0 to %d", maxLevelLimit))
 	cells := fs.Int("n", 64, fmt.Sprintf("default cells per side of a tile; values above %d are capped at %d", maxCells, maxCells))
+	height := fs.String("height", yaee.AttrElevation, "per-sample float64 attribute to draw as height")
 	fs.Parse(args)
 	if *in == "" {
 		return errors.New("-in is required")
@@ -69,12 +70,18 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	artifact, err := fengine.Decode(data)
-	if err != nil {
-		return fmt.Errorf("%s: %w", *in, err)
+	var artifact fengine.Artifact
+	if bytes.HasPrefix(data, []byte("FENG")) {
+		artifact, err = fengine.Decode(data)
+		if err != nil {
+			return fmt.Errorf("%s: %w", *in, err)
+		}
+		log.Printf("artifact %s: %d layers, %d world bytes", *in, len(artifact.Stack), len(artifact.World))
+	} else {
+		artifact = fengine.Artifact{World: data}
+		log.Printf("world %s: plain yaee datafile", *in)
 	}
-	log.Printf("artifact %s: %d layers, %d world bytes", *in, len(artifact.Stack), len(artifact.World))
-	s, err := newServer(artifact, *maxLevel, min(*cells, maxCells))
+	s, err := newServer(artifact, *height, *maxLevel, min(*cells, maxCells))
 	if err != nil {
 		return fmt.Errorf("%s: %w", *in, err)
 	}
@@ -113,14 +120,16 @@ type server struct {
 	// never rebuilds one that has been built.
 	features featureCache
 	radius   float64 // sphere radius at sea level, in km
-	maxLevel int
-	defaultN int
+	// heightAttr is the per-sample float64 attribute drawn as height.
+	heightAttr string
+	maxLevel   int
+	defaultN   int
 }
 
 // newServer reads the world out of a packed artifact and builds the shared
 // world context and feature composer. The artifact must hold a valid yaee
-// datafile with an elevation attribute and a stack of registered layers.
-func newServer(artifact fengine.Artifact, maxLevel, defaultN int) (*server, error) {
+// datafile with a usable height attribute and a stack of registered layers.
+func newServer(artifact fengine.Artifact, heightAttr string, maxLevel, defaultN int) (*server, error) {
 	world, err := yaee.Read(bytes.NewReader(artifact.World))
 	if err != nil {
 		return nil, fmt.Errorf("read world: %w", err)
@@ -131,8 +140,8 @@ func newServer(artifact fengine.Artifact, maxLevel, defaultN int) (*server, erro
 		return nil, fmt.Errorf("build world context: %w", err)
 	}
 	log.Printf("context: point location index ready")
-	if _, ok := env.Scalar(world.Positions[0], yaee.AttrElevation); !ok {
-		return nil, fmt.Errorf("world has no %s attribute", yaee.AttrElevation)
+	if a := world.Attribute(heightAttr); a == nil || a.Type != yaee.Float64 || a.Components != 1 || len(a.Float64s) != world.NumSamples() {
+		return nil, fmt.Errorf("world has no single-component float64 %q attribute", heightAttr)
 	}
 	composer, err := fengine.Build(env, artifact.Stack)
 	if err != nil {
@@ -140,11 +149,12 @@ func newServer(artifact fengine.Artifact, maxLevel, defaultN int) (*server, erro
 	}
 	log.Printf("stack: %d layers built", len(artifact.Stack))
 	s := &server{
-		env:      env,
-		stack:    artifact.Stack,
-		radius:   world.Config.Radius,
-		maxLevel: maxLevel,
-		defaultN: defaultN,
+		env:        env,
+		stack:      artifact.Stack,
+		radius:     world.Config.Radius,
+		heightAttr: heightAttr,
+		maxLevel:   maxLevel,
+		defaultN:   defaultN,
 	}
 	s.snapshot.Store(&stackSnapshot{layers: artifact.Stack, composer: composer})
 	s.raster = newFactRaster(env, world.Config.Radius)
@@ -188,10 +198,11 @@ func (s *server) routes(web string) http.Handler {
 // meta is the JSON body of GET /meta: the constants a client needs to request
 // tiles.
 type meta struct {
-	RadiusKm float64 `json:"radius_km"`
-	MaxLevel int     `json:"max_level"`
-	DefaultN int     `json:"default_n"`
-	MaxN     int     `json:"max_n"`
+	RadiusKm        float64 `json:"radius_km"`
+	HeightAttribute string  `json:"height_attribute"`
+	MaxLevel        int     `json:"max_level"`
+	DefaultN        int     `json:"default_n"`
+	MaxN            int     `json:"max_n"`
 }
 
 // handleMeta serves GET /meta.
@@ -201,7 +212,7 @@ func (s *server) handleMeta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	m := meta{RadiusKm: s.radius, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
+	m := meta{RadiusKm: s.radius, HeightAttribute: s.heightAttr, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
 	if err := json.NewEncoder(w).Encode(m); err != nil {
 		log.Printf("meta: %v", err)
 	}

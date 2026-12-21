@@ -265,9 +265,9 @@ func (s *server) tile(z int, x, y uint64, n int, layer, class string, depth floa
 			lon := box.lon0 + float64(col)*lonStep
 			p := direction(lat, lon)
 			query := fengine.Query{Point: fengine.Point{P: p, Depth: depth}, SpacingKm: spacing}
-			base, ok := layers.SmoothScalar(s.env, p, yaee.AttrElevation)
+			base, ok := layers.SmoothScalar(s.env, p, s.heightAttr)
 			if !ok {
-				return nil, fmt.Errorf("world has no %s attribute", yaee.AttrElevation)
+				return nil, fmt.Errorf("world has no %s attribute", s.heightAttr)
 			}
 			dz := s.composer().Z(query, s.env)
 			binary.LittleEndian.PutUint32(data[offset:], math.Float32bits(float32(base+dz)))

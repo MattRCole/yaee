@@ -84,7 +84,10 @@ values are its `params` members.
 
 returns JSON:
 
-    {"radius_km": 6370, "max_level": 9, "default_n": 64, "max_n": 256}
+    {"radius_km": 6370, "height_attribute": "elevation", "max_level": 9, "default_n": 64, "max_n": 256}
+
+`height_attribute` names the per-sample float64 attribute the server draws as
+height. It is `elevation` unless the server was started with `-height`.
 
     GET /facts?lat={lat}&lon={lon}
 

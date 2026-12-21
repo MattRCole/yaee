@@ -28,8 +28,9 @@ func testServer(t *testing.T) *server {
 	return testServerWith(t, []fengine.Layer{{Type: "ocean_ridge", Enabled: true, Weight: 1, Seed: 5}})
 }
 
-// testServerWith is testServer with a chosen layer stack.
-func testServerWith(t *testing.T, layers []fengine.Layer) *server {
+// testWorld builds a small generated world, with every sample made young
+// oceanic crust, so a ridge layer applies everywhere.
+func testWorld(t *testing.T) *yaee.World {
 	t.Helper()
 	cfg := yaee.DefaultConfig()
 	cfg.SampleSpacing = 10000
@@ -62,8 +63,14 @@ func testServerWith(t *testing.T, layers []fengine.Layer) *server {
 			h.FinalSampleIDs[i] = 0
 		}
 	}
+	return w
+}
+
+// testServerWith is testServer with a chosen layer stack.
+func testServerWith(t *testing.T, layers []fengine.Layer) *server {
+	t.Helper()
 	var datafile bytes.Buffer
-	if err := yaee.Write(&datafile, w); err != nil {
+	if err := yaee.Write(&datafile, testWorld(t)); err != nil {
 		t.Fatal(err)
 	}
 	artifact := fengine.Artifact{
@@ -80,11 +87,31 @@ func testServerWith(t *testing.T, layers []fengine.Layer) *server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := newServer(decoded, 9, 64)
+	s, err := newServer(decoded, yaee.AttrElevation, 9, 64)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// plainDatafile is a datafile with an extra height attribute, one km above
+// elevation, as the erosion module would leave it.
+func plainDatafile(t *testing.T) []byte {
+	t.Helper()
+	w := testWorld(t)
+	elevation := w.Attribute(yaee.AttrElevation)
+	eroded := append([]float64(nil), elevation.Float64s...)
+	for i := range eroded {
+		eroded[i]++
+	}
+	w.Attributes = append(w.Attributes, yaee.Attribute{
+		Name: "eroded_elevation", Unit: "km", Type: yaee.Float64, Components: 1, Float64s: eroded,
+	})
+	var datafile bytes.Buffer
+	if err := yaee.Write(&datafile, w); err != nil {
+		t.Fatal(err)
+	}
+	return datafile.Bytes()
 }
 
 // get runs one GET request against a handler.
@@ -375,7 +402,7 @@ func TestMeta(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := meta{RadiusKm: s.radius, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
+	want := meta{RadiusKm: s.radius, HeightAttribute: s.heightAttr, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
 	if got != want {
 		t.Errorf("meta = %+v, want %+v", got, want)
 	}
