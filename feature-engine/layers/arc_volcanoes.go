@@ -26,6 +26,7 @@ const ArcVolcanoes = "arc_volcanoes"
 func init() {
 	fengine.Register(ArcVolcanoes, newArcVolcanoes)
 	fengine.Describe(ArcVolcanoes, fengine.FeatureInfo{
+		Group:   fengine.GroupVolcanism,
 		Summary: "Places a chain of volcanic cones along the last subduction fronts. This is a scenario assumption: YAEE does not model magma or eruptions, so treat the cones as plausible fiction.",
 		LookFor: "Isolated round cones, clustered along arcs with irregular spacing and varying size, not a continuous wall. They should sit on the overriding side of a front and not in the middle of a plate interior.",
 		Term:    "Volcanic arc",

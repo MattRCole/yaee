@@ -19,6 +19,7 @@ const OceanRidge = "ocean_ridge"
 func init() {
 	fengine.Register(OceanRidge, newOceanRidge)
 	fengine.Describe(OceanRidge, fengine.FeatureInfo{
+		Group:   fengine.GroupBoundaries,
 		Summary: "Raises oceanic crust by how recently it formed at a ridge, giving the spreading axis a broad rise that fades with crustal age.",
 		LookFor: "Long bands along the mid-ocean ridges, brightest at the axis and fading outward, following the ridge directions in the oceanic-age bands. Nothing should appear on continental crust.",
 		Term:    "Mid-ocean ridge",

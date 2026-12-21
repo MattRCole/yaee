@@ -23,6 +23,7 @@ const Forearc = "forearc"
 func init() {
 	fengine.Register(Forearc, newForearc)
 	fengine.Describe(Forearc, fengine.FeatureInfo{
+		Group:   fengine.GroupBoundaries,
 		Summary: "Raises an outer-arc high and sinks a shallow forearc basin on the overriding side of subduction fronts. It is a stylized profile from a front cue, not recorded forearc architecture.",
 		LookFor: "A paired high-low band landward of subduction fronts: a modest ridge just behind the front, then a broader shallow depression before the arc. It should follow the front and stay on the overriding side.",
 		Term:    "Forearc",

@@ -88,6 +88,7 @@ func init() {
 		})
 	}
 	fengine.Describe(OreSystem, fengine.FeatureInfo{
+		Group:   fengine.GroupSubsurface,
 		Summary: "Reports ore-bearing deposit system potentials as oracle information, from setting, structural, and host-rock cues. It is a regional favourability envelope, not a deposit: YAEE records no intrusion, fluid, metal, or grade.",
 		LookFor: "In the oracle output, not the map: this layer never changes the surface. Potentials should be strongest in coherent tectonic settings and should never exceed the documented floor from a host rock alone. Secondary classes say downstream and what they still need.",
 		Term:    "Mineral deposit",

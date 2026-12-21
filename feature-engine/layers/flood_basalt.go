@@ -30,6 +30,7 @@ const FloodBasalt = "flood_basalt"
 func init() {
 	fengine.Register(FloodBasalt, newFloodBasalt)
 	fengine.Describe(FloodBasalt, fengine.FeatureInfo{
+		Group:   fengine.GroupVolcanism,
 		Summary: "Raises broad, smooth domes as assumed flood-basalt provinces or oceanic plateaus. This is a scenario assumption: YAEE models no plumes or magmatism, so the provinces are plausible fiction.",
 		LookFor: "Big, smooth, round highs, far wider than a mountain belt, sitting indifferently across a coast or inside one crust type. They should not be elongated along plate boundaries. Compare with Earth's flood-basalt provinces for size: hundreds to thousands of km across.",
 		Term:    "Large igneous province",

@@ -29,6 +29,7 @@ const AccretionaryPrism = "accretionary_prism"
 func init() {
 	fengine.Register(AccretionaryPrism, newAccretionaryPrism)
 	fengine.Describe(AccretionaryPrism, fengine.FeatureInfo{
+		Group:   fengine.GroupBoundaries,
 		Summary: "Raises a tapering wedge of elongate ridges on the overriding side of subduction fronts, between the trench and the forearc high. It is a stylized wedge from a front cue, not a reconstruction of a real accretionary prism.",
 		LookFor: "A fan of ridges roughly parallel to subduction fronts on the overriding side, strongest just behind the front and fading landward, broken into segments along strike. Nothing should appear on the downgoing side; at coarse query spacing the ridges should smooth away while the broad wedge remains.",
 		Term:    "Accretionary wedge",

@@ -33,6 +33,7 @@ const FissureVolcanism = "fissure_volcanism"
 func init() {
 	fengine.Register(FissureVolcanism, newFissureVolcanism)
 	fengine.Describe(FissureVolcanism, fengine.FeatureInfo{
+		Group:   fengine.GroupVolcanism,
 		Summary: "Raises short parallel fissure ridges and broad subtle rises along divergent plate boundaries. This is a scenario assumption: YAEE models no magma, so treat the volcanism as plausible fiction.",
 		LookFor: "Low paired ridges straddling spreading boundaries, broken along strike into segments of varying length, over a faint broad swell. It should follow the boundary, be strongest where plates separate fastest, and never read as a chain of cones.",
 		Term:    "Fissure eruption",

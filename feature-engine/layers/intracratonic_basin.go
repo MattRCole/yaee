@@ -31,6 +31,7 @@ const IntracratonicBasin = "intracratonic_basin"
 func init() {
 	fengine.Register(IntracratonicBasin, newIntracratonicBasin)
 	fengine.Describe(IntracratonicBasin, fengine.FeatureInfo{
+		Group:   fengine.GroupBasins,
 		Summary: "Sinks broad, shallow bowls into continental interiors as assumed intracratonic basins, with an optional low rim. This is a scenario assumption: YAEE cannot identify cratons or ancient stable interiors.",
 		LookFor: "Very broad, very shallow depressions well inside continents, far from coasts and boundaries, with smooth floors and at most a faint rim. They should be far wider and flatter than a rift valley, and absent from ocean crust.",
 		Term:    "Intracratonic basin",

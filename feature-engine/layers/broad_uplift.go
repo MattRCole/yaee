@@ -37,6 +37,7 @@ const BroadUplift = "broad_uplift"
 func init() {
 	fengine.Register(BroadUplift, newBroadUplift)
 	fengine.Describe(BroadUplift, fengine.FeatureInfo{
+		Group:   fengine.GroupBasins,
 		Summary: "Raises and lowers the surface over thousands of kilometres as assumed dynamic topography: broad swells and sag basins with an optional global tilt. This is a scenario assumption: YAEE records no vertical-motion field or mechanism.",
 		LookFor: "Very large, very gentle highs and lows, thousands of km across and only a few hundred metres to about a km tall, with no crest line, rim, or fault. They should read as the warp under continents and oceans, not as mountains: slopes stay tiny, and both a swell and a sag appear somewhere. The optional tilt raises one hemisphere and lowers the other.",
 		Term:    "Dynamic topography",

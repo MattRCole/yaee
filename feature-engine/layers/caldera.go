@@ -39,6 +39,7 @@ const Caldera = "caldera"
 func init() {
 	fengine.Register(Caldera, newCaldera)
 	fengine.Describe(Caldera, fengine.FeatureInfo{
+		Group:   fengine.GroupVolcanism,
 		Summary: "Stamps a few collapse depressions with flat floors, raised rims, and optional resurgent domes, centred near subduction fronts or young orogenies. This is a scenario assumption: YAEE models no magma or eruption, so the calderas are plausible fiction.",
 		LookFor: "A small number of round depressions with a sharp raised ring around them, a flat interior, and sometimes a low dome at the centre. They should cluster near subduction fronts or mountain belts, never in the middle of unrelated stable crust, and each should read as one closed caldera rather than a pit or a crater field.",
 		Term:    "Caldera",

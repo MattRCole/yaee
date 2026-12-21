@@ -33,6 +33,7 @@ const RiftRelief = "rift_relief"
 func init() {
 	fengine.Register(RiftRelief, newRiftRelief)
 	fengine.Describe(RiftRelief, fengine.FeatureInfo{
+		Group:   fengine.GroupOrogens,
 		Summary: "Carves a valley along divergent plate boundaries and raises a shoulder on each side, like a continental rift or an axial valley.",
 		LookFor: "A paired high-low-high profile straddling divergent boundaries: a narrow trough with broader highs beside it. It should follow the boundary, not wander into plate interiors, and it should be strongest where plates separate fastest.",
 		Term:    "Rift valley",

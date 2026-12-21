@@ -73,6 +73,7 @@ a tuner builds its controls from:
         "look_for": "<what a reviewer should see>",
         "term": "<the real-world feature>",
         "link": "<optional reference URL>",
+        "group": "<feature family>",
         "params": [
           {"name": "<param>", "default": 0.5, "min": 0, "max": 1,
            "doc": "<unit and meaning>"}
@@ -80,7 +81,10 @@ a tuner builds its controls from:
       }
     ]
 
-`look_for`, `term`, and `link` are omitted when empty. Each param's `min` and
+`look_for`, `term`, `link`, and `group` are omitted when empty. `group` is the
+feature's family, for subdividing a long list in a client: one of `Plate
+boundaries`, `Orogens and rifts`, `Volcanism`, `Basins and uplift`, or
+`Subsurface`. Each param's `min` and
 `max` are the suggested slider range, and a type with no params has an empty
 list. This is metadata only: the live stack is at `/stack`, and a layer's
 values are its `params` members.

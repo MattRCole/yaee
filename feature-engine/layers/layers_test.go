@@ -772,3 +772,16 @@ func TestFeatureBoundsContainEffect(t *testing.T) {
 		})
 	}
 }
+
+func TestEveryRegisteredLayerHasGroup(t *testing.T) {
+	for _, name := range fengine.Types() {
+		info, ok := fengine.Info(name)
+		if !ok {
+			t.Errorf("%s has no FeatureInfo", name)
+			continue
+		}
+		if info.Group == "" {
+			t.Errorf("%s has no group", name)
+		}
+	}
+}

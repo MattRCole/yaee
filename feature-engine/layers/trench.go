@@ -24,6 +24,7 @@ const Trench = "trench"
 func init() {
 	fengine.Register(Trench, newTrench)
 	fengine.Describe(Trench, fengine.FeatureInfo{
+		Group:   fengine.GroupBoundaries,
 		Summary: "Carves a narrow trough along the downgoing side of subduction fronts, like an oceanic trench. It is a stylized profile from a front cue, not recorded trench geometry.",
 		LookFor: "A thin dark line hugging one side of subduction fronts, inside oceanic crust, following the front's bends. It should not form a symmetric ring around the front, and it should fade where plates no longer converge.",
 		Term:    "Oceanic trench",

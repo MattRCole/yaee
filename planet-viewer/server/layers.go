@@ -28,6 +28,7 @@ type layerInfo struct {
 	LookFor string      `json:"look_for,omitempty"`
 	Term    string      `json:"term,omitempty"`
 	Link    string      `json:"link,omitempty"`
+	Group   string      `json:"group,omitempty"`
 	Params  []paramInfo `json:"params"`
 }
 
@@ -49,6 +50,7 @@ func (s *server) handleLayers(w http.ResponseWriter, r *http.Request) {
 			LookFor: info.LookFor,
 			Term:    info.Term,
 			Link:    info.Link,
+			Group:   info.Group,
 			Params:  make([]paramInfo, 0, len(info.Params)),
 		}
 		for _, p := range info.Params {

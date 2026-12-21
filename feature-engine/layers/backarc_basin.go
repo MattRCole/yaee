@@ -34,6 +34,7 @@ const backarcSegmentEdge = 0.2
 func init() {
 	fengine.Register(BackarcBasin, newBackarcBasin)
 	fengine.Describe(BackarcBasin, fengine.FeatureInfo{
+		Group:   fengine.GroupBoundaries,
 		Summary: "Sinks a broad back-arc basin on the overriding side of subduction fronts, behind the arc and beyond the forearc basin, with a subdued central ridge. It is a stylized profile from a front cue, not recorded back-arc extension.",
 		LookFor: "A broad shallow depression a few hundred km behind subduction fronts, farther landward than the forearc basin, broken into segments along the front and faintly ridged along its deepest part. It should stay on the overriding side and fade at the plate's edge.",
 		Term:    "Back-arc basin",

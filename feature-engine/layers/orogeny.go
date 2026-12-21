@@ -30,6 +30,7 @@ func init() {
 	fengine.Register(AndeanBelt, newOrogenyBelt(yaee.OrogenyAndean))
 	fengine.Register(HimalayanBelt, newOrogenyBelt(yaee.OrogenyHimalayan))
 	fengine.Describe(AndeanBelt, fengine.FeatureInfo{
+		Group: fengine.GroupOrogens,
 		Summary: "Raises a noisy ridge over continental crust whose last mountain building was " +
 			"Andean, meaning an oceanic plate subducted beneath it. The ridge fades as the orogeny ages.",
 		LookFor: "Elongated belts along convergent margins rather than round blobs; strongest on young " +
@@ -44,6 +45,7 @@ func init() {
 		},
 	})
 	fengine.Describe(HimalayanBelt, fengine.FeatureInfo{
+		Group: fengine.GroupOrogens,
 		Summary: "Raises a noisy ridge over continental crust whose last mountain building was " +
 			"Himalayan, meaning two continents collided. The ridge fades as the orogeny ages.",
 		LookFor: "Broad, elongated high ground inside continents at collision zones, not thin lines along " +

@@ -44,6 +44,7 @@ const HotspotChain = "hotspot_chain"
 func init() {
 	fengine.Register(HotspotChain, newHotspotChain)
 	fengine.Describe(HotspotChain, fengine.FeatureInfo{
+		Group:   fengine.GroupVolcanism,
 		Summary: "Leaves a chain of seamount cones from one seeded hotspot as the plate moves over it, with the oldest and smallest edifices farthest from the active end. This is a scenario assumption: YAEE records no plumes or volcanism, so the chain is plausible fiction.",
 		LookFor: "A line of separate round highs with a size gradient: the largest cone at one end and progressively smaller ones along the plate's motion. The line should follow the plate's final motion direction, not a plate boundary, and it should stop at continental crust. Old members should read as low drowned knobs, not as a continuous ridge.",
 		Term:    "Hotspot track",

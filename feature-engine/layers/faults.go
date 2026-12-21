@@ -42,6 +42,7 @@ const (
 func init() {
 	fengine.Register(NormalFault, newNormalFault)
 	fengine.Describe(NormalFault, fengine.FeatureInfo{
+		Group:   fengine.GroupBoundaries,
 		Summary: "Steps the surface along divergent plate boundaries: a short fault face drops toward the boundary and a longer flexure rises away from it, broken into overlapping, laterally offset segments. It is a stylized scarp from YAEE's boundary kinematics, not a mapped fault.",
 		LookFor: "An asymmetric step straddling divergent boundaries, steep on the side toward the boundary and gentle away from it, with the raised side on the outside. Segments should overlap and step sideways rather than forming one continuous wall, and the layer should be strongest where plates separate fastest and absent where they converge.",
 		Term:    "Normal fault",
@@ -50,6 +51,7 @@ func init() {
 	})
 	fengine.Register(ReverseFault, newReverseFault)
 	fengine.Describe(ReverseFault, fengine.FeatureInfo{
+		Group:   fengine.GroupBoundaries,
 		Summary: "Steps the surface along convergent plate boundaries: the block toward the boundary is thrust up over a shorter face and the ground beyond it flexes down, broken into overlapping, laterally offset segments. It is a stylized scarp from YAEE's boundary kinematics, not a mapped fault.",
 		LookFor: "An asymmetric step straddling convergent boundaries, with the raised side toward the boundary and a gentler down-flexure beyond it. Segments should overlap and step sideways, and the layer should be strongest where plates converge fastest, weaker on oblique boundaries, and absent where they diverge.",
 		Term:    "Thrust fault",

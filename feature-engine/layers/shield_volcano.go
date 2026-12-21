@@ -47,6 +47,7 @@ const ShieldVolcano = "shield_volcano"
 func init() {
 	fengine.Register(ShieldVolcano, newShieldVolcano)
 	fengine.Describe(ShieldVolcano, fengine.FeatureInfo{
+		Group:   fengine.GroupVolcanism,
 		Summary: "Raises clusters of broad, low shield volcanoes with summit pit craters, on oceanic crust or, on request, any crust. This is a scenario assumption: YAEE models no magma, so the shields are plausible fiction. They are volcanic shields, not craton shields.",
 		LookFor: "Very wide, very low domes - far wider than they are tall - with a small pit at each summit, gathered in overlapping clusters rather than as steep cones. By default they sit on ocean crust and stop at a coastline; with continental on, some sit inland. Compared with arc_volcanoes they should be flatter and broader, and their clusters should merge into one massif.",
 		Term:    "Shield volcano",

@@ -179,6 +179,7 @@ async function start() {
   });
   let featureRGB = [1, 0.85, 0.3];
   let stackLayers = [];
+  let featureInfos = new Map();
   let tuner = null;
   let features = null;
   const fieldControls = initFieldControls(meta.attributes ?? [], {
@@ -245,9 +246,13 @@ async function start() {
       getFeatureLayer: () => featureLayer,
       setFeatureLayer: applyFeatureLayer
     });
-    if (tuner) stackLayers = tuner.layers;
+    if (tuner) {
+      stackLayers = tuner.layers;
+      featureInfos = tuner.infos;
+    }
   }
   features = initFeatureControls(stackLayers, {
+    infos: featureInfos,
     // A solo restored from sessionStorage, or one the server already has, is
     // still in the stack, so it wins over the URL's selection.
     initialLayer: tuner?.soloed ?? soloedType(stackLayers) ?? saved.featureLayer,

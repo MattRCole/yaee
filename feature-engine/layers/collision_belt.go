@@ -15,6 +15,7 @@ const CollisionBelt = "collision_belt"
 func init() {
 	fengine.Register(CollisionBelt, newCollisionBelt)
 	fengine.Describe(CollisionBelt, fengine.FeatureInfo{
+		Group:   fengine.GroupOrogens,
 		Summary: "Raises a noisy plateau over the surviving footprint of continental-collision events, strongest at the suture and fading outward.",
 		LookFor: "Broad high ground inside continents, centred on collision zones rather than coasts; irregular, diffuse edges. It can be weak or absent where later subduction replaced the footprint.",
 		Term:    "Continental collision",

@@ -358,6 +358,7 @@ export async function initTuner({
   rebuild();
   return {
     layers,
+    infos,
     get soloed() {
       return session?.type ?? null;
     },

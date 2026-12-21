@@ -37,6 +37,7 @@ const ForelandBasin = "foreland_basin"
 func init() {
 	fengine.Register(ForelandBasin, newForelandBasin)
 	fengine.Describe(ForelandBasin, fengine.FeatureInfo{
+		Group:   fengine.GroupBasins,
 		Summary: "Sinks a broad asymmetric depression beside collision belts on the continental side, with a flexural foredeep, a gentle forebulge, and a shallow back-bulge. It is a stylized profile from collision records, not a reconstruction of a basin.",
 		LookFor: "A wide one-sided low just outside a collision belt, deepest near the belt and shallowing outward through a faint low ridge before fading; irregular edges and along-strike ends rather than a circle or a symmetric crater. It should sit on continental crust, not inside the orogen, and not on oceanic crust.",
 		Term:    "Foreland basin",

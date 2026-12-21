@@ -83,6 +83,7 @@ func init() {
 		})
 	}
 	fengine.Describe(CaveSystem, fengine.FeatureInfo{
+		Group:   fengine.GroupSubsurface,
 		Summary: "Reports cave system potentials as oracle information from host, structural, and volcanic cues. It is an inference, not a cave or an entrance: climate, groundwater, erosion, and entrances come from world-sim.",
 		LookFor: "In the oracle output, not the map: this layer never changes the surface. Each class should respect its host or setting gate, and its record should name what downstream still has to supply.",
 		Term:    "Cave",

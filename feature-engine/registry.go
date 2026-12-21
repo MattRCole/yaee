@@ -93,8 +93,19 @@ type FeatureInfo struct {
 	LookFor string      // what a reviewer should see when it works
 	Term    string      // a search term for the real-world feature
 	Link    string      // an optional reference URL
+	Group   string      // the feature's family, one of the Group constants
 	Params  []ParamSpec // tunable parameters
 }
+
+// Feature groups, for subdividing a long layer list in a client. A client
+// shows them in this order; an ungrouped feature falls in "Other".
+const (
+	GroupBoundaries = "Plate boundaries"
+	GroupOrogens    = "Orogens and rifts"
+	GroupVolcanism  = "Volcanism"
+	GroupBasins     = "Basins and uplift"
+	GroupSubsurface = "Subsurface"
+)
 
 var infos = make(map[string]FeatureInfo)
 

@@ -46,6 +46,7 @@ var foldRatios = [...]float64{1, 1.6, 2.3}
 func init() {
 	fengine.Register(FoldBelt, newFoldBelt)
 	fengine.Describe(FoldBelt, fengine.FeatureInfo{
+		Group:   fengine.GroupOrogens,
 		Summary: "Raises a segmented belt of folds, thrust ridges, and cracks over folded crust, following the subduction front. It is a stylized texture from YAEE cues, not measured fold or fault geometry.",
 		LookFor: "Ridges roughly parallel to the front, segmented into massifs, with asymmetric limbs, offset segments rather than continuous bands, and narrow cracks cutting across them. A second crack family should cross the first at a conjugate angle, and short markers crossing the belt should step sideways across its axis. It should appear only where fold_direction records convergence, and be strongest where the shortening proxy is large. An old belt should be lower and smoother than a young one; a gentle low should sit on the landward side and a narrower one on the oceanward side; the ground along cracks should be rougher than the ground between them; enclosed lows should sit between adjacent thrust ridges.",
 		Term:    "Fold and thrust belt",

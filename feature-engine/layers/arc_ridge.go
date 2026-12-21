@@ -31,6 +31,7 @@ const ArcRidge = "arc_ridge"
 func init() {
 	fengine.Register(ArcRidge, newArcRidge)
 	fengine.Describe(ArcRidge, fengine.FeatureInfo{
+		Group:   fengine.GroupVolcanism,
 		Summary: "Raises a broad, segmented ridge along the volcanic arc on the overriding side of subduction fronts, with small summits on its crest. This is a scenario assumption: YAEE models no magma, so treat the arc as plausible fiction.",
 		LookFor: "A continuous band parallel to subduction fronts, farther landward than the forearc basin, broken into stretches of differing height with occasional small peaks. It should follow the front's bends, stay on the overriding side, and not read as a row of isolated cones.",
 		Term:    "Volcanic arc",

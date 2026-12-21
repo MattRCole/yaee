@@ -29,6 +29,7 @@ const TransformFabric = "transform_fabric"
 func init() {
 	fengine.Register(TransformFabric, newTransformFabric)
 	fengine.Describe(TransformFabric, fengine.FeatureInfo{
+		Group:   fengine.GroupBoundaries,
 		Summary: "Adds a shallow trough and faint parallel ridges along boundaries where plates slide past each other, as a stylized transform and fracture-zone fabric.",
 		LookFor: "Faint corrugations parallel to the boundary, fading with distance, strongest along fast lateral boundaries. There should be nothing at purely convergent or divergent margins, and the pattern should not wander into plate interiors.",
 		Term:    "Fracture zone",

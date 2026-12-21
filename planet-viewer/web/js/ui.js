@@ -164,14 +164,38 @@ export function initFieldControls(attributes, { onFieldChange, initialField = ""
   return { field: set(initialField), set };
 }
 
+// FEATURE_GROUPS is the order the feature select shows the registry's layer
+// groups in. A layer with an unknown or missing group goes in "Other".
+export const FEATURE_GROUPS = [
+  "Plate boundaries", "Orogens and rifts", "Volcanism",
+  "Basins and uplift", "Subsurface", "Other"
+];
+
+// groupLayers buckets layers by the group their type's registry info declares,
+// preserving the stack's order inside each bucket. It returns [label, layers]
+// pairs in FEATURE_GROUPS order, leaving out empty groups.
+export function groupLayers(layers, infos = new Map()) {
+  const byGroup = new Map(FEATURE_GROUPS.map(label => [label, []]));
+  for (const layer of layers) {
+    const group = infos.get(layer.type)?.group;
+    const label = byGroup.has(group) ? group : "Other";
+    byGroup.get(label).push(layer);
+  }
+  return FEATURE_GROUPS
+    .map(label => [label, byGroup.get(label)])
+    .filter(([, list]) => list.length > 0);
+}
+
 // initFeatureControls fills the layer select and wires the feature-colour
-// fade. The controls are hidden when the stack has no layers. initialLayer is
-// applied when the stack still has it, and the effective layer is returned:
-// with no layers the saved choice is kept, with a stale one it is dropped.
-// set() changes the selection without firing onLayerChange, for callers that
-// already know the stack has the layer (the tuner's solo restore).
+// fade. The controls are hidden when the stack has no layers. infos maps a
+// layer type to its registry metadata, so the list is grouped by family.
+// initialLayer is applied when the stack still has it, and the effective layer
+// is returned: with no layers the saved choice is kept, with a stale one it is
+// dropped. set() changes the selection without firing onLayerChange, for
+// callers that already know the stack has the layer (the tuner's solo restore).
 export function initFeatureControls(layers, {
-  onLayerChange, onMixChange, onClassChange, onDepthChange, initialLayer = "", initialMix
+  infos = new Map(), onLayerChange, onMixChange, onClassChange, onDepthChange,
+  initialLayer = "", initialMix
 }) {
   const controls = document.getElementById("featureControls");
   const select = document.getElementById("featureLayer");
@@ -184,11 +208,16 @@ export function initFeatureControls(layers, {
     controls.hidden = true;
     return { layer: initialLayer, set: () => initialLayer, setClasses: () => "" };
   }
-  for (const layer of layers) {
-    const option = document.createElement("option");
-    option.value = layer.type;
-    option.textContent = layer.type;
-    select.append(option);
+  for (const [label, members] of groupLayers(layers, infos)) {
+    const group = document.createElement("optgroup");
+    group.label = label;
+    for (const layer of members) {
+      const option = document.createElement("option");
+      option.value = layer.type;
+      option.textContent = layer.type;
+      group.append(option);
+    }
+    select.append(group);
   }
   select.addEventListener("change", () => onLayerChange(select.value));
   classSelect.addEventListener("change", () => onClassChange(classSelect.value));
