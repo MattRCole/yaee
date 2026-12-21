@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Michael D Henderson.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package yaee
+package config
 
 import (
 	"errors"
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee/internal/cerrs"
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/cerrs"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 // ErrInvalidConfig is wrapped by every error that Config.Validate

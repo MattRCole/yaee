@@ -5,8 +5,8 @@ package layers
 import (
 	"math"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // frontSide selects which side of a subduction front a distance is measured

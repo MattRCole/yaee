@@ -6,8 +6,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // TestSmoothPolylineReducesWiggle: a zigzag is flatter after smoothing, and a

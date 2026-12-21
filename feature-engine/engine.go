@@ -11,7 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/maloquacious/yaee"
+	"github.com/mattrcole/yaee"
 )
 
 // Engine is a packed artifact prepared for queries: the world's Env and the

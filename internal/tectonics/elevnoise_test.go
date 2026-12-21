@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/maloquacious/yaee/internal/model"
+	"github.com/mattrcole/yaee/internal/core/model"
 )
 
 // noiseWorld returns a world of n samples whose elevation is z

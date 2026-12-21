@@ -6,8 +6,8 @@ import (
 	"math"
 	"sync"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // smoothK is the number of samples a smooth surface lookup fits.

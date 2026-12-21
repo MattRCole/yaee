@@ -3,7 +3,7 @@
 
 package tectonics
 
-import "github.com/maloquacious/yaee/internal/model"
+import "github.com/mattrcole/yaee/internal/core/model"
 
 const (
 	domainOriginInitial uint8 = iota + 1

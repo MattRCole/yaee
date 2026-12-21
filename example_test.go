@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/maloquacious/yaee"
+	"github.com/mattrcole/yaee"
 )
 
 // Generate a small world and read its data.

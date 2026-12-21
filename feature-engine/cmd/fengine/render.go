@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // renderCommand draws the composed modifier, and with -split one image per

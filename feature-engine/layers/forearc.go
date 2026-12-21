@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // Forearc shapes the margin between a subduction front and its arc on the

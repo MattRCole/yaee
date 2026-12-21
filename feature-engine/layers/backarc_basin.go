@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // BackarcBasin lowers a broad basin on the overriding side of subduction

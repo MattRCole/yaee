@@ -6,8 +6,8 @@ import (
 	"math"
 	"sort"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // pathContext is one kind of the world's paths, smoothed and re-detailed.

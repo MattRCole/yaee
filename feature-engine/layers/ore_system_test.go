@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // oreComposer builds the ore layer with the given params.

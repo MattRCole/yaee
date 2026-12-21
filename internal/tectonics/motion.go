@@ -8,8 +8,8 @@ import (
 	"math"
 	"math/rand/v2"
 
-	"github.com/maloquacious/yaee/internal/model"
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/core/model"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 // Motion is the stage that gives every plate its initial movement (§3:

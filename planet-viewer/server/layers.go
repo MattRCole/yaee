@@ -7,7 +7,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // paramInfo is one tunable parameter of a feature type, in the shape the

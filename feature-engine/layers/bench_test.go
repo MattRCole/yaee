@@ -9,8 +9,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // benchWorld loads the full-scale world in tmp, for measuring lookups.

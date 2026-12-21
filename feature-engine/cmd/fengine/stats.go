@@ -10,8 +10,8 @@ import (
 	"os"
 	"sort"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // layerStats is the review summary of one layer over the world's samples.

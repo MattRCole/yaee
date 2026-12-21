@@ -9,7 +9,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/maloquacious/yaee/internal/cerrs"
+	"github.com/mattrcole/yaee/internal/cerrs"
 )
 
 // Errors returned by Triangulate. Test for them with errors.Is.

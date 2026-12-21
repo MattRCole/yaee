@@ -1,9 +1,13 @@
 // Copyright (c) 2026 Michael D Henderson.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package yaee
+package world
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/mattrcole/yaee/internal/core/config"
+)
 
 // World is a generated world: a set of samples spread evenly over a
 // sphere, the triangulation that connects them, and data for each
@@ -18,7 +22,7 @@ import "fmt"
 // rejected by Write.
 type World struct {
 	// Config is the configuration that generated the world.
-	Config Config
+	Config config.Config
 
 	// Version is the version of this library that generated the world,
 	// as a semantic version string such as "1.0.0".
@@ -1003,3 +1007,6 @@ func (t ElementType) String() string {
 	}
 	return fmt.Sprintf("ElementType(%d)", uint8(t))
 }
+
+// Config is the configuration that generated a world.
+type Config = config.Config

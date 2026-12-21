@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // factInfluenceCutoff is the least influence a raster cell needs to belong to

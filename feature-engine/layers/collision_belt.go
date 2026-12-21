@@ -3,7 +3,7 @@
 package layers
 
 import (
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // CollisionBelt raises a noisy plateau over the surviving footprint of

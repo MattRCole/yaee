@@ -26,9 +26,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/internal/render"
-	"github.com/maloquacious/yaee/internal/stats"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/internal/render"
+	"github.com/mattrcole/yaee/internal/stats"
 )
 
 // Exit statuses.

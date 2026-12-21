@@ -12,7 +12,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/maloquacious/yaee/internal/dotenv"
+	"github.com/mattrcole/yaee/internal/dotenv"
 )
 
 func TestLoadInvalidEnvironment(t *testing.T) {

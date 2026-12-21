@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // potentialRegions is one class at one depth and its regions.

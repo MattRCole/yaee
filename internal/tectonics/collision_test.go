@@ -9,8 +9,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/maloquacious/yaee/internal/model"
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/core/model"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 // at returns the unit position at the given longitude, in degrees from

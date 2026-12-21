@@ -9,8 +9,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // prismWorld generates a world fine enough that samples fall inside the

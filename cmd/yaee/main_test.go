@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/internal/stats"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/internal/stats"
 )
 
 // yaeeRun runs the command and returns its exit status and output.

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // OceanRidge raises oceanic crust that formed recently at a spreading ridge,

@@ -1,4 +1,4 @@
-module github.com/maloquacious/yaee
+module github.com/mattrcole/yaee
 
 go 1.27.4
 

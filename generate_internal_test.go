@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/maloquacious/yaee/internal/model"
-	"github.com/maloquacious/yaee/internal/rocks"
+	"github.com/mattrcole/yaee/internal/core/model"
+	"github.com/mattrcole/yaee/internal/rocks"
 )
 
 // TestRockTypeAddsOnly checks that the rock type stage leaves every

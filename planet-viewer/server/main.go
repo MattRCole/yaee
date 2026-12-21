@@ -24,9 +24,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
-	_ "github.com/maloquacious/yaee/feature-engine/layers"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
+	_ "github.com/mattrcole/yaee/feature-engine/layers"
 )
 
 // maxCells is the most cells a tile may have per side. PROTOCOL.md fixes it at

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // caveComposer builds the cave layer with the given params.

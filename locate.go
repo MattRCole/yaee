@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 // Locator finds, for any direction from the centre of a World's sphere,

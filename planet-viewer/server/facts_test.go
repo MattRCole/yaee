@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // ensureAllFacts extracts every enabled layer, for tests that need the facts.

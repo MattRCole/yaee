@@ -10,7 +10,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 type recorder struct {

@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // classNames returns the classes the layer's feature declares, in its order.

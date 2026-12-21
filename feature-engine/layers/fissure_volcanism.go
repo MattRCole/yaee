@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // FissureVolcanism raises a field of low eruptive fissure ridges and broad

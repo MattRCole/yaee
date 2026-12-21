@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // loadArtifact reads the artifact at path, or the embedded one when path is

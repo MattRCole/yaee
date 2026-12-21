@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Michael D Henderson.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package yaee
+package world
 
 import (
 	"bytes"
@@ -13,7 +13,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 func TestDerivePathsTopologyAndDeterminism(t *testing.T) {
@@ -142,7 +142,7 @@ func TestBoundaryNormalUsesPlateLabelsForAtoBOrientation(t *testing.T) {
 	triangles := [][3]int32{{0, 1, 2}}
 	plates := []int32{0, 1, 1}
 	elevation := []float64{-1, -1, -1}
-	_, paths, meshNormals, err := derivePathsWithNormals(context.Background(), positions, triangles, plates, elevation)
+	_, paths, meshNormals, err := DerivePathsWithNormals(context.Background(), positions, triangles, plates, elevation)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestBoundaryNormalUsesPlateLabelsForAtoBOrientation(t *testing.T) {
 		{Axis: [3]float64{0, 0, 1}},
 		{Axis: [3]float64{0, 0, 1}},
 	}
-	kinematics := deriveBoundaryKinematics(paths, meshNormals, motions, 1)
+	kinematics := DeriveBoundaryKinematics(paths, meshNormals, motions, 1)
 	for i, sample := range kinematics[0].Samples {
 		if sample.Flags != (BoundaryKinematicsNormalAvailable | BoundaryKinematicsTangentAvailable) {
 			t.Fatalf("control %d has flags %02b; want a complete frame", i, sample.Flags)

@@ -5,7 +5,7 @@ package fengine
 import (
 	"fmt"
 
-	"github.com/maloquacious/yaee"
+	"github.com/mattrcole/yaee"
 )
 
 // Kind says whether an oracle record is known or inferred.

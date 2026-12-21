@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // faultWorld is the tiny two-plate world with a fast rotation of one plate,

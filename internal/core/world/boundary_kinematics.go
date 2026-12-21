@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Michael D Henderson.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package yaee
+package world
 
 import "math"
 
-// deriveBoundaryKinematics projects the relative velocities of the final
+// DeriveBoundaryKinematics projects the relative velocities of the final
 // PLAT rotations onto the final PATH controls. It adds no event history or
 // geology; the geometry is the final contour extracted as in §6.
-func deriveBoundaryKinematics(paths []Path, meshNormals [][][3]float64, motions []PlateMotion, radius float64) []BoundaryPathKinematics {
+func DeriveBoundaryKinematics(paths []Path, meshNormals [][][3]float64, motions []PlateMotion, radius float64) []BoundaryPathKinematics {
 	out := make([]BoundaryPathKinematics, 0)
 	for pathIndex, path := range paths {
 		if path.Kind != PathPlateBoundary {

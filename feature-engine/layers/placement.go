@@ -5,8 +5,8 @@ package layers
 import (
 	"math"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // extent is the band limit and bounding cap a layer reports.

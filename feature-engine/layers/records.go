@@ -6,8 +6,8 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // boundarySegment is one edge of the sample mesh whose endpoints belong to

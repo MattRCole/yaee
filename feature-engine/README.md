@@ -77,7 +77,7 @@ a registry so a configuration can list, tune, disable, and reorder them.
 ## Public API
 
 The Go API is documented in the package comment and at
-[pkg.go.dev](https://pkg.go.dev/github.com/maloquacious/yaee/feature-engine).
+[pkg.go.dev](https://pkg.go.dev/github.com/mattrcole/yaee/feature-engine).
 The stable surface is small: `Engine` for clients that open an artifact
 (`Open`, `NewEngine`, `Height`, `Info`, `Regions`, `Classes`), the
 `Composer` and its types for clients that build a stack, the oracle types,

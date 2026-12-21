@@ -14,8 +14,8 @@ import (
 	"math/rand/v2"
 	"sync"
 
-	"github.com/maloquacious/yaee/internal/model"
-	"github.com/maloquacious/yaee/internal/noise"
+	"github.com/mattrcole/yaee/internal/core/model"
+	"github.com/mattrcole/yaee/internal/core/noise"
 )
 
 // Parameters of the rock noise that are not in Params. They are the

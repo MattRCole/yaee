@@ -10,3 +10,5 @@
 tmp/
 WORKFLOW_LOCAL.md
 feature-engine/cmd/fengine/artifact.yaee
+planet-viewer/server/server
+planet-viewer/server/server.test

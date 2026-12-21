@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // preset is a named, described layer stack, written as one JSON object:

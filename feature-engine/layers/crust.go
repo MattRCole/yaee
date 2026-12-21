@@ -7,8 +7,8 @@ import (
 	"math"
 	"sort"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // continentContext is the continental crust region as a continuous function:

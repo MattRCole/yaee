@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // evalCommand prints the composed modifier at one point as JSON.

@@ -11,7 +11,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/maloquacious/yaee"
+	"github.com/mattrcole/yaee"
 )
 
 // initialWorld returns the initial world of about n samples.

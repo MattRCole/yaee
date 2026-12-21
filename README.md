@@ -31,7 +31,7 @@ With the defaults about a quarter of the sphere is land, half of the continental
 What it does not have:
 
 - Relief finer than the sample spacing. The world is the coarse crust; a client adds detail.
-- Erosion by water, or rivers. Erosion is planned ([#34](https://github.com/maloquacious/yaee/issues/34)).
+- Erosion by water, or rivers. Erosion is a separate concern whose home is still being decided; see [docs/project-direction.md](docs/project-direction.md).
 - Climate or biomes. A client computes them.
 - Clean coasts. Continents contain channels of oceanic crust 1 to 6 samples wide, which the generator leaves in place; [docs/datafile.md](docs/datafile.md) gives their extent under `crust_type`.
 - Geological feature histories and authoritative feature geometry. `SFRN` and `TEVT` are independent YAEE-model snapshots at native sample scale, not episodes or geological observations. Collision points are not connected suture geometry; rift traces are not faults or grabens. They add no sub-grid detail.
@@ -39,7 +39,7 @@ What it does not have:
 - Geological provenance, cratons, basement age, lithology, strength, layering, or temperature. Y5 cohort IDs record only YAEE-defined crust-material origins; their final map is sample-indexed and is not geological topology.
 - The same bytes on every CPU architecture. A configuration gives the same datafile on machines of one architecture; ARM and AMD may differ.
 
-[PLAN.md](PLAN.md) lists what is built and what comes next.
+[PLAN.md](PLAN.md) is the generator's plan; the subprojects have their own.
 
 ## What it does, and will do
 
@@ -49,7 +49,7 @@ What it does not have:
 - Writes a datafile specified in [docs/datafile.md](docs/datafile.md), completely enough to write a reader in another language.
 - Provides a command, `cmd/yaee`, for developing and testing the generator, which also renders images so a person can check the look of a world.
 
-Tectonics and rock type are the stages built so far. River erosion is planned next. Climate and biomes are left to the client.
+Tectonics and rock type are the stages built so far. Erosion is a separate concern whose home is still being decided. Climate and biomes are left to the client.
 
 ## Projects in this repository
 

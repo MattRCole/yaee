@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // BroadUplift raises and lowers the surface over thousands of kilometres as

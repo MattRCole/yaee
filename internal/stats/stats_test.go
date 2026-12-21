@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 const testRadius = 1000.0

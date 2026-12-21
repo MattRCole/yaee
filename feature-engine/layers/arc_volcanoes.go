@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // ArcVolcanoes places volcanic cones along the subduction fronts of the last

@@ -69,8 +69,8 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/maloquacious/yaee/feature-engine"
-	_ "github.com/maloquacious/yaee/feature-engine/layers"
+	"github.com/mattrcole/yaee/feature-engine"
+	_ "github.com/mattrcole/yaee/feature-engine/layers"
 )
 
 func main() {}

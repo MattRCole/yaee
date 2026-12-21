@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
-	"github.com/maloquacious/yaee/feature-engine/layers"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine/layers"
 )
 
 // The tile response layout, little endian: a fixed 36-byte header, then

@@ -2,7 +2,7 @@
 
 package layers
 
-import "github.com/maloquacious/yaee/feature-engine"
+import "github.com/mattrcole/yaee/feature-engine"
 
 // raiseByMask interpolates a per-sample mask at p and turns it into a noisy
 // rise: amplitude × mask × (1 + roughness × noise). The interpolation is the

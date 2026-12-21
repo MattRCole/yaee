@@ -9,10 +9,11 @@ import (
 	"math"
 	"slices"
 
-	"github.com/maloquacious/yaee/internal/model"
-	"github.com/maloquacious/yaee/internal/rocks"
-	"github.com/maloquacious/yaee/internal/sphere"
-	"github.com/maloquacious/yaee/internal/tectonics"
+	"github.com/mattrcole/yaee/internal/core/model"
+	"github.com/mattrcole/yaee/internal/core/sphere"
+	"github.com/mattrcole/yaee/internal/core/world"
+	"github.com/mattrcole/yaee/internal/rocks"
+	"github.com/mattrcole/yaee/internal/tectonics"
 )
 
 // Generate builds the world that cfg describes.
@@ -138,9 +139,9 @@ func validateCheckpoints(cfg Config, times []float64, onCheckpoint func(*World) 
 func newModelWorld(cfg Config) (*model.World, error) {
 	// The samples and their triangulation are computed once and never
 	// change (§6).
-	mesh, err := sphere.Triangulate(sphere.FibonacciPoints(cfg.sampleCount()))
+	mesh, err := sphere.Triangulate(sphere.FibonacciPoints(sphere.SampleCount(cfg.Radius, cfg.SampleSpacing)))
 	if err != nil {
-		return nil, fmt.Errorf("yaee: triangulating %d samples: %w", cfg.sampleCount(), err)
+		return nil, fmt.Errorf("yaee: triangulating %d samples: %w", sphere.SampleCount(cfg.Radius, cfg.SampleSpacing), err)
 	}
 
 	return model.NewWorld(mesh, model.Params{
@@ -512,11 +513,11 @@ func export(ctx context.Context, cfg Config, mw *model.World) (*World, error) {
 	}
 	var err error
 	var meshNormals [][][3]float64
-	w.Junctions, w.Paths, meshNormals, err = derivePathsWithNormals(ctx, w.Positions, w.Triangles, mw.Plate, mw.Elevation)
+	w.Junctions, w.Paths, meshNormals, err = world.DerivePathsWithNormals(ctx, w.Positions, w.Triangles, mw.Plate, mw.Elevation)
 	if err != nil {
 		return nil, err
 	}
-	w.BoundaryKinematics = deriveBoundaryKinematics(w.Paths, meshNormals, w.PlateMotions, cfg.Radius)
+	w.BoundaryKinematics = world.DeriveBoundaryKinematics(w.Paths, meshNormals, w.PlateMotions, cfg.Radius)
 	return w, nil
 }
 

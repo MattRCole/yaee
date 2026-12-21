@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maloquacious/yaee"
+	"github.com/mattrcole/yaee"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/example.yaee and the example in docs/datafile.md")

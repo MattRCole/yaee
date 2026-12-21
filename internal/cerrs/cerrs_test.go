@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/maloquacious/yaee/internal/cerrs"
+	"github.com/mattrcole/yaee/internal/cerrs"
 )
 
 func TestError(t *testing.T) {

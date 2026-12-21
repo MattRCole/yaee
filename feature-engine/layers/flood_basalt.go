@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // FloodBasalt raises broad, smooth domes as assumed large igneous provinces or

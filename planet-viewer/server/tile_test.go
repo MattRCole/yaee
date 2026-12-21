@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
-	"github.com/maloquacious/yaee/feature-engine/layers"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine/layers"
 )
 
 // testServer packs a small generated world with one ocean-ridge layer and

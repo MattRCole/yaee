@@ -5,7 +5,7 @@ package layers
 import (
 	"testing"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // TestEveryLayerDeclaresAmplitude: a layer without an amplitude declaration

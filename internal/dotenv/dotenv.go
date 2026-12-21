@@ -11,7 +11,7 @@ import (
 	"os"
 
 	"github.com/joho/godotenv"
-	"github.com/maloquacious/yaee/internal/cerrs"
+	"github.com/mattrcole/yaee/internal/cerrs"
 )
 
 const (

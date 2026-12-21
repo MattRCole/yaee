@@ -10,9 +10,9 @@ import (
 	"math/rand/v2"
 	"slices"
 
-	"github.com/maloquacious/yaee/internal/model"
-	"github.com/maloquacious/yaee/internal/noise"
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/core/model"
+	"github.com/mattrcole/yaee/internal/core/noise"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 // Constants of the initial crust. The paper gives the parameters of the

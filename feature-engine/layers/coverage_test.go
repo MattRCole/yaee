@@ -6,8 +6,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // coverageCutoff is the least influence a sample needs to count as covered.

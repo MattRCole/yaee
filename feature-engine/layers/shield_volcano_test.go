@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // shieldWorld generates a world at the given sample spacing with every sample

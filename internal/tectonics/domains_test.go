@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/maloquacious/yaee/internal/model"
+	"github.com/mattrcole/yaee/internal/core/model"
 )
 
 func TestInitialDomainComponentsAreOrderedByMinimumSample(t *testing.T) {

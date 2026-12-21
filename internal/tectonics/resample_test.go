@@ -10,8 +10,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/maloquacious/yaee/internal/model"
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/core/model"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 // snapshot is a copy of every per-sample slice of a world.

@@ -3,7 +3,7 @@
 `yaee` is a Go library that generates worlds by simulating plate tectonics on a sphere.
 Process rules (checks, versioning, commits, where scratch files go) are in @WORKFLOW.md.
 This file says what we are building; WORKFLOW.md says how we work.
-The order in which it gets built, and what "done" means for each step, are in [PLAN.md](PLAN.md).
+The order in which it gets built, and what "done" means for each step, are in [PLAN.md](PLAN.md), the generator's plan; each subproject has its own.
 If the two disagree about what the product is, this file wins.
 
 ## What we are building
@@ -53,10 +53,10 @@ We want the unattended path through it: seed and configuration in, world out.
 
 ## Where the generator is going
 
-Tectonics is the first stage, not the whole generator.
-Rock type comes next, then erosion ([#34](https://github.com/maloquacious/yaee/issues/34)).
+Tectonics and rock type are the stages built so far.
+Erosion is a separate concern whose home is still being decided; feature-engine's former hard stop at erosion is under revision.
 Climate and biomes are not part of yaee: the client computes them (Hāmwold has its own temperature, moisture, and biomes). Decided 2026-11-12.
-`docs/research/papers.md` also lists two erosion papers (Cordonnier et al. 2016; Tzathas et al. 2024) as references for that work.
+`docs/research/papers.md` lists two erosion papers (Cordonnier et al. 2016; Tzathas et al. 2024) as references for that work.
 
 **Relief: the generator stops at the coarse crust. §5 is on hold.**
 The tectonic simulation yields a coarse crust; the paper's §5 amplifies it into detailed relief.
@@ -65,7 +65,7 @@ On hold is not ruled out: do not implement §5 without being asked, and do not r
 
 So keep both paths open:
 
-- Build the generator as stages that each take the world data and add to it, so rock type and erosion can follow tectonics without reworking it.
+- Build the generator as stages that each take the world data and add to it, so rock type and later stages can follow tectonics without reworking it.
 - Keep everything the simulation computes per sample (Table 1), not just elevation. Later stages and amplification both need crust type, ages, and fold and ridge directions.
 - Give the datafile a format version and room for new per-sample data, so a later stage adds to the file instead of breaking its readers.
 
@@ -138,7 +138,7 @@ The command is used by agents too: it never prompts, it reports errors on standa
 | `docs/datafile.md` | The datafile specification. `testdata/example.yaee` is the example it lists byte by byte; a test keeps the two and the writer in step |
 | `docs/research/` | Reference papers. `papers.md` has the citations and links; the PDFs are not committed |
 | `feature-engine/` | A separate Go module: composes procedural geological feature layers over a yaee world into a queryable artifact. Not part of yaee's public API; it never changes yaee's datafile. Its `README.md` and `PLAN.md` are its documentation |
-| `planet-viewer/` | A viewer for a packed feature-engine artifact: a Go tile server and a WebGL2 front end. `PROTOCOL.md` is the contract between them; the tile format is specified there |
+| `planet-viewer/` | A viewer for a packed artifact: a Go tile server and a WebGL2 front end. `PROTOCOL.md` is the contract between them; the tile format is specified there, and `PLAN.md` states what it is meant to show |
 | `tmp/` | All scratch output: binaries, generated worlds, images. Git-ignored, and excluded from `./...` by the `ignore` directive in `go.mod` |
 
 ## Conventions

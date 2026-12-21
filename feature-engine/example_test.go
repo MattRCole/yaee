@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
-	_ "github.com/maloquacious/yaee/feature-engine/layers"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
+	_ "github.com/mattrcole/yaee/feature-engine/layers"
 )
 
 // exampleFeature is a Feature with a fixed modifier, so the first example's

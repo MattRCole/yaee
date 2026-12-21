@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/maloquacious/yaee"
+	"github.com/mattrcole/yaee"
 )
 
 // smallConfig returns a valid Config with about n samples.
@@ -286,7 +286,7 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 	}
 
 	// The documentation of Config shows the same text.
-	source, err := os.ReadFile("config.go")
+	source, err := os.ReadFile("internal/core/config/config.go")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,9 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
-	"github.com/maloquacious/yaee/feature-engine/layers"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine/layers"
 )
 
 // packedEngine packs a small world with a cave and ore stack and opens it.

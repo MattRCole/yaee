@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // maxStackBody bounds a PUT /stack body.

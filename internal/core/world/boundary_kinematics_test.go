@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Michael D Henderson.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package yaee
+package world
 
 import (
 	"math"
@@ -34,7 +34,7 @@ func TestBoundaryKinematicsAnalyticMotions(t *testing.T) {
 				{Axis: [3]float64{0, 0, 1}},
 				{Axis: test.axis, AngularSpeed: test.angularSpeed},
 			}
-			got := deriveBoundaryKinematics(path, meshNormals, motions, 2)[0].Samples[0]
+			got := DeriveBoundaryKinematics(path, meshNormals, motions, 2)[0].Samples[0]
 			if got.Flags != (BoundaryKinematicsNormalAvailable | BoundaryKinematicsTangentAvailable) {
 				t.Fatalf("flags = %02b, want both frame components available", got.Flags)
 			}
@@ -66,7 +66,7 @@ func TestBoundaryKinematicsVaryAlongCurve(t *testing.T) {
 		{Axis: [3]float64{0, 0, 1}},
 		{Axis: [3]float64{1, 0, 0}, AngularSpeed: 1},
 	}
-	got := deriveBoundaryKinematics(paths, normals, motions, 1)[0].Samples
+	got := DeriveBoundaryKinematics(paths, normals, motions, 1)[0].Samples
 	if got[0].NormalSpeed != -1 || got[1].NormalSpeed != 1 {
 		t.Fatalf("normal speeds = %g, %g; want local variation -1, +1", got[0].NormalSpeed, got[1].NormalSpeed)
 	}
@@ -81,7 +81,7 @@ func TestBoundaryKinematicsDegenerateAndZeroMotion(t *testing.T) {
 			Controls: []SplineControl{{Position: position, Tangent: [3]float64{1, 0, 0}}}},
 	}
 	zero := PlateMotion{Axis: [3]float64{0, 0, 1}}
-	got := deriveBoundaryKinematics(path, [][][3]float64{{{0, 1, 0}}, {}}, []PlateMotion{zero, zero}, 1)
+	got := DeriveBoundaryKinematics(path, [][][3]float64{{{0, 1, 0}}, {}}, []PlateMotion{zero, zero}, 1)
 	if len(got) != 1 || got[0].PathIndex != 0 {
 		t.Fatalf("records = %+v; want only boundary path 0", got)
 	}
@@ -94,7 +94,7 @@ func TestBoundaryKinematicsDegenerateAndZeroMotion(t *testing.T) {
 		Kind: PathPlateBoundary, PlateA: 0, PlateB: 1,
 		Controls: []SplineControl{{Position: position}},
 	}}
-	got = deriveBoundaryKinematics(degenerate, [][][3]float64{{{0, 1, 0}}}, []PlateMotion{zero, zero}, 1)
+	got = DeriveBoundaryKinematics(degenerate, [][][3]float64{{{0, 1, 0}}}, []PlateMotion{zero, zero}, 1)
 	if sample := got[0].Samples[0]; sample.Flags != 0 ||
 		sample.Normal != [3]float64{} || sample.Tangent != [3]float64{} ||
 		sample.NormalSpeed != 0 || sample.TangentialSpeed != 0 {
@@ -103,12 +103,12 @@ func TestBoundaryKinematicsDegenerateAndZeroMotion(t *testing.T) {
 
 	parallelNormal := [][][3]float64{{{1, 0, 0}}}
 	path[0].Controls[0].Tangent = [3]float64{1, 0, 0}
-	got = deriveBoundaryKinematics(path[:1], parallelNormal, []PlateMotion{zero, zero}, 1)
+	got = DeriveBoundaryKinematics(path[:1], parallelNormal, []PlateMotion{zero, zero}, 1)
 	if sample := got[0].Samples[0]; sample.Flags != BoundaryKinematicsTangentAvailable ||
 		sample.Normal != [3]float64{} || sample.NormalSpeed != 0 {
 		t.Fatalf("parallel local directions = %+v; want tangent only", sample)
 	}
-	if empty := deriveBoundaryKinematics(nil, nil, nil, 1); empty == nil || len(empty) != 0 {
+	if empty := DeriveBoundaryKinematics(nil, nil, nil, 1); empty == nil || len(empty) != 0 {
 		t.Fatalf("no-path result = %#v; want non-nil empty slice", empty)
 	}
 }

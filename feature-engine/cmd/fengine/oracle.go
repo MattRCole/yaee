@@ -9,7 +9,7 @@ import (
 	"math"
 	"os"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // oracleCommand prints the oracle records at one point, or one set per depth

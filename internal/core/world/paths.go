@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Michael D Henderson.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package yaee
+package world
 
 import (
 	"cmp"
@@ -16,15 +16,15 @@ import (
 // representation, not the paper's §6 tracking of moving boundary
 // triangles: paths describe only the final sample labels and elevation.
 func derivePaths(ctx context.Context, positions [][3]float64, triangles [][3]int32, plate []int32, elevation []float64) ([]PathJunction, []Path, error) {
-	junctions, paths, _, err := derivePathsWithNormals(ctx, positions, triangles, plate, elevation)
+	junctions, paths, _, err := DerivePathsWithNormals(ctx, positions, triangles, plate, elevation)
 	return junctions, paths, err
 }
 
-// derivePathsWithNormals also returns one A-to-B mesh-side direction for
+// DerivePathsWithNormals also returns one A-to-B mesh-side direction for
 // each control of each path. The path geometry is still the final-mesh
 // contour described by §6; these side directions are derived from final
 // plate labels, not from elevation or from event-time boundary tracking.
-func derivePathsWithNormals(ctx context.Context, positions [][3]float64, triangles [][3]int32, plate []int32, elevation []float64) ([]PathJunction, []Path, [][][3]float64, error) {
+func DerivePathsWithNormals(ctx context.Context, positions [][3]float64, triangles [][3]int32, plate []int32, elevation []float64) ([]PathJunction, []Path, [][][3]float64, error) {
 	nets := make(map[networkKey]*pathGraph)
 	graph := func(key networkKey) *pathGraph {
 		g := nets[key]

@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/maloquacious/yaee"
+	"github.com/mattrcole/yaee"
 )
 
 // exampleWorld reads the small example world of the parent module.

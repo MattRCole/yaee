@@ -7,8 +7,8 @@ import (
 	"math"
 	"sort"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // NormalFault and ReverseFault draw segmented fault scarps along plate

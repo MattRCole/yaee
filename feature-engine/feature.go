@@ -6,7 +6,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/maloquacious/yaee"
+	"github.com/mattrcole/yaee"
 )
 
 // Point is a location in a world.

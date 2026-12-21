@@ -7,8 +7,8 @@ import (
 	"context"
 	"math"
 
-	"github.com/maloquacious/yaee/internal/model"
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/core/model"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 // AgeOcean carries the oceanic crust through a time step of dt My

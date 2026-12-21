@@ -7,8 +7,8 @@ package layers
 import (
 	"fmt"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // The orogeny belt feature types raise a noisy ridge over continental crust

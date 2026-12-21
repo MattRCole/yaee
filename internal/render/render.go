@@ -20,9 +20,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/internal/cerrs"
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/internal/cerrs"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 // Errors returned by this package, wrapped with detail.

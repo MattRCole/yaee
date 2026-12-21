@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 func TestApplyOverrides(t *testing.T) {

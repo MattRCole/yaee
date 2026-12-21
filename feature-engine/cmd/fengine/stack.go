@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // defaultStack is the layer stack used when no stack file is given.

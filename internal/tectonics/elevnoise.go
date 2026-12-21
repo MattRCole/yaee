@@ -7,8 +7,8 @@ import (
 	"context"
 	"math/rand/v2"
 
-	"github.com/maloquacious/yaee/internal/model"
-	"github.com/maloquacious/yaee/internal/noise"
+	"github.com/mattrcole/yaee/internal/core/model"
+	"github.com/mattrcole/yaee/internal/core/noise"
 )
 
 // Parameters of the elevation noise that are not in Params.

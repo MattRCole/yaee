@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // oreServer is a server whose stack is the ore layer alone.

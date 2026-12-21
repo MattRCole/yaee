@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/maloquacious/yaee"
+	"github.com/mattrcole/yaee"
 )
 
 // world returns a world of about n samples whose elevation is f of the

@@ -1,8 +1,17 @@
-# Implementation plan
+# yaee generator plan
+
+Scope: the root Go module, `github.com/mattrcole/yaee` - the tectonic and rock-type
+stages, the public API, the datafile, and the development command.
+
+Each module has its own plan: this one for the generator,
+[feature-engine/PLAN.md](feature-engine/PLAN.md) for the feature engine, and
+[planet-viewer/PLAN.md](planet-viewer/PLAN.md) for the viewer. Cross-module direction
+is in [docs/project-direction.md](docs/project-direction.md).
 
 This is the plan for building the generator described in [CLAUDE.md](CLAUDE.md).
 It covers the tectonic stage, from an empty repository to a tagged release, and the stages added since.
-Erosion comes after it and is only outlined here.
+Erosion is a separate concern and is not this module's work.
+Issue links below point to the upstream repository and are kept as history.
 
 Section references (§) are to *Procedural Tectonic Planets*; see [docs/research/papers.md](docs/research/papers.md).
 
@@ -85,7 +94,7 @@ Each is decided in the milestone shown, written up in the code comment, and adde
 
 These choices apply to every milestone.
 
-**Stages.** `Generate` runs a list of stages over the world data. Tectonics is the first, rock type (milestone 11) the second, and erosion is added later as a further stage.
+**Stages.** `Generate` runs a list of stages over the world data. Tectonics is the first and rock type the second. Erosion is a separate concern whose home is still being decided; see [project-direction.md](docs/project-direction.md).
 
 **Samples are fixed; plates move.** The Fibonacci samples and their triangulation are computed once (§6). Each plate keeps a rotation. Between resamplings, a plate's samples stay where they were at the last resampling, and their true position is that position turned by the plate's rotation. Nothing is re-triangulated during a run.
 
@@ -108,15 +117,19 @@ This departs from the paper, which tracks intersections between boundary triangl
 
 | Package | Contents |
 |---------|----------|
-| `yaee` (root) | `Config`, `DefaultConfig`, `Validate`, `Generate`, `World`, reading and writing the datafile, `Locator` (which triangle of samples contains a point, and which sample is nearest) |
-| `internal/sphere` | Vectors, rotations, Fibonacci sampling, triangulation, adjacency, point location |
-| `internal/model` | The working data of a world during generation, the stage interface, per-stage random streams |
-| `internal/noise` | Seeded coherent noise in three dimensions |
+| `yaee` (root) | The public API: `Config`, `DefaultConfig`, `Generate`, `World`, `Read` and `Write`, and `Locator` (which triangle of samples contains a point, and which sample is nearest). The data model and configuration are re-exported from `internal/core`. |
+| `internal/core/config` | `Config`, its defaults, limits, and validation |
+| `internal/core/world` | The world data model, the datafile encoding and decoding, path derivation, crust-domain history, and boundary kinematics |
+| `internal/core/sphere` | Vectors, rotations, Fibonacci sampling, triangulation, adjacency, point location |
+| `internal/core/model` | The working data of a world during generation, the stage interface, per-stage random streams |
+| `internal/core/noise` | Seeded coherent noise in three dimensions |
 | `internal/tectonics` | Plates, motion, resampling, and the four phenomena |
 | `internal/render` | Check images, drawn from a `World` |
 | `internal/stats` | Measurements of a `World`, for tuning and review |
 | `internal/rocks` | The rock type stage |
 | `cmd/yaee` | The development command |
+
+Milestone records below may name packages as they were at the time; the table above is the current layout.
 
 ## Milestones
 
@@ -146,7 +159,7 @@ Measured at full scale (942,059 samples) on the development machine, a 10-core A
 | Triangle area, as a fraction of the mean | 0.82 to 1.31 |
 | Smallest distance between samples, as a fraction of the nominal spacing | 0.81 |
 
-Reproduce with `go test ./internal/sphere -run xxx -bench FullScale`.
+Reproduce with `go test ./internal/core/sphere -run xxx -bench FullScale`.
 
 Done when:
 

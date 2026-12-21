@@ -8,8 +8,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/internal/stats"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/internal/stats"
 )
 
 // The default configuration gives an Earth-like world: the stated share

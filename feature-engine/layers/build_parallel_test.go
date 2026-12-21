@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/maloquacious/yaee"
-	"github.com/maloquacious/yaee/feature-engine"
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/feature-engine"
 )
 
 // parallelWorld generates a world large enough to exercise the shared

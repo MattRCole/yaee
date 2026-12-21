@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/maloquacious/yaee/internal/model"
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/core/model"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 // testWorld returns a world of n samples on an Earth-sized sphere with

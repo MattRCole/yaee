@@ -2,7 +2,7 @@
 
 package fengine
 
-import "github.com/maloquacious/yaee/feature-engine/internal/cerrs"
+import "github.com/mattrcole/yaee/feature-engine/internal/cerrs"
 
 // The sentinel errors of the feature engine. Errors returned by this package
 // wrap one of them, so a caller tests with errors.Is:

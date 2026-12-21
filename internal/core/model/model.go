@@ -19,7 +19,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/maloquacious/yaee/internal/sphere"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 // Params are the parameters of generation: the fields of the public

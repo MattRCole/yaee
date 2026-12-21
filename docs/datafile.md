@@ -1599,7 +1599,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/maloquacious/yaee"
+	"github.com/mattrcole/yaee"
 )
 
 func main() {
