@@ -44,6 +44,10 @@ type Params struct {
 	// RunoffAttribute names a per-sample float64 attribute that multiplies
 	// drainage area to give discharge. Empty means uniform runoff.
 	RunoffAttribute string
+	// TransportLength is the distance over which a sediment pulse settles,
+	// in km. 0 leaves the material where the fluvial step removed it: no
+	// deposition and no lake filling.
+	TransportLength float64
 }
 
 // Result is the outcome of Run.
@@ -57,6 +61,11 @@ type Result struct {
 	DrainageArea []float64
 	// Soil is the final soil depth, in km, or nil when no soil process ran.
 	Soil []float64
+	// Sediment is the final deposited sediment thickness, in km, or nil when
+	// no deposition ran.
+	Sediment []float64
+	// Exported is the sediment volume that reached the sea, in km³.
+	Exported float64
 }
 
 // Run erodes the land of w. It does not change w.
@@ -87,6 +96,8 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		return nil, fmt.Errorf("erosion: SoilDecayDepth is negative: %v", p.SoilDecayDepth)
 	case p.SoilProduction < 0:
 		return nil, fmt.Errorf("erosion: SoilProduction is negative: %v", p.SoilProduction)
+	case p.TransportLength < 0:
+		return nil, fmt.Errorf("erosion: TransportLength is negative: %v", p.TransportLength)
 	}
 	soilOn := p.SoilDiffusion > 0 || p.SoilProduction > 0
 	if soilOn && p.SoilDecayDepth <= 0 {
@@ -124,13 +135,25 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, Factor: factor, Runoff: runoff}
 	creep := Hillslope{D: p.Diffusion}
 	soilLaw := SoilHillslope{Diffusivity: p.SoilDiffusion, DecayDepth: p.SoilDecayDepth, Production: p.SoilProduction}
+	var sediment, before []float64
+	exported := 0.0
+	if p.TransportLength > 0 {
+		sediment = make([]float64, len(z))
+		before = make([]float64, len(z))
+	}
 	var routing *Routing
 	for step := 0; step < p.Steps; step++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if sediment != nil {
+			copy(before, z)
+		}
 		routing = Route(mesh, z, sea)
 		law.Step(z, routing, p.Dt)
+		if sediment != nil {
+			deposit(mesh, z, before, routing, p.TransportLength, sediment, &exported)
+		}
 		creep.Step(z, mesh, p.Dt)
 		if soilOn {
 			soilLaw.Step(z, soil, mesh, p.Dt)
@@ -145,6 +168,8 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		Receiver:     routing.Receiver,
 		DrainageArea: routing.Area,
 		Soil:         soil,
+		Sediment:     sediment,
+		Exported:     exported,
 	}, nil
 }
 

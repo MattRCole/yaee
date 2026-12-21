@@ -33,6 +33,7 @@ func run() error {
 	soilDiffusion := flag.Float64("soil-diffusion", 0, "saturated soil diffusivity, km²/My; 0 disables soil transport")
 	soilDecayDepth := flag.Float64("soil-decay-depth", 0.5, "soil depth at which transport is 63% saturated, km")
 	soilProduction := flag.Float64("soil-production", 0, "bare-bedrock soil production, km/My; 0 disables it")
+	transportLength := flag.Float64("transport-length", 0, "distance over which a sediment pulse settles, km; 0 disables deposition")
 	runoffAttr := flag.String("runoff-attribute", "", "per-sample float64 attribute that multiplies drainage area to give discharge")
 	climate := flag.Bool("climate", false, "compute the analytic climate, write its attributes, and use its runoff instead of -runoff-attribute")
 	orographicGain := flag.Float64("orographic-gain", erosion.DefaultClimateParams().OrographicGain, "rain added per km of upslope, relative to carried moisture")
@@ -79,6 +80,7 @@ func run() error {
 		SoilProduction: *soilProduction,
 
 		RunoffAttribute: runoffAttribute,
+		TransportLength: *transportLength,
 	})
 	if err != nil {
 		return err

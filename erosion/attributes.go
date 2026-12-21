@@ -16,6 +16,9 @@ const (
 	// AttrSoilDepth is the soil depth at the end of the run, in km. It is
 	// written only when a soil process ran.
 	AttrSoilDepth = "soil_depth"
+	// AttrSedimentDepth is the deposited sediment thickness at the end of the
+	// run, in km. It is written only when deposition ran.
+	AttrSedimentDepth = "sediment_depth"
 )
 
 // AddTo writes the result into w as attributes, replacing them if they
@@ -26,6 +29,9 @@ func (r *Result) AddTo(w *yaee.World) {
 	SetFloat64Attribute(w, AttrDrainageArea, "km²", r.DrainageArea)
 	if r.Soil != nil {
 		SetFloat64Attribute(w, AttrSoilDepth, "km", r.Soil)
+	}
+	if r.Sediment != nil {
+		SetFloat64Attribute(w, AttrSedimentDepth, "km", r.Sediment)
 	}
 }
 
