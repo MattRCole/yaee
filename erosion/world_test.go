@@ -79,6 +79,23 @@ func TestRunDoesNotChangeWorld(t *testing.T) {
 	}
 }
 
+func TestRunRockFactors(t *testing.T) {
+	w := smallWorld(t)
+	before := append([]float64(nil), w.Attribute(yaee.AttrElevation).Float64s...)
+	res, err := Run(context.Background(), w, Params{
+		K: 0.01, M: 0.5, Dt: 2, Steps: 3,
+		RockFactors: []float64{0, 0, 0, 0},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range before {
+		if res.Elevation[i] != before[i] {
+			t.Fatalf("rock factor 0 changed elevation %d from %v to %v", i, before[i], res.Elevation[i])
+		}
+	}
+}
+
 func TestRunCancelled(t *testing.T) {
 	w := smallWorld(t)
 	ctx, cancel := context.WithCancel(context.Background())

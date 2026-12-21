@@ -73,6 +73,10 @@ Done when:
 Linear and depth-dependent hillslope diffusion, a soil-depth state, and
 erodibility by `rock_type`.
 
+**Partly done.** Linear hillslope diffusion (`Hillslope`) and erodibility by
+`rock_type` (`Params.RockFactors`) are built and tested. Depth-dependent
+diffusion and a soil-depth state remain.
+
 ### 5. Handoff
 
 A packed artifact the viewer can display, once the artifact shape is decided

@@ -27,7 +27,10 @@ that adds:
 | `drainage_area` | float64 | km² | Upstream area at the end of the run; 0 under the sea |
 | `receiver` | int32 | none | The sample each sample drains to, or −1 under the sea |
 
-`go run ./cmd/erode -h` lists every flag and its default.
+`go run ./cmd/erode -h` lists every flag and its default. `-diffusion` adds
+linear hillslope diffusion (km²/My); `-rock-igneous`, `-rock-metamorphic`, and
+`-rock-sedimentary` scale the stream-power erodibility by rock type. Their
+defaults leave diffusion off and every rock equally erodible.
 
 ## Development
 

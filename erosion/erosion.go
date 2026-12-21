@@ -23,6 +23,13 @@ type Params struct {
 	Dt float64
 	// Steps is the number of steps.
 	Steps int
+	// Diffusion is the hillslope diffusivity, in km²/My. 0 turns hillslope
+	// diffusion off.
+	Diffusion float64
+	// RockFactors multiplies the stream-power erodibility for each rock_type
+	// value, indexed by it. It is nil or empty for no effect; an index past
+	// its end has no effect. Values below 1 make that rock harder.
+	RockFactors []float64
 }
 
 // Result is the outcome of Run.
@@ -56,6 +63,8 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		return nil, fmt.Errorf("erosion: Dt is negative: %v", p.Dt)
 	case p.Steps < 0:
 		return nil, fmt.Errorf("erosion: Steps is negative: %d", p.Steps)
+	case p.Diffusion < 0:
+		return nil, fmt.Errorf("erosion: Diffusion is negative: %v", p.Diffusion)
 	}
 	attr := w.Attribute(yaee.AttrElevation)
 	if attr == nil || attr.Type != yaee.Float64 || attr.Components != 1 || len(attr.Float64s) != w.NumSamples() {
@@ -65,13 +74,18 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	factor, err := rockFactor(w, p.RockFactors)
+	if err != nil {
+		return nil, err
+	}
 
 	z := append([]float64(nil), attr.Float64s...)
 	sea := make([]bool, len(z))
 	for i, v := range z {
 		sea[i] = v <= 0
 	}
-	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift}
+	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, Factor: factor}
+	creep := Hillslope{D: p.Diffusion}
 	var routing *Routing
 	for step := 0; step < p.Steps; step++ {
 		if err := ctx.Err(); err != nil {
@@ -79,6 +93,7 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		}
 		routing = Route(mesh, z, sea)
 		law.Step(z, routing, p.Dt)
+		creep.Step(z, mesh, p.Dt)
 		for i, v := range z {
 			sea[i] = v <= 0
 		}
@@ -89,4 +104,28 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		Receiver:     routing.Receiver,
 		DrainageArea: routing.Area,
 	}, nil
+}
+
+// rockFactor turns the per-rock-type factors into one multiplier per sample.
+func rockFactor(w *yaee.World, factors []float64) ([]float64, error) {
+	if len(factors) == 0 {
+		return nil, nil
+	}
+	for i, f := range factors {
+		if f < 0 {
+			return nil, fmt.Errorf("erosion: RockFactors[%d] is negative: %v", i, f)
+		}
+	}
+	attr := w.Attribute(yaee.AttrRockType)
+	if attr == nil || attr.Type != yaee.Uint8 || attr.Components != 1 || len(attr.Uint8s) != w.NumSamples() {
+		return nil, fmt.Errorf("erosion: RockFactors need a usable %q attribute", yaee.AttrRockType)
+	}
+	out := make([]float64, len(attr.Uint8s))
+	for i, rock := range attr.Uint8s {
+		out[i] = 1
+		if int(rock) < len(factors) {
+			out[i] = factors[rock]
+		}
+	}
+	return out, nil
 }

@@ -29,6 +29,10 @@ func run() error {
 	uplift := flag.Float64("uplift", 0, "rock uplift rate, km/My")
 	dt := flag.Float64("dt", 2, "time step, My")
 	steps := flag.Int("steps", 100, "number of erosion steps")
+	diffusion := flag.Float64("diffusion", 0, "hillslope diffusivity, km²/My; 0 disables it")
+	rockIgneous := flag.Float64("rock-igneous", 1, "erodibility factor for igneous rock")
+	rockMetamorphic := flag.Float64("rock-metamorphic", 1, "erodibility factor for metamorphic rock")
+	rockSedimentary := flag.Float64("rock-sedimentary", 1, "erodibility factor for sedimentary rock")
 	flag.Parse()
 	if *in == "" || *out == "" {
 		flag.Usage()
@@ -47,6 +51,8 @@ func run() error {
 
 	res, err := erosion.Run(context.Background(), w, erosion.Params{
 		K: *k, M: *m, Uplift: *uplift, Dt: *dt, Steps: *steps,
+		Diffusion:   *diffusion,
+		RockFactors: []float64{1, *rockIgneous, *rockMetamorphic, *rockSedimentary},
 	})
 	if err != nil {
 		return err

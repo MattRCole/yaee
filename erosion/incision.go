@@ -19,6 +19,9 @@ type StreamPower struct {
 	M float64
 	// Uplift is the rock uplift rate, in km/My.
 	Uplift float64
+	// Factor multiplies K at each sample, one value per sample. It is nil for
+	// a uniform K. A sample whose factor is 0 does not erode.
+	Factor []float64
 }
 
 // Step erodes z in place by dt My over the routing r. Samples at base level,
@@ -35,6 +38,9 @@ func (p StreamPower) Step(z []float64, r *Routing, dt float64) {
 			continue
 		}
 		alpha := p.K * math.Pow(r.Area[v], p.M) * dt / length
+		if p.Factor != nil {
+			alpha *= p.Factor[v]
+		}
 		z[v] = (z[v] + p.Uplift*dt + alpha*z[j]) / (1 + alpha)
 	}
 }
