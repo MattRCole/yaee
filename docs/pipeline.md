@@ -20,10 +20,14 @@ In this repository:
 |-------|------|-------|--------|------------------------|
 | Tectonic base world | `yaee generate` (`cmd/yaee`) | a `Config`: seed, radius, sample spacing, duration, time step, model parameters | a yaee datafile, such as `tmp/world-25km-v4.yaee` | one sample per 25 km by default (942,059 samples at Earth radius); the finest base spacing is about 1.28 km, set by `MaxSamples` |
 | Pre-erosion features | `fengine pack` (`feature-engine/cmd/fengine`) | a yaee datafile and a layer stack (the default stack, or a `-stack` JSON) | a feature artifact, such as `tmp/artifact.yaee` | queried at any spacing; a query at spacing Δ includes only features whose shortest wavelength is above 2Δ |
+| Erosion (YAEE model) | `erode` (`erosion/cmd/erode`) | a yaee datafile | the same world with `eroded_elevation`, `drainage_area`, and `receiver` added | the base world's sample spacing |
 | Display and query | `server` (`planet-viewer/server`) | a feature artifact | `PTIL` tiles, `/meta`, `/facts`, `/stack`, and the web front end | tile ground spacing from level and `n`: about 313 km at level 0 with `n=64`, down to about 0.15 km at level 9 with `n=256` |
 
 The commands run from different directories because they are different Go
-modules: the root module, `feature-engine`, and `planet-viewer/server`.
+modules: the root module, `erosion`, `feature-engine`, and `planet-viewer/server`.
+
+The erosion module is a YAEE-side stream-power model. It is separate from the
+climate-driven erosion and hydrology that `world-sim` runs with Landlab.
 
 The seam to `world-sim`:
 

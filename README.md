@@ -31,7 +31,7 @@ With the defaults about a quarter of the sphere is land, half of the continental
 What it does not have:
 
 - Relief finer than the sample spacing. The world is the coarse crust; a client adds detail.
-- Erosion by water, or rivers. Erosion is a separate concern whose home is still being decided; see [docs/project-direction.md](docs/project-direction.md).
+- Erosion by water, or rivers. `Generate` does not erode; the separate [`erosion/`](erosion/README.md) module post-processes a datafile.
 - Climate or biomes. A client computes them.
 - Clean coasts. Continents contain channels of oceanic crust 1 to 6 samples wide, which the generator leaves in place; [docs/datafile.md](docs/datafile.md) gives their extent under `crust_type`.
 - Geological feature histories and authoritative feature geometry. `SFRN` and `TEVT` are independent YAEE-model snapshots at native sample scale, not episodes or geological observations. Collision points are not connected suture geometry; rift traces are not faults or grabens. They add no sub-grid detail.
@@ -49,13 +49,14 @@ What it does not have:
 - Writes a datafile specified in [docs/datafile.md](docs/datafile.md), completely enough to write a reader in another language.
 - Provides a command, `cmd/yaee`, for developing and testing the generator, which also renders images so a person can check the look of a world.
 
-Tectonics and rock type are the stages built so far. Erosion is a separate concern whose home is still being decided. Climate and biomes are left to the client.
+Tectonics and rock type are the stages built so far. Erosion is a separate module in this repository, run over a datafile after generation. Climate and biomes are left to the client.
 
 ## Projects in this repository
 
 - The root package, `yaee`: the generator described here.
+- [`erosion/`](erosion/README.md): a separate Go module that routes water over a generated world, erodes its land, and writes the result back as a datafile with added attributes.
 - [`feature-engine/`](feature-engine/README.md): a separate Go module that composes procedural geological feature layers over a generated world into a queryable artifact. It never changes the yaee datafile.
-- [`planet-viewer/`](planet-viewer/README.md): a Go tile server and a WebGL2 front end that view a packed feature-engine artifact.
+- [`planet-viewer/`](planet-viewer/README.md): a Go tile server and a WebGL2 front end that view a packed artifact.
 
 [docs/pipeline.md](docs/pipeline.md) maps how a world flows between them, and [docs/project-direction.md](docs/project-direction.md) records where they are going.
 
@@ -128,6 +129,8 @@ go test ./...
 The subprojects are separate modules:
 
 ```sh
+go run ./cmd/yaee help
+(cd erosion && go vet ./... && go test ./...)
 (cd feature-engine && go vet ./... && go test ./...)
 (cd planet-viewer/server && go vet ./... && go test ./...)
 node --test planet-viewer/web/test/

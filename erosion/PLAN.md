@@ -1,0 +1,79 @@
+# erosion module plan
+
+Scope: the erosion module, `github.com/mattrcole/yaee/erosion`. It reads a yaee
+datafile, routes water over the world's samples, erodes the land, and writes a
+new yaee datafile with added attributes. It is not part of the yaee generator's
+public API and never changes the generator's output.
+
+This plan takes over the erosion work that `../PLAN.md` milestone 12 outlined,
+now that erosion is its own module.
+
+## Research
+
+- `~/repos/erosion-and-weather-sim/docs/research/landlab-*.md`: what Landlab 2.12
+  does, component by component, with LOD and tiling notes.
+- [../docs/research/papers.md](../docs/research/papers.md): Cordonnier et al.
+  2016 and Tzathas et al. 2024 on stream-power erosion.
+
+## Decisions
+
+| Decision | Answer |
+|----------|--------|
+| Where erosion lives | A separate Go module in this repository, not a stage of `Generate`. A sibling module cannot be imported by the parent without a cycle. |
+| What it consumes and produces | A yaee datafile in, a yaee datafile out. It adds attributes and changes none. |
+| Erosion law | Stream power, `dz/dt = u − K A^m S^n`, with `n = 1`. With `n = 1` the implicit step is one downstream-to-upstream sweep. |
+| Routing | Steepest descent over the sample triangulation, with depressions resolved by a priority flood from sea level. Every land sample drains to the sea; on a world with no sea sample, the lowest sample is the outlet. |
+| Drainage area | The mean sample area, `4πR²/N`, times the number of upstream samples. The samples are evenly spread, so this is a documented approximation, not the exact Voronoi area. |
+| Solver | The Braun–Willett recurrence from the implicit backward-Euler step, not an explicit update. |
+| Uplift | A parameter. The default is 0: the stage wears down the relief the tectonic simulation built. |
+
+## Milestones
+
+### 1. Routing
+
+Mesh adjacency from `SMPL`/`TRIS` as a compressed sparse graph, with great-circle
+edge lengths. Priority flood from sea level. Receiver, topological order, and
+drainage area.
+
+Done when:
+
+- Neighbours are unique and symmetric, and every sample has at least three.
+- Every receiver chain ends at a base-level sample with no cycle, on a generated
+  world and on a hand-built graph with a pit.
+- Drainage area is conserved: the outlets together hold the whole sphere's area.
+- A test uses the smallest mesh that shows the behaviour.
+
+### 2. Stream-power incision
+
+The implicit `n = 1` recurrence, with uplift, iterated over a requested time.
+
+Done when:
+
+- One step on a four-sample chain matches the hand-computed recurrence.
+- With `K = 0` and uplift 0, elevation is unchanged.
+- With uplift 0, land decays toward sea level and never crosses it.
+- No step reverses a slope.
+- The same law at two sample spacings gives the same profile within a stated
+  tolerance.
+
+### 3. Command and datafile output
+
+`cmd/erode` reads a datafile, runs the module, and writes the augmented datafile.
+The new attributes are `eroded_elevation`, `drainage_area`, and `receiver`.
+
+Done when:
+
+- The output reads back with `yaee.Read`, and every attribute written before the
+  module is byte-identical.
+- A re-run replaces the three attributes instead of duplicating them.
+- `-h` lists every flag and default.
+
+### 4. Hillslope transport and material
+
+Linear and depth-dependent hillslope diffusion, a soil-depth state, and
+erodibility by `rock_type`.
+
+### 5. Handoff
+
+A packed artifact the viewer can display, once the artifact shape is decided
+with [planet-viewer](../planet-viewer/PLAN.md).

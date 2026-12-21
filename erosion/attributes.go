@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package erosion
+
+import "github.com/mattrcole/yaee"
+
+// Names of the attributes that Result.AddTo writes.
+const (
+	// AttrErodedElevation is the elevation after erosion, in km. It is the
+	// tectonic elevation under the sea.
+	AttrErodedElevation = "eroded_elevation"
+	// AttrDrainageArea is the upstream area at the end of the run, in km².
+	AttrDrainageArea = "drainage_area"
+	// AttrReceiver is the sample each sample drains to, or -1 at base level.
+	AttrReceiver = "receiver"
+)
+
+// AddTo writes the result into w as three attributes, replacing them if they
+// are already present. Every other attribute is unchanged.
+func (r *Result) AddTo(w *yaee.World) {
+	SetFloat64Attribute(w, AttrErodedElevation, "km", r.Elevation)
+	SetInt32Attribute(w, AttrReceiver, "", r.Receiver)
+	SetFloat64Attribute(w, AttrDrainageArea, "km²", r.DrainageArea)
+}
+
+// SetFloat64Attribute replaces the attribute name, or adds it, with the
+// values as float64 data.
+func SetFloat64Attribute(w *yaee.World, name, unit string, values []float64) {
+	removeAttribute(w, name)
+	w.Attributes = append(w.Attributes, yaee.Attribute{
+		Name: name, Unit: unit, Type: yaee.Float64, Components: 1, Float64s: values,
+	})
+}
+
+// SetInt32Attribute replaces the attribute name, or adds it, with the values
+// as int32 data.
+func SetInt32Attribute(w *yaee.World, name, unit string, values []int32) {
+	removeAttribute(w, name)
+	w.Attributes = append(w.Attributes, yaee.Attribute{
+		Name: name, Unit: unit, Type: yaee.Int32, Components: 1, Int32s: values,
+	})
+}
+
+func removeAttribute(w *yaee.World, name string) {
+	kept := w.Attributes[:0]
+	for _, a := range w.Attributes {
+		if a.Name != name {
+			kept = append(kept, a)
+		}
+	}
+	w.Attributes = kept
+}

@@ -54,7 +54,7 @@ We want the unattended path through it: seed and configuration in, world out.
 ## Where the generator is going
 
 Tectonics and rock type are the stages built so far.
-Erosion is a separate concern whose home is still being decided; feature-engine's former hard stop at erosion is under revision.
+Erosion is a separate module in this repository ([erosion/PLAN.md](erosion/PLAN.md)); it post-processes a datafile and is not a stage of `Generate`.
 Climate and biomes are not part of yaee: the client computes them (Hāmwold has its own temperature, moisture, and biomes). Decided 2026-11-12.
 `docs/research/papers.md` lists two erosion papers (Cordonnier et al. 2016; Tzathas et al. 2024) as references for that work.
 
@@ -138,12 +138,13 @@ The command is used by agents too: it never prompts, it reports errors on standa
 | `docs/datafile.md` | The datafile specification. `testdata/example.yaee` is the example it lists byte by byte; a test keeps the two and the writer in step |
 | `docs/research/` | Reference papers. `papers.md` has the citations and links; the PDFs are not committed |
 | `feature-engine/` | A separate Go module: composes procedural geological feature layers over a yaee world into a queryable artifact. Not part of yaee's public API; it never changes yaee's datafile. Its `README.md` and `PLAN.md` are its documentation |
+| `erosion/` | A separate Go module: routes water over a yaee world, erodes its land with the stream-power law, and writes the result back as a datafile with added attributes. Its `README.md` and `PLAN.md` are its documentation |
 | `planet-viewer/` | A viewer for a packed artifact: a Go tile server and a WebGL2 front end. `PROTOCOL.md` is the contract between them; the tile format is specified there, and `PLAN.md` states what it is meant to show |
 | `tmp/` | All scratch output: binaries, generated worlds, images. Git-ignored, and excluded from `./...` by the `ignore` directive in `go.mod` |
 
 ## Conventions
 
-- Go files begin with the copyright line and `SPDX-License-Identifier: AGPL-3.0-or-later`, as the existing files do.
+- Go files carry `SPDX-License-Identifier: AGPL-3.0-or-later`. Existing files also keep the upstream copyright line; new files add no copyright notice for now.
 - Use `math/rand/v2`. Never import `math/rand`.
 - Declare sentinel errors as `cerrs.Error` constants.
 - Keep dependencies few. Clients inherit every dependency of the root package, so image encoding and command-line libraries must not be imported by it.

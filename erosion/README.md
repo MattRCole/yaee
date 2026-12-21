@@ -1,0 +1,39 @@
+# erosion
+
+A downstream module of [yaee](../README.md) that reads a generated world,
+routes water over its samples, erodes the land, and writes the result back as a
+yaee datafile with added attributes.
+
+It is a separate Go module: `github.com/mattrcole/yaee/erosion`. The generator
+does not import it, and it does not change the generator's output. The
+attributes it adds are new names in `ATTR`; a reader that does not know them
+skips them, and every attribute yaee wrote is unchanged.
+
+[PLAN.md](PLAN.md) says what is built and what comes next.
+
+## Use
+
+```sh
+cd erosion
+go run ./cmd/erode -in ../tmp/world.yaee -out ../tmp/eroded.yaee -steps 100
+```
+
+`erode` reads the world, runs the stream-power step, and writes a new datafile
+that adds:
+
+| Attribute | Type | Unit | Meaning |
+|---|---|---|---|
+| `eroded_elevation` | float64 | km | The elevation after erosion; equal to `elevation` under the sea |
+| `drainage_area` | float64 | km² | Upstream area at the end of the run; 0 under the sea |
+| `receiver` | int32 | none | The sample each sample drains to, or −1 under the sea |
+
+`go run ./cmd/erode -h` lists every flag and its default.
+
+## Development
+
+From this directory:
+
+```sh
+go vet ./...
+go test ./...
+```

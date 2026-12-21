@@ -46,10 +46,11 @@ erosion, and erosion plus terrain feed settlement and history.
 Erosion belongs downstream because it is climate-dependent; fengine must not
 fake it.
 
-> 2026-12-20: the erosion boundary is under revision. Whether feature-engine
-> may generate pre-erosion erosion shapes, and whether erosion is a stage in
-> this repository or only in `world-sim`, is being reconsidered. This
-> paragraph records the 2026-12-17 direction, not a settled decision.
+> 2026-12-20: an erosion module now exists in this repository
+> ([erosion/PLAN.md](erosion/PLAN.md)), as a post-process over a yaee
+> datafile. Whether feature-engine also generates pre-erosion erosion shapes
+> is still open. This paragraph records the 2026-12-17 direction, not a
+> settled decision.
 
 ## Principles
 

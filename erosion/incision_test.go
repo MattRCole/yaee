@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package erosion
+
+import (
+	"math"
+	"testing"
+)
+
+func TestStreamPowerOneStep(t *testing.T) {
+	m := chainMesh(4)
+	z := []float64{0, 10, 20, 30}
+	r := Route(m, z, []bool{true, false, false, false})
+	StreamPower{K: 1, M: 0}.Step(z, r, 1)
+	want := []float64{0, 5, 12.5, 21.25}
+	for i := range want {
+		if math.Abs(z[i]-want[i]) > 1e-12 {
+			t.Errorf("z[%d] = %v, want %v", i, z[i], want[i])
+		}
+	}
+}
+
+func TestStreamPowerZeroK(t *testing.T) {
+	m := chainMesh(4)
+	z := []float64{0, 10, 20, 30}
+	before := append([]float64(nil), z...)
+	r := Route(m, z, []bool{true, false, false, false})
+	StreamPower{K: 0, M: 0.5}.Step(z, r, 2)
+	for i := range z {
+		if z[i] != before[i] {
+			t.Errorf("z[%d] = %v, want unchanged %v", i, z[i], before[i])
+		}
+	}
+}
+
+func TestStreamPowerDecaysToSea(t *testing.T) {
+	m := chainMesh(4)
+	z := []float64{0, 10, 20, 30}
+	sea := []bool{true, false, false, false}
+	law := StreamPower{K: 1, M: 0}
+	for step := 0; step < 100; step++ {
+		r := Route(m, z, sea)
+		law.Step(z, r, 1)
+	}
+	for i, v := range z {
+		if v < 0 {
+			t.Errorf("z[%d] = %v went below sea level", i, v)
+		}
+		if v > 1e-6 {
+			t.Errorf("z[%d] = %v has not decayed to sea level", i, v)
+		}
+	}
+}
+
+func TestStreamPowerKeepsSlopeOrder(t *testing.T) {
+	m := chainMesh(5)
+	z := []float64{0, 10, 20, 30, 40}
+	sea := []bool{true, false, false, false, false}
+	law := StreamPower{K: 1, M: 0.5, Uplift: 0.1}
+	for step := 0; step < 10; step++ {
+		r := Route(m, z, sea)
+		law.Step(z, r, 1)
+		for i := 1; i < len(z); i++ {
+			if z[i] < z[i-1] {
+				t.Fatalf("step %d: z[%d] = %v is below its receiver z[%d] = %v", step, i, z[i], i-1, z[i-1])
+			}
+		}
+	}
+}

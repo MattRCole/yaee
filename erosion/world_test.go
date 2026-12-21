@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package erosion
+
+import (
+	"context"
+	"math"
+	"testing"
+
+	"github.com/mattrcole/yaee"
+)
+
+func smallWorld(t *testing.T) *yaee.World {
+	t.Helper()
+	cfg := yaee.DefaultConfig()
+	cfg.Seed = 1
+	cfg.SampleSpacing = 2000
+	cfg.Plates = 4
+	cfg.Duration = 0
+	w, err := yaee.Generate(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func TestRunWorld(t *testing.T) {
+	w := smallWorld(t)
+	n := w.NumSamples()
+	res, err := Run(context.Background(), w, Params{K: 0.01, M: 0.5, Dt: 2, Steps: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Elevation) != n || len(res.Receiver) != n || len(res.DrainageArea) != n {
+		t.Fatalf("got %d elevations, %d receivers, %d areas; want %d each",
+			len(res.Elevation), len(res.Receiver), len(res.DrainageArea), n)
+	}
+	for i := 0; i < n; i++ {
+		if math.IsNaN(res.Elevation[i]) || math.IsInf(res.Elevation[i], 0) {
+			t.Fatalf("elevation %d is not finite: %v", i, res.Elevation[i])
+		}
+		if res.DrainageArea[i] <= 0 {
+			t.Fatalf("drainage area %d = %v, want positive", i, res.DrainageArea[i])
+		}
+		if r := res.Receiver[i]; r < -1 || int(r) >= n {
+			t.Fatalf("receiver %d = %d is out of range", i, r)
+		}
+		steps := 0
+		for v := int32(i); v >= 0; v = res.Receiver[v] {
+			steps++
+			if steps > n {
+				t.Fatalf("sample %d drains in a cycle", i)
+			}
+		}
+	}
+	total := 0.0
+	for i, r := range res.Receiver {
+		if r < 0 {
+			total += res.DrainageArea[i]
+		}
+	}
+	want := 4 * math.Pi * w.Config.Radius * w.Config.Radius
+	if math.Abs(total-want)/want > 1e-12 {
+		t.Errorf("outlets hold %v km², want %v", total, want)
+	}
+}
+
+func TestRunDoesNotChangeWorld(t *testing.T) {
+	w := smallWorld(t)
+	before := append([]float64(nil), w.Attribute(yaee.AttrElevation).Float64s...)
+	if _, err := Run(context.Background(), w, Params{K: 0.01, M: 0.5, Dt: 2, Steps: 2}); err != nil {
+		t.Fatal(err)
+	}
+	after := w.Attribute(yaee.AttrElevation).Float64s
+	for i := range before {
+		if before[i] != after[i] {
+			t.Fatalf("Run changed elevation %d from %v to %v", i, before[i], after[i])
+		}
+	}
+}
+
+func TestRunCancelled(t *testing.T) {
+	w := smallWorld(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Run(ctx, w, Params{K: 0.01, Dt: 2, Steps: 2}); err != context.Canceled {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
