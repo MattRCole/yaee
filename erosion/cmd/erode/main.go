@@ -34,6 +34,9 @@ func run() error {
 	soilDecayDepth := flag.Float64("soil-decay-depth", 0.5, "soil depth at which transport is 63% saturated, km")
 	soilProduction := flag.Float64("soil-production", 0, "bare-bedrock soil production, km/My; 0 disables it")
 	runoffAttr := flag.String("runoff-attribute", "", "per-sample float64 attribute that multiplies drainage area to give discharge")
+	climate := flag.Bool("climate", false, "compute the analytic climate, write its attributes, and use its runoff instead of -runoff-attribute")
+	orographicGain := flag.Float64("orographic-gain", erosion.DefaultClimateParams().OrographicGain, "rain added per km of upslope, relative to carried moisture")
+	moistureScale := flag.Float64("moisture-scale", erosion.DefaultClimateParams().MoistureScale, "distance over which coastal moisture is lost inland, km")
 	rockIgneous := flag.Float64("rock-igneous", 1, "erodibility factor for igneous rock")
 	rockMetamorphic := flag.Float64("rock-metamorphic", 1, "erodibility factor for metamorphic rock")
 	rockSedimentary := flag.Float64("rock-sedimentary", 1, "erodibility factor for sedimentary rock")
@@ -53,6 +56,19 @@ func run() error {
 		return err
 	}
 
+	runoffAttribute := *runoffAttr
+	if *climate {
+		params := erosion.DefaultClimateParams()
+		params.OrographicGain = *orographicGain
+		params.MoistureScale = *moistureScale
+		c, err := erosion.AnalyticClimate(w, params)
+		if err != nil {
+			return err
+		}
+		c.AddTo(w)
+		runoffAttribute = erosion.AttrRunoff
+	}
+
 	res, err := erosion.Run(context.Background(), w, erosion.Params{
 		K: *k, M: *m, Uplift: *uplift, Dt: *dt, Steps: *steps,
 		Diffusion:   *diffusion,
@@ -62,7 +78,7 @@ func run() error {
 		SoilDecayDepth: *soilDecayDepth,
 		SoilProduction: *soilProduction,
 
-		RunoffAttribute: *runoffAttr,
+		RunoffAttribute: runoffAttribute,
 	})
 	if err != nil {
 		return err

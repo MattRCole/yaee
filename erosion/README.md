@@ -27,14 +27,19 @@ that adds:
 | `drainage_area` | float64 | km² | Upstream area at the end of the run; 0 under the sea |
 | `receiver` | int32 | none | The sample each sample drains to, or −1 under the sea |
 | `soil_depth` | float64 | km | Soil depth at the end; written only when a soil process runs |
+| `temperature_c` | float64 | °C | Mean surface temperature; written when `-climate` runs |
+| `precipitation` | float64 | relative | Relative annual precipitation; written when `-climate` runs |
+| `runoff` | float64 | relative | Precipitation over its land mean, the erosion multiplier; written when `-climate` runs |
 
 `go run ./cmd/erode -h` lists every flag and its default. `-diffusion` adds
 linear hillslope diffusion (km²/My); `-soil-diffusion`, `-soil-decay-depth`, and
 `-soil-production` add depth-dependent soil transport and production;
 `-rock-igneous`, `-rock-metamorphic`, and `-rock-sedimentary` scale the
 stream-power erodibility by rock type; `-runoff-attribute` names a per-sample
-float64 field that multiplies drainage area to give discharge. Their defaults
-leave diffusion, soil, rock differences, and runoff uniform.
+float64 field that multiplies drainage area to give discharge; `-climate`
+computes the analytic climate, writes `temperature_c`, `precipitation`, and
+`runoff`, and uses that runoff. Their defaults leave diffusion, soil, rock
+differences, and runoff uniform.
 
 To look at the eroded surface, render the output attribute from the repository
 root:

@@ -107,6 +107,12 @@ Done when:
   and slope (about 1.41 at m = 0.5), not that it doubles it. **Done**: `TestStreamPowerRunoff` and `TestRunRunoffAllOne`.
 - The datafile documents the attribute, and the viewer can display it. **Open.**
 
+The first analytic climate is built: `AnalyticClimate` with `ClimateParams`
+writes `temperature_c`, `precipitation`, and `runoff`, and `erode -climate`
+feeds the runoff to erosion. It is a deliberately simple model - latitude bands,
+coastal moisture, orographic rain and rain shadow - tunable and deterministic. A
+GCM from `world-sim` can replace it later behind the same attributes.
+
 This is the erosion-side seam only. The climate model and its weather
 variability belong to `world-sim`; erosion reads the fields it stores.
 
