@@ -81,3 +81,28 @@ diffusion and a soil-depth state remain.
 
 A packed artifact the viewer can display, once the artifact shape is decided
 with [planet-viewer](../planet-viewer/PLAN.md).
+
+## Tuning notes (2026-12-21)
+
+Measured on seed 7 at 100 km spacing: a 250 My tectonic world, then 100 erosion
+steps of 2 My through `erode`. Land fraction is the share of samples above sea
+level; the median is over land that remains.
+
+| Parameters | Land fraction | Mean elevation change | Median land after |
+|---|---|---|---|
+| K = 1e-4, no diffusion | 0.241 → 0.235 | −0.010 km | 0.56 km |
+| K = 1e-3, no diffusion | 0.241 → 0.184 | −0.066 km | 0.47 km |
+| K = 1e-3, diffusion 10 | 0.241 → 0.156 | −0.038 km | 0.43 km |
+| K = 1e-3, diffusion 10, uplift 0.01 | 0.241 → 0.219 | +0.353 km | 2.06 km |
+
+What they say:
+
+- Tectonic land is low, with a median under 1 km, so erosion without uplift
+  floods it quickly.
+- Diffusion at 10 km²/My over 200 My smooths across several 100 km samples.
+  When diffusion is on, use a lower K than without it.
+- An uplift near the tectonic median, 0.01 km/My, keeps the coast but raises
+  the interior to about 2 km. If tectonic uplift is wired in, scale it down or
+  apply it only where the tectonic stage recorded it.
+- The command defaults stay K = 0.001 and no diffusion: a visible carve
+  without uplift. A visual review is still needed to tune the look.

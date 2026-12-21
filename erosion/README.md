@@ -9,7 +9,7 @@ does not import it, and it does not change the generator's output. The
 attributes it adds are new names in `ATTR`; a reader that does not know them
 skips them, and every attribute yaee wrote is unchanged.
 
-[PLAN.md](PLAN.md) says what is built and what comes next.
+[PLAN.md](PLAN.md) says what is built, what comes next, and what the parameters do to a real world.
 
 ## Use
 
