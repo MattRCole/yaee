@@ -96,6 +96,32 @@ func TestRunRockFactors(t *testing.T) {
 	}
 }
 
+func TestRunRunoffAllOne(t *testing.T) {
+	w := smallWorld(t)
+	params := Params{K: 0.01, M: 0.5, Dt: 2, Steps: 3}
+	without, err := Run(context.Background(), w, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runoff := make([]float64, w.NumSamples())
+	for i := range runoff {
+		runoff[i] = 1
+	}
+	w.Attributes = append(w.Attributes, yaee.Attribute{
+		Name: "runoff", Type: yaee.Float64, Components: 1, Float64s: runoff,
+	})
+	params.RunoffAttribute = "runoff"
+	with, err := Run(context.Background(), w, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range without.Elevation {
+		if with.Elevation[i] != without.Elevation[i] {
+			t.Fatalf("runoff 1 changed elevation %d: %v vs %v", i, with.Elevation[i], without.Elevation[i])
+		}
+	}
+}
+
 func TestRunSoil(t *testing.T) {
 	w := smallWorld(t)
 	res, err := Run(context.Background(), w, Params{

@@ -7,6 +7,7 @@ package erosion
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/mattrcole/yaee"
 )
@@ -40,6 +41,9 @@ type Params struct {
 	// SoilProduction is the bare-bedrock soil production rate, in km/My. 0
 	// turns soil production off.
 	SoilProduction float64
+	// RunoffAttribute names a per-sample float64 attribute that multiplies
+	// drainage area to give discharge. Empty means uniform runoff.
+	RunoffAttribute string
 }
 
 // Result is the outcome of Run.
@@ -100,6 +104,10 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	runoff, err := runoffField(w, p.RunoffAttribute)
+	if err != nil {
+		return nil, err
+	}
 
 	z := append([]float64(nil), attr.Float64s...)
 	sea := make([]bool, len(z))
@@ -113,7 +121,7 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 			copy(soil, a.Float64s)
 		}
 	}
-	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, Factor: factor}
+	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, Factor: factor, Runoff: runoff}
 	creep := Hillslope{D: p.Diffusion}
 	soilLaw := SoilHillslope{Diffusivity: p.SoilDiffusion, DecayDepth: p.SoilDecayDepth, Production: p.SoilProduction}
 	var routing *Routing
@@ -162,4 +170,22 @@ func rockFactor(w *yaee.World, factors []float64) ([]float64, error) {
 		}
 	}
 	return out, nil
+}
+
+// runoffField reads the named per-sample runoff attribute. An empty name
+// gives uniform runoff.
+func runoffField(w *yaee.World, name string) ([]float64, error) {
+	if name == "" {
+		return nil, nil
+	}
+	a := w.Attribute(name)
+	if a == nil || a.Type != yaee.Float64 || a.Components != 1 || len(a.Float64s) != w.NumSamples() {
+		return nil, fmt.Errorf("erosion: world has no usable %q attribute", name)
+	}
+	for i, v := range a.Float64s {
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, fmt.Errorf("erosion: %s[%d] is not a finite non-negative runoff: %v", name, i, v)
+		}
+	}
+	return a.Float64s, nil
 }

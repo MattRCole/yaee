@@ -32,8 +32,9 @@ that adds:
 linear hillslope diffusion (km²/My); `-soil-diffusion`, `-soil-decay-depth`, and
 `-soil-production` add depth-dependent soil transport and production;
 `-rock-igneous`, `-rock-metamorphic`, and `-rock-sedimentary` scale the
-stream-power erodibility by rock type. Their defaults leave diffusion, soil, and
-rock differences off.
+stream-power erodibility by rock type; `-runoff-attribute` names a per-sample
+float64 field that multiplies drainage area to give discharge. Their defaults
+leave diffusion, soil, rock differences, and runoff uniform.
 
 To look at the eroded surface, render the output attribute from the repository
 root:

@@ -22,6 +22,9 @@ type StreamPower struct {
 	// Factor multiplies K at each sample, one value per sample. It is nil for
 	// a uniform K. A sample whose factor is 0 does not erode.
 	Factor []float64
+	// Runoff multiplies drainage area to give discharge, one value per
+	// sample. It is nil for a uniform runoff of 1.
+	Runoff []float64
 }
 
 // Step erodes z in place by dt My over the routing r. Samples at base level,
@@ -37,7 +40,11 @@ func (p StreamPower) Step(z []float64, r *Routing, dt float64) {
 		if length <= 0 {
 			continue
 		}
-		alpha := p.K * math.Pow(r.Area[v], p.M) * dt / length
+		area := r.Area[v]
+		if p.Runoff != nil {
+			area *= p.Runoff[v]
+		}
+		alpha := p.K * math.Pow(area, p.M) * dt / length
 		if p.Factor != nil {
 			alpha *= p.Factor[v]
 		}

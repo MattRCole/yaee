@@ -33,6 +33,7 @@ func run() error {
 	soilDiffusion := flag.Float64("soil-diffusion", 0, "saturated soil diffusivity, km²/My; 0 disables soil transport")
 	soilDecayDepth := flag.Float64("soil-decay-depth", 0.5, "soil depth at which transport is 63% saturated, km")
 	soilProduction := flag.Float64("soil-production", 0, "bare-bedrock soil production, km/My; 0 disables it")
+	runoffAttr := flag.String("runoff-attribute", "", "per-sample float64 attribute that multiplies drainage area to give discharge")
 	rockIgneous := flag.Float64("rock-igneous", 1, "erodibility factor for igneous rock")
 	rockMetamorphic := flag.Float64("rock-metamorphic", 1, "erodibility factor for metamorphic rock")
 	rockSedimentary := flag.Float64("rock-sedimentary", 1, "erodibility factor for sedimentary rock")
@@ -60,6 +61,8 @@ func run() error {
 		SoilDiffusion:  *soilDiffusion,
 		SoilDecayDepth: *soilDecayDepth,
 		SoilProduction: *soilProduction,
+
+		RunoffAttribute: *runoffAttr,
 	})
 	if err != nil {
 		return err

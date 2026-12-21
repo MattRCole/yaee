@@ -102,10 +102,13 @@ erosion, not the reverse within a run.
 Done when:
 
 - A per-sample runoff (or precipitation) attribute multiplies drainage area in
-  the stream-power step, with 1 as the default when it is absent.
+  the stream-power step, with 1 as the default when it is absent. **Done**: `Params.RunoffAttribute` and `StreamPower.Runoff`.
 - A test shows that doubling runoff multiplies incision by 2^m at fixed area
-  and slope (about 1.41 at m = 0.5), not that it doubles it.
-- The datafile documents the attribute, and the viewer can display it.
+  and slope (about 1.41 at m = 0.5), not that it doubles it. **Done**: `TestStreamPowerRunoff` and `TestRunRunoffAllOne`.
+- The datafile documents the attribute, and the viewer can display it. **Open.**
+
+This is the erosion-side seam only. The climate model and its weather
+variability belong to `world-sim`; erosion reads the fields it stores.
 
 ## Tuning notes (2026-12-21)
 

@@ -236,6 +236,15 @@ Rune Skovbo Johansen's erosion filter - is researched in
 erosion simulation, and never in the default stack. Deferred 2026-12-18 until
 world-sim's Landlab erosion has been reviewed; if that looks wonky, revisit.
 
+## Climate and weather (2026-12-21)
+
+Weather is a first-class input, not decoration. It drives erosion now, and later it drives societies: fauna density, harvests, famine, and the loss of staple crops.
+
+- Start with a simple, deterministic climate model: temperature and precipitation from latitude, elevation, prevailing winds, and distance to the coast. It is fast, tunable, and enough to make erosion and history vary across a world.
+- Keep the interface a stored per-sample field, such as runoff and temperature. A GCM such as ExoPlaSim or PLASIM can replace the simple model later without changing what consumes it.
+- Separate climate from weather. Climate is the mean fields and their seasonality; weather is the events. A seeded weather generator draws droughts, storms, and good years from the climate state, so a society experiences them reproducibly.
+- A GCM run after erosion sees the final surface, which is the right order for the society layer. If erosion should see the GCM climate instead, iterate once: climate, erosion, climate.
+
 ## Housekeeping done (2026-12-17)
 
 - `CLAUDE.md`'s layout table now lists `feature-engine/` and `planet-viewer/`.

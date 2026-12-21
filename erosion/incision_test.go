@@ -65,6 +65,19 @@ func TestStreamPowerFactor(t *testing.T) {
 	}
 }
 
+func TestStreamPowerRunoff(t *testing.T) {
+	m := chainMesh(4)
+	z := []float64{0, 10, 20, 30}
+	r := Route(m, z, []bool{true, false, false, false})
+	StreamPower{K: 1, M: 0.5, Runoff: []float64{1, 1, 2, 1}}.Step(z, r, 1)
+	want := []float64{0, 3.660254, 9.106836, 19.553418}
+	for i := range want {
+		if math.Abs(z[i]-want[i]) > 1e-5 {
+			t.Errorf("z[%d] = %v, want %v", i, z[i], want[i])
+		}
+	}
+}
+
 func TestStreamPowerKeepsSlopeOrder(t *testing.T) {
 	m := chainMesh(5)
 	z := []float64{0, 10, 20, 30, 40}
