@@ -1,7 +1,9 @@
 // Tests for the field select's grouping.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FIELD_GROUPS, groupAttributes, FEATURE_GROUPS, groupLayers } from "../js/ui.js";
+import {
+  FIELD_GROUPS, groupAttributes, FEATURE_GROUPS, groupLayers, groupColorEntries
+} from "../js/ui.js";
 
 const attribute = (name, group) => ({ name, unit: "", min: 0, max: 1, log: false, group });
 
@@ -56,4 +58,28 @@ test("groupLayers without metadata puts everything in Other", () => {
   const grouped = groupLayers([{ type: "caldera" }]);
   assert.deepEqual(grouped.map(([label]) => label), ["Other"]);
   assert.ok(FEATURE_GROUPS.includes("Other"));
+});
+
+test("groupColorEntries merges layers and fields without duplicate groups", () => {
+  const infos = new Map([["ocean_ridge", { group: "Plate boundaries" }]]);
+  const grouped = groupColorEntries(
+    [{ type: "ocean_ridge" }],
+    infos,
+    [
+      { name: "precipitation", unit: "mm", group: "Weather" },
+      { name: "eroded_elevation", unit: "km", group: "Erosion" },
+      { name: "mystery", unit: "", group: "Nowhere" }
+    ]
+  );
+  assert.deepEqual(
+    grouped.map(([label]) => label),
+    ["Plate boundaries", "Weather", "Erosion", "Other"]
+  );
+  assert.deepEqual(
+    grouped[0][1][0],
+    { kind: "layer", value: "ocean_ridge", text: "ocean_ridge" }
+  );
+  assert.equal(grouped[1][1][0].kind, "field");
+  assert.equal(grouped[1][1][0].text, "precipitation (mm)");
+  assert.equal(grouped[3][1][0].value, "mystery");
 });

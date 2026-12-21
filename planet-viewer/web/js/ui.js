@@ -129,41 +129,6 @@ export function groupAttributes(attributes) {
     .filter(([, list]) => list.length > 0);
 }
 
-// initFieldControls fills the field select from /meta's attribute list and
-// wires it to onFieldChange. The controls are hidden when the world has no
-// scalar attributes. Attributes are grouped by their semantic type, with the
-// empty "none" option from the markup left outside the groups. initialField
-// is applied when the list still has it, and the effective field is returned.
-// set() changes the selection without firing onFieldChange.
-export function initFieldControls(attributes, { onFieldChange, initialField = "" }) {
-  const controls = document.getElementById("fieldControls");
-  const select = document.getElementById("field");
-  if (!attributes || attributes.length === 0) {
-    controls.hidden = true;
-    return { field: "", set: () => "" };
-  }
-  for (const [label, members] of groupAttributes(attributes)) {
-    const group = document.createElement("optgroup");
-    group.label = label;
-    for (const attribute of members) {
-      const option = document.createElement("option");
-      option.value = attribute.name;
-      option.textContent = attribute.unit
-        ? `${attribute.name} (${attribute.unit})`
-        : attribute.name;
-      group.append(option);
-    }
-    select.append(group);
-  }
-  select.addEventListener("change", () => onFieldChange(select.value));
-  function set(name) {
-    const value = attributes.some(a => a.name === name) ? name : "";
-    select.value = value;
-    return value;
-  }
-  return { field: set(initialField), set };
-}
-
 // FEATURE_GROUPS is the order the feature select shows the registry's layer
 // groups in. A layer with an unknown or missing group goes in "Other".
 export const FEATURE_GROUPS = [
@@ -186,47 +151,102 @@ export function groupLayers(layers, infos = new Map()) {
     .filter(([, list]) => list.length > 0);
 }
 
-// initFeatureControls fills the layer select and wires the feature-colour
-// fade. The controls are hidden when the stack has no layers. infos maps a
-// layer type to its registry metadata, so the list is grouped by family.
-// initialLayer is applied when the stack still has it, and the effective layer
-// is returned: with no layers the saved choice is kept, with a stale one it is
-// dropped. set() changes the selection without firing onLayerChange, for
-// callers that already know the stack has the layer (the tuner's solo restore).
-export function initFeatureControls(layers, {
-  infos = new Map(), onLayerChange, onMixChange, onClassChange, onDepthChange,
-  initialLayer = "", initialMix
+// COLOR_GROUPS is the order of the one colour-layer select: the feature
+// families first, then the attribute domains, and "Other" last.
+export const COLOR_GROUPS = [
+  ...FEATURE_GROUPS.filter(label => label !== "Other"),
+  ...FIELD_GROUPS.filter(label => label !== "Other" && !FEATURE_GROUPS.includes(label)),
+  "Other"
+];
+
+// groupColorEntries merges the stack's layers and the world's scalar
+// attributes into one grouped list. Each entry is {kind, value, text}, with
+// kind "layer" or "field".
+export function groupColorEntries(layers, infos, attributes) {
+  const byGroup = new Map(COLOR_GROUPS.map(label => [label, []]));
+  const put = (label, entry) => {
+    if (!byGroup.has(label)) byGroup.set(label, []);
+    byGroup.get(label).push(entry);
+  };
+  for (const layer of layers) {
+    const group = infos.get(layer.type)?.group;
+    put(byGroup.has(group) ? group : "Other",
+      { kind: "layer", value: layer.type, text: layer.type });
+  }
+  for (const attribute of attributes) {
+    put(byGroup.has(attribute.group) ? attribute.group : "Other", {
+      kind: "field",
+      value: attribute.name,
+      text: attribute.unit ? `${attribute.name} (${attribute.unit})` : attribute.name
+    });
+  }
+  return COLOR_GROUPS
+    .map(label => [label, byGroup.get(label)])
+    .filter(([, entries]) => entries.length > 0);
+}
+
+// splitColorEntry splits an option value such as "layer:ocean_ridge".
+function splitColorEntry(value) {
+  const at = value.indexOf(":");
+  return at < 0 ? ["", ""] : [value.slice(0, at), value.slice(at + 1)];
+}
+
+// initColorControls fills the one colour-layer select from the stack's layers
+// and the world's scalar attributes, and wires the class, depth, and fade
+// controls. A layer and a field share the mask channel, so only one is active.
+// It fires no callback for the initial selection: the caller applies the
+// returned layer or field itself. setLayer and setField change the select
+// without firing a callback.
+export function initColorControls({
+  layers = [], infos = new Map(), attributes = [],
+  initialLayer = "", initialField = "", initialMix,
+  onLayerChange = () => {}, onFieldChange = () => {},
+  onClear = () => {}, onMixChange, onClassChange, onDepthChange
 }) {
   const controls = document.getElementById("featureControls");
-  const select = document.getElementById("featureLayer");
+  const select = document.getElementById("colorLayer");
   const classSelect = document.getElementById("featureClass");
   const classLabel = document.getElementById("featureClassLabel");
   const depth = document.getElementById("featureDepth");
   const depthLabel = document.getElementById("featureDepthLabel");
   const mix = document.getElementById("featureMix");
-  if (layers.length === 0) {
+  if (layers.length === 0 && attributes.length === 0) {
     controls.hidden = true;
-    return { layer: initialLayer, set: () => initialLayer, setClasses: () => "" };
+    return {
+      layer: "", field: "",
+      setLayer: () => "", setField: () => "", setClasses: () => ""
+    };
   }
-  for (const [label, members] of groupLayers(layers, infos)) {
+  for (const [label, entries] of groupColorEntries(layers, infos, attributes)) {
     const group = document.createElement("optgroup");
     group.label = label;
-    for (const layer of members) {
+    for (const entry of entries) {
       const option = document.createElement("option");
-      option.value = layer.type;
-      option.textContent = layer.type;
+      option.value = `${entry.kind}:${entry.value}`;
+      option.textContent = entry.text;
       group.append(option);
     }
     select.append(group);
   }
-  select.addEventListener("change", () => onLayerChange(select.value));
+  select.addEventListener("change", () => {
+    const [kind, value] = splitColorEntry(select.value);
+    if (kind === "layer") onLayerChange(value);
+    else if (kind === "field") onFieldChange(value);
+    else onClear();
+  });
   classSelect.addEventListener("change", () => onClassChange(classSelect.value));
   bindSlider(depth, onDepthChange, document.getElementById("featureDepthValue"));
   bindSlider(mix, onMixChange, document.getElementById("featureMixValue"), initialMix);
-  function set(type) {
+
+  function setLayer(type) {
     // Only a layer in the stack can be selected; anything else is "none".
     const value = layers.some(entry => entry.type === type) ? type : "";
-    select.value = value;
+    select.value = value ? `layer:${value}` : "";
+    return value;
+  }
+  function setField(name) {
+    const value = attributes.some(attribute => attribute.name === name) ? name : "";
+    select.value = value ? `field:${value}` : "";
     return value;
   }
   // setClasses fills the class options of the selected layer and returns the
@@ -243,10 +263,11 @@ export function initFeatureControls(layers, {
     classSelect.value = list.length ? "all" : "";
     return classSelect.value;
   }
+
   const layer = layers.some(entry => entry.type === initialLayer) ? initialLayer : "";
-  if (layer) {
-    select.value = layer;
-    onLayerChange(layer);
-  }
-  return { layer, set, setClasses };
+  const field = layer
+    ? ""
+    : (attributes.some(attribute => attribute.name === initialField) ? initialField : "");
+  select.value = layer ? `layer:${layer}` : field ? `field:${field}` : "";
+  return { layer, field, setLayer, setField, setClasses };
 }

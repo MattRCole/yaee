@@ -4,7 +4,7 @@ import { Camera, pickPosition } from "./camera.js";
 import { VERTEX_SHADER, FRAGMENT_SHADER } from "./shaders.js";
 import { createProgram } from "./buffers.js";
 import { TileManager, mockHeight } from "./tiles.js";
-import { initUI, initFeatureControls, initFieldControls } from "./ui.js";
+import { initUI, initColorControls } from "./ui.js";
 import { initTuner } from "./tuner.js";
 import { fetchClasses } from "./stack.js";
 import { featureColor, FIELD_RAMPS, fieldRamp } from "./color.js";
@@ -185,13 +185,7 @@ async function start() {
   let stackLayers = [];
   let featureInfos = new Map();
   let tuner = null;
-  let features = null;
-  const fieldControls = initFieldControls(meta.attributes ?? [], {
-    initialField: fieldName,
-    onFieldChange: name => applyField(name)
-  });
-  fieldName = fieldControls.field;
-  manager.setField(fieldName);
+  let colorControls = null;
 
   // applyFeatureLayer is the one place the feature colour changes: it keeps
   // the select, the mask layer the tiles are fetched for, and the URL in step.
@@ -202,10 +196,9 @@ async function start() {
     if (type) {
       // A layer and a field share the mask channel.
       fieldName = "";
-      fieldControls.set("");
       manager.setField("");
+      if (colorControls) colorControls.setLayer(type);
     }
-    if (features) features.set(type);
     manager.setLayer(type);
     if (type) featureRGB = featureColor(type);
     scheduleSave();
@@ -217,10 +210,15 @@ async function start() {
   // the feature layer.
   function applyField(name) {
     fieldName = name;
-    fieldControls.set(name);
+    if (colorControls) colorControls.setField(name);
     manager.setField(name);
     rampRGB = FIELD_RAMPS[fieldRamp(name)] ?? FIELD_RAMPS.terrain;
-    if (name) applyFeatureLayer("");
+    if (name) {
+      // Clear the layer without touching the select, which now shows the field.
+      featureLayer = "";
+      manager.setLayer("");
+      refreshClasses("");
+    }
     scheduleSave();
     requestDraw();
   }
@@ -238,8 +236,8 @@ async function start() {
         list = [];
       }
     }
-    if (request !== classRequest || !features) return;
-    featureClass = features.setClasses(list);
+    if (request !== classRequest || !colorControls) return;
+    featureClass = colorControls.setClasses(list);
     manager.setClass(featureClass);
     requestDraw();
   }
@@ -256,11 +254,14 @@ async function start() {
       featureInfos = tuner.infos;
     }
   }
-  features = initFeatureControls(stackLayers, {
+  colorControls = initColorControls({
+    layers: stackLayers,
     infos: featureInfos,
+    attributes: meta.attributes ?? [],
     // A solo restored from sessionStorage, or one the server already has, is
     // still in the stack, so it wins over the URL's selection.
     initialLayer: tuner?.soloed ?? soloedType(stackLayers) ?? saved.featureLayer,
+    initialField: saved.field,
     initialMix: saved.featureMix,
     onLayerChange: type => {
       // While soloed, selecting another layer moves the solo to it: a
@@ -271,6 +272,8 @@ async function start() {
       }
       applyFeatureLayer(type);
     },
+    onFieldChange: name => applyField(name),
+    onClear: () => { applyFeatureLayer(""); applyField(""); },
     onMixChange: value => { featureMix = value; scheduleSave(); requestDraw(); },
     onClassChange: value => {
       featureClass = value;
@@ -286,7 +289,11 @@ async function start() {
       }, DEPTH_DELAY_MS);
     }
   });
-  featureLayer = features.layer;
+  featureLayer = colorControls.layer;
+  fieldName = colorControls.field;
+  manager.setField(fieldName);
+  if (featureLayer) applyFeatureLayer(featureLayer);
+  else if (fieldName) applyField(fieldName);
   const uniforms = Object.fromEntries(UNIFORM_NAMES.map(
     name => [name, gl.getUniformLocation(program, name)]
   ));
