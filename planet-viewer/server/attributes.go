@@ -30,38 +30,30 @@ type attributeInfo struct {
 // anything attributeGroup does not recognize, so a new attribute always has a
 // group.
 const (
-	groupSurface      = "Surface"
-	groupAges         = "Ages"
-	groupRates        = "Rates"
-	groupBudgets      = "Process budgets"
-	groupDisplacement = "Displacement proxies"
-	groupHydrology    = "Hydrology"
-	groupClimate      = "Climate"
-	groupOther        = "Other"
+	groupGeology = "Geology"
+	groupWeather = "Weather"
+	groupErosion = "Erosion"
+	groupOther   = "Other"
 )
 
-// attributeGroup classifies an attribute by its semantic type. The name tests
-// come first because they cover families that grow: every process budget ends
-// in _budget_km, and every displacement proxy carries "proxy" or
+// attributeGroup classifies an attribute by the domain that produces it. The
+// name tests come first because they cover families that grow: every process
+// budget ends in _budget_km, and every displacement proxy carries "proxy" or
 // "availability".
 func attributeGroup(name string) string {
 	switch {
-	case strings.HasSuffix(name, "_budget_km"):
-		return groupBudgets
-	case strings.Contains(name, "proxy") || strings.Contains(name, "availability"):
-		return groupDisplacement
+	case strings.HasSuffix(name, "_budget_km"),
+		strings.Contains(name, "proxy"),
+		strings.Contains(name, "availability"):
+		return groupGeology
 	}
 	switch name {
-	case "elevation", "eroded_elevation", "thickness", "soil_depth":
-		return groupSurface
-	case "oceanic_age", "orogeny_age":
-		return groupAges
-	case "uplift":
-		return groupRates
-	case "drainage_area":
-		return groupHydrology
 	case "temperature_c", "precipitation", "runoff":
-		return groupClimate
+		return groupWeather
+	case "eroded_elevation", "drainage_area", "soil_depth", "sediment_depth":
+		return groupErosion
+	case "elevation", "thickness", "oceanic_age", "orogeny_age", "uplift":
+		return groupGeology
 	}
 	return groupOther
 }

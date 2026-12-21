@@ -7,24 +7,24 @@ const attribute = (name, group) => ({ name, unit: "", min: 0, max: 1, log: false
 
 test("groupAttributes keeps the fixed group order and drops empty groups", () => {
   const attributes = [
-    attribute("runoff", "Climate"),
-    attribute("elevation", "Surface"),
+    attribute("runoff", "Weather"),
+    attribute("elevation", "Geology"),
     attribute("mystery", "No Such Group"),
-    attribute("uplift", "Rates")
+    attribute("eroded_elevation", "Erosion")
   ];
   const grouped = groupAttributes(attributes);
-  assert.deepEqual(grouped.map(([label]) => label), ["Surface", "Rates", "Climate", "Other"]);
+  assert.deepEqual(grouped.map(([label]) => label), ["Geology", "Weather", "Erosion", "Other"]);
   assert.deepEqual(grouped[3][1].map(a => a.name), ["mystery"]);
 });
 
 test("groupAttributes preserves the server's order within a group", () => {
   const attributes = [
-    attribute("precipitation", "Climate"),
-    attribute("temperature_c", "Climate"),
-    attribute("runoff", "Climate")
+    attribute("precipitation", "Weather"),
+    attribute("temperature_c", "Weather"),
+    attribute("runoff", "Weather")
   ];
-  const [, climate] = groupAttributes(attributes).find(([label]) => label === "Climate");
-  assert.deepEqual(climate.map(a => a.name), ["precipitation", "temperature_c", "runoff"]);
+  const [, weather] = groupAttributes(attributes).find(([label]) => label === "Weather");
+  assert.deepEqual(weather.map(a => a.name), ["precipitation", "temperature_c", "runoff"]);
 });
 
 test("every field group is listed once in FIELD_GROUPS", () => {

@@ -113,10 +113,7 @@ export function initUI({
 
 // FIELD_GROUPS is the order the field select shows the server's attribute
 // groups in. An attribute with an unknown or missing group goes in "Other".
-export const FIELD_GROUPS = [
-  "Surface", "Ages", "Rates", "Process budgets",
-  "Displacement proxies", "Hydrology", "Climate", "Other"
-];
+export const FIELD_GROUPS = ["Geology", "Weather", "Erosion", "Other"];
 
 // groupAttributes buckets attributes by their group, preserving the server's
 // order inside each bucket. It returns [label, attributes] pairs in

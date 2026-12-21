@@ -101,9 +101,8 @@ its unit, its finite minimum and maximum, and `log`, whether a logarithmic
 scale is suggested for it (true when the values span orders of magnitude, as
 drainage area does). Any of them may be requested as a tile's `field`.
 
-`group` is the attribute's semantic type, for subdividing a long list in a
-client. It is one of `Surface`, `Ages`, `Rates`, `Process budgets`,
-`Displacement proxies`, `Hydrology`, `Climate`, or `Other`; a client shows the
+`group` is the attribute's domain, for subdividing a long list in a client. It
+is one of `Geology`, `Weather`, `Erosion`, or `Other`; a client shows the
 groups in that order and puts anything unrecognized in `Other`. The grouping is
 stable: it is fixed by the attribute's name, so an attribute keeps its group
 across worlds and versions.
