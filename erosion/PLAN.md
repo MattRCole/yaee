@@ -77,10 +77,35 @@ erodibility by `rock_type`.
 soil production (`SoilHillslope`, writing an optional `soil_depth`), and
 erodibility by `rock_type` (`Params.RockFactors`).
 
-### 5. Handoff
+### 5. Handoff and composition
 
-A packed artifact the viewer can display, once the artifact shape is decided
-with [planet-viewer](../planet-viewer/PLAN.md).
+Erosion output is composed with the feature stack, not shown alone: the
+pipeline is yaee → erode → feature-engine pack → planet-viewer, and the viewer
+draws a chosen base attribute (the eroded surface) with the feature modifiers
+on top. The artifact shape is decided with
+[planet-viewer](../planet-viewer/PLAN.md).
+
+Done when:
+
+- An eroded world packs as a feature artifact, and the viewer serves a tile that
+  is the eroded base plus the feature modifiers.
+- The base attribute is selectable at the server, not baked into the artifact.
+
+### 6. Climate forcing
+
+Precipitation and temperature are per-sample inputs, not a climate model
+dependency. A climate field from `world-sim` (ExoPlaSim, PLASIM, or an analytic
+model) is stored as attributes; erosion uses runoff as discharge and
+temperature where a process needs it. One-way coupling only: climate changes
+erosion, not the reverse within a run.
+
+Done when:
+
+- A per-sample runoff (or precipitation) attribute multiplies drainage area in
+  the stream-power step, with 1 as the default when it is absent.
+- A test shows that doubling runoff multiplies incision by 2^m at fixed area
+  and slope (about 1.41 at m = 0.5), not that it doubles it.
+- The datafile documents the attribute, and the viewer can display it.
 
 ## Tuning notes (2026-12-21)
 

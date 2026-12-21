@@ -29,6 +29,15 @@ modules: the root module, `erosion`, `feature-engine`, and `planet-viewer/server
 The erosion module is a YAEE-side stream-power model. It is separate from the
 climate-driven erosion and hydrology that `world-sim` runs with Landlab.
 
+Erosion output is still a yaee datafile, so it composes with the feature stack:
+`yaee generate` → `erode` → `fengine pack` → `server`. The viewer's `-height`
+chooses the base attribute (such as `eroded_elevation`) and the feature stack
+adds its modifiers on top.
+
+A climate field (precipitation, temperature) is an input to erosion, not a
+replacement for it. When `world-sim` produces one, store it as per-sample
+attributes and let erosion read runoff from them.
+
 The seam to `world-sim`:
 
 | Stage | Project | Takes | Gives | Resolution it works at |
