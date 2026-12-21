@@ -22,7 +22,8 @@ func TestAnalyticClimateDeterministic(t *testing.T) {
 	for i := range a.Temperature {
 		if a.Temperature[i] != b.Temperature[i] ||
 			a.Precipitation[i] != b.Precipitation[i] ||
-			a.Runoff[i] != b.Runoff[i] {
+			a.Runoff[i] != b.Runoff[i] ||
+			a.RainShadow[i] != b.RainShadow[i] {
 			t.Fatalf("sample %d differs between runs", i)
 		}
 	}
@@ -72,6 +73,26 @@ func TestClimateTemperatureFallsWithLatitude(t *testing.T) {
 	}
 	if low/lowN <= high/highN {
 		t.Errorf("mean temperature %v near the equator, %v near the poles; want the equator warmer", low/lowN, high/highN)
+	}
+}
+
+func TestClimateRainShadowRange(t *testing.T) {
+	w := smallWorld(t)
+	c, err := AnalyticClimate(w, DefaultClimateParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	positive := false
+	for i, v := range c.RainShadow {
+		if v < 0 || v > 1 || math.IsNaN(v) {
+			t.Fatalf("rain shadow %d = %v, want 0 to 1", i, v)
+		}
+		if v > 0 {
+			positive = true
+		}
+	}
+	if !positive {
+		t.Error("no sample has a rain shadow")
 	}
 }
 

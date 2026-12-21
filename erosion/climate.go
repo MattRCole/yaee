@@ -19,6 +19,9 @@ const (
 	// AttrRunoff is precipitation divided by its mean over land, so land
 	// runoff averages 1. It is the multiplier StreamPower takes.
 	AttrRunoff = "runoff"
+	// AttrRainShadow is how strongly descending air dried the sample, from 0
+	// (none) to 1 (fully dried).
+	AttrRainShadow = "rain_shadow"
 )
 
 // ClimateParams configures AnalyticClimate. The zero value is not useful;
@@ -83,6 +86,9 @@ type Climate struct {
 	Precipitation []float64
 	// Runoff is precipitation divided by its mean over land.
 	Runoff []float64
+	// RainShadow is the share of moisture lost to descending air upwind,
+	// from 0 to 1.
+	RainShadow []float64
 }
 
 // AddTo writes the climate into w as attributes, replacing them if they are
@@ -91,6 +97,7 @@ func (c *Climate) AddTo(w *yaee.World) {
 	SetFloat64Attribute(w, AttrTemperature, "°C", c.Temperature)
 	SetFloat64Attribute(w, AttrPrecipitation, "", c.Precipitation)
 	SetFloat64Attribute(w, AttrRunoff, "", c.Runoff)
+	SetFloat64Attribute(w, AttrRainShadow, "", c.RainShadow)
 }
 
 // AnalyticClimate computes a simple, deterministic climate from a world's
@@ -122,6 +129,7 @@ func AnalyticClimate(w *yaee.World, p ClimateParams) (*Climate, error) {
 		Temperature:   make([]float64, n),
 		Precipitation: make([]float64, n),
 		Runoff:        make([]float64, n),
+		RainShadow:    make([]float64, n),
 	}
 	for i := 0; i < n; i++ {
 		pos := w.Positions[i]
@@ -137,6 +145,7 @@ func AnalyticClimate(w *yaee.World, p ClimateParams) (*Climate, error) {
 
 		wind := prevailingWind(pos)
 		cur := int32(i)
+		shadow := 0.0
 		for step := 0; step < p.WindSteps; step++ {
 			next := upwind(mesh, w.Positions, cur, wind)
 			if next < 0 {
@@ -149,10 +158,12 @@ func AnalyticClimate(w *yaee.World, p ClimateParams) (*Climate, error) {
 				moisture *= math.Exp(-rain / p.ShadowScale)
 			} else {
 				moisture *= math.Exp(drop / p.ShadowScale)
+				shadow += -drop
 			}
 			cur = next
 		}
 		c.Precipitation[i] = precip
+		c.RainShadow[i] = 1 - math.Exp(-shadow/p.ShadowScale)
 	}
 
 	// Normalize runoff over land, where it is used.

@@ -122,6 +122,30 @@ func TestRunRunoffAllOne(t *testing.T) {
 	}
 }
 
+func TestRunProcessBudgets(t *testing.T) {
+	w := smallWorld(t)
+	initial := append([]float64(nil), w.Attribute(yaee.AttrElevation).Float64s...)
+	res, err := Run(context.Background(), w, Params{
+		K: 0.01, M: 0.5, Dt: 2, Steps: 3,
+		Diffusion: 10, SoilDiffusion: 10, SoilDecayDepth: 0.5, SoilProduction: 0.001,
+		TransportLength: 200,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range initial {
+		sediment := 0.0
+		if res.Sediment != nil {
+			sediment = res.Sediment[i]
+		}
+		got := res.Elevation[i] - initial[i]
+		want := -res.FluvialErosion[i] + sediment + res.HillslopeChange[i] + res.SoilChange[i]
+		if math.Abs(got-want) > 1e-8 {
+			t.Fatalf("sample %d: surface changed %v but the processes sum to %v", i, got, want)
+		}
+	}
+}
+
 func TestRunSoil(t *testing.T) {
 	w := smallWorld(t)
 	res, err := Run(context.Background(), w, Params{

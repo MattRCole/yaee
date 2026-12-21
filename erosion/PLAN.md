@@ -108,10 +108,26 @@ Done when:
 - The datafile documents the attribute, and the viewer can display it. **Open.**
 
 The first analytic climate is built: `AnalyticClimate` with `ClimateParams`
-writes `temperature_c`, `precipitation`, and `runoff`, and `erode -climate`
-feeds the runoff to erosion. It is a deliberately simple model - latitude bands,
-coastal moisture, orographic rain and rain shadow - tunable and deterministic. A
-GCM from `world-sim` can replace it later behind the same attributes.
+writes `temperature_c`, `precipitation`, `runoff`, and `rain_shadow`, and
+`erode -climate` feeds the runoff to erosion. It is a deliberately simple model
+- latitude bands, coastal moisture, orographic rain and rain shadow - tunable
+and deterministic. A GCM from `world-sim` can replace it later behind the same
+attributes.
+
+### 7. Process attribution
+
+Each erosion process is its own field, never one packed class byte:
+`fluvial_erosion_km`, `hillslope_change_km`, `soil_change_km`, and
+`sediment_depth`. Weather is the same: `temperature_c`, `precipitation`,
+`runoff`, and `rain_shadow` are separate attributes, so each can be shown with
+its own colour or ramp.
+
+Done when:
+
+- The per-process fields sum to the net surface change: elevation − eroded
+  elevation = −fluvial + sediment + hillslope + soil. A test checks it.
+- Every field is a single-component float64, so the viewer's field channel can
+  show it.
 
 This is the erosion-side seam only. The climate model and its weather
 variability belong to `world-sim`; erosion reads the fields it stores.

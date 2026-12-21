@@ -64,6 +64,15 @@ type Result struct {
 	// Sediment is the final deposited sediment thickness, in km, or nil when
 	// no deposition ran.
 	Sediment []float64
+	// FluvialErosion is the cumulative lowering by stream power, in km,
+	// positive where the surface went down.
+	FluvialErosion []float64
+	// HillslopeChange is the cumulative surface change by hillslope
+	// diffusion, in km, positive where it rose.
+	HillslopeChange []float64
+	// SoilChange is the cumulative surface change by soil transport, in km,
+	// positive where it rose. It is zero when no soil process ran.
+	SoilChange []float64
 	// Exported is the sediment volume that reached the sea, in km³.
 	Exported float64
 }
@@ -139,24 +148,36 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 	exported := 0.0
 	if p.TransportLength > 0 {
 		sediment = make([]float64, len(z))
-		before = make([]float64, len(z))
 	}
+	before = make([]float64, len(z))
+	fluvial := make([]float64, len(z))
+	hillslopeChange := make([]float64, len(z))
+	soilChange := make([]float64, len(z))
 	var routing *Routing
 	for step := 0; step < p.Steps; step++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if sediment != nil {
-			copy(before, z)
-		}
+		copy(before, z)
 		routing = Route(mesh, z, sea)
 		law.Step(z, routing, p.Dt)
+		for i := range z {
+			fluvial[i] += before[i] - z[i]
+		}
 		if sediment != nil {
 			deposit(mesh, z, before, routing, p.TransportLength, sediment, &exported)
 		}
+		copy(before, z)
 		creep.Step(z, mesh, p.Dt)
+		for i := range z {
+			hillslopeChange[i] += z[i] - before[i]
+		}
 		if soilOn {
+			copy(before, z)
 			soilLaw.Step(z, soil, mesh, p.Dt)
+			for i := range z {
+				soilChange[i] += z[i] - before[i]
+			}
 		}
 		for i, v := range z {
 			sea[i] = v <= 0
@@ -164,12 +185,15 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 	}
 	routing = Route(mesh, z, sea)
 	return &Result{
-		Elevation:    z,
-		Receiver:     routing.Receiver,
-		DrainageArea: routing.Area,
-		Soil:         soil,
-		Sediment:     sediment,
-		Exported:     exported,
+		Elevation:       z,
+		Receiver:        routing.Receiver,
+		DrainageArea:    routing.Area,
+		Soil:            soil,
+		Sediment:        sediment,
+		FluvialErosion:  fluvial,
+		HillslopeChange: hillslopeChange,
+		SoilChange:      soilChange,
+		Exported:        exported,
 	}, nil
 }
 

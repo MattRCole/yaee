@@ -30,10 +30,14 @@ func TestAttributeGroupClassification(t *testing.T) {
 		"temperature_c":                  groupWeather,
 		"precipitation":                  groupWeather,
 		"runoff":                         groupWeather,
+		"rain_shadow":                    groupWeather,
 		"eroded_elevation":               groupErosion,
 		"drainage_area":                  groupErosion,
 		"soil_depth":                     groupErosion,
 		"sediment_depth":                 groupErosion,
+		"fluvial_erosion_km":             groupErosion,
+		"hillslope_change_km":            groupErosion,
+		"soil_change_km":                 groupErosion,
 		"plate":                          groupOther,
 	} {
 		if got := attributeGroup(name); got != want {

@@ -48,9 +48,10 @@ func attributeGroup(name string) string {
 		return groupGeology
 	}
 	switch name {
-	case "temperature_c", "precipitation", "runoff":
+	case "temperature_c", "precipitation", "runoff", "rain_shadow":
 		return groupWeather
-	case "eroded_elevation", "drainage_area", "soil_depth", "sediment_depth":
+	case "eroded_elevation", "drainage_area", "soil_depth", "sediment_depth",
+		"fluvial_erosion_km", "hillslope_change_km", "soil_change_km":
 		return groupErosion
 	case "elevation", "thickness", "oceanic_age", "orogeny_age", "uplift":
 		return groupGeology

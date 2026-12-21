@@ -30,6 +30,11 @@ that adds:
 | `temperature_c` | float64 | °C | Mean surface temperature; written when `-climate` runs |
 | `precipitation` | float64 | relative | Relative annual precipitation; written when `-climate` runs |
 | `runoff` | float64 | relative | Precipitation over its land mean, the erosion multiplier; written when `-climate` runs |
+| `rain_shadow` | float64 | none | Share of moisture lost to descending air upwind, 0 to 1; written when `-climate` runs |
+| `sediment_depth` | float64 | km | Deposited sediment thickness; written when `-transport-length` is above 0 |
+| `fluvial_erosion_km` | float64 | km | Cumulative lowering by stream power |
+| `hillslope_change_km` | float64 | km | Cumulative surface change by hillslope diffusion |
+| `soil_change_km` | float64 | km | Cumulative surface change by soil transport; written when a soil process runs |
 
 `go run ./cmd/erode -h` lists every flag and its default. `-diffusion` adds
 linear hillslope diffusion (km²/My); `-soil-diffusion`, `-soil-decay-depth`, and

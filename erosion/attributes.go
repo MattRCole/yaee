@@ -19,6 +19,14 @@ const (
 	// AttrSedimentDepth is the deposited sediment thickness at the end of the
 	// run, in km. It is written only when deposition ran.
 	AttrSedimentDepth = "sediment_depth"
+	// AttrFluvialErosion is the cumulative lowering by stream power, in km.
+	AttrFluvialErosion = "fluvial_erosion_km"
+	// AttrHillslopeChange is the cumulative surface change by hillslope
+	// diffusion, in km.
+	AttrHillslopeChange = "hillslope_change_km"
+	// AttrSoilChange is the cumulative surface change by soil transport, in
+	// km. It is written only when a soil process ran.
+	AttrSoilChange = "soil_change_km"
 )
 
 // AddTo writes the result into w as attributes, replacing them if they
@@ -32,6 +40,11 @@ func (r *Result) AddTo(w *yaee.World) {
 	}
 	if r.Sediment != nil {
 		SetFloat64Attribute(w, AttrSedimentDepth, "km", r.Sediment)
+	}
+	SetFloat64Attribute(w, AttrFluvialErosion, "km", r.FluvialErosion)
+	SetFloat64Attribute(w, AttrHillslopeChange, "km", r.HillslopeChange)
+	if r.Soil != nil {
+		SetFloat64Attribute(w, AttrSoilChange, "km", r.SoilChange)
 	}
 }
 
