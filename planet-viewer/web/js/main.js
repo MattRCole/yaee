@@ -7,7 +7,7 @@ import { TileManager, mockHeight } from "./tiles.js";
 import { initUI, initFeatureControls, initFieldControls } from "./ui.js";
 import { initTuner } from "./tuner.js";
 import { fetchClasses } from "./stack.js";
-import { featureColor } from "./color.js";
+import { featureColor, FIELD_RAMPS, fieldRamp } from "./color.js";
 import { soloedType } from "./solo.js";
 import { createScaleBar } from "./scale.js";
 import { FACTS_BASE_URL, createFactWindow, fetchFacts, mockFacts } from "./facts.js";
@@ -23,7 +23,8 @@ const SAVE_DELAY_MS = 200;
 const UNIFORM_NAMES = [
   "uOrbitMvp", "uLocalMvp", "uExaggeration", "uRadiusKm", "uLocalBlend", "uFocus",
   "uEast", "uNorth", "uLocalLimit", "uTerrainShading", "uCavity", "uColorMix",
-  "uFeatureMix", "uFeatureColor", "uFeaturePacked", "uMaskRamp", "uKeyLight", "uBaseMode"
+  "uFeatureMix", "uFeatureColor", "uFeaturePacked", "uMaskRamp",
+  "uRamp0", "uRamp1", "uRamp2", "uRamp3", "uRamp4", "uKeyLight", "uBaseMode"
 ];
 
 async function fetchMeta() {
@@ -117,6 +118,9 @@ async function start() {
   let featureClass = "";
   let featureDepth = 0;
   let fieldName = saved.field;
+  let rampRGB = fieldName
+    ? (FIELD_RAMPS[fieldRamp(fieldName)] ?? FIELD_RAMPS.terrain)
+    : FIELD_RAMPS.terrain;
   // The depth slider fires many times a second; apply the settled value once
   // so a drag does not queue a refresh per pixel.
   const DEPTH_DELAY_MS = 180;
@@ -215,6 +219,7 @@ async function start() {
     fieldName = name;
     fieldControls.set(name);
     manager.setField(name);
+    rampRGB = FIELD_RAMPS[fieldRamp(name)] ?? FIELD_RAMPS.terrain;
     if (name) applyFeatureLayer("");
     scheduleSave();
     requestDraw();
@@ -416,6 +421,9 @@ async function start() {
     gl.uniform3fv(uniforms.uFeatureColor, featureRGB);
     gl.uniform1i(uniforms.uFeaturePacked, featureClass === "all" ? 1 : 0);
     gl.uniform1i(uniforms.uMaskRamp, fieldName ? 1 : 0);
+    for (let i = 0; i < 5; i++) {
+      gl.uniform3fv(uniforms[`uRamp${i}`], rampRGB[i]);
+    }
     gl.uniform3fv(uniforms.uKeyLight, frame.keyLight);
     gl.uniform1i(uniforms.uBaseMode, baseMode);
 

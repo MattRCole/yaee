@@ -77,3 +77,28 @@ export function legendGradientCss() {
   );
   return `linear-gradient(to top, ${parts.join(", ")})`;
 }
+
+// FIELD_RAMPS are five-stop colour ramps for scalar fields, keyed by ramp
+// name. A field overlay uses one of them, so each kind of data reads with its
+// own colour identity instead of one generic heat ramp.
+export const FIELD_RAMPS = Object.freeze({
+  terrain: [[0.03, 0.13, 0.31], [0.10, 0.40, 0.58], [0.16, 0.45, 0.23], [0.55, 0.38, 0.20], [0.93, 0.92, 0.89]],
+  thermal: [[0.17, 0.24, 0.62], [0.29, 0.64, 0.85], [0.95, 0.95, 0.90], [0.91, 0.64, 0.24], [0.70, 0.15, 0.12]],
+  water: [[0.42, 0.31, 0.16], [0.79, 0.70, 0.49], [0.50, 0.69, 0.41], [0.23, 0.56, 0.75], [0.09, 0.23, 0.45]],
+  shadow: [[0.95, 0.95, 0.95], [0.73, 0.65, 0.79], [0.48, 0.37, 0.65], [0.24, 0.16, 0.36], [0.08, 0.05, 0.14]],
+  earth: [[0.94, 0.90, 0.82], [0.80, 0.73, 0.54], [0.66, 0.53, 0.35], [0.42, 0.31, 0.20], [0.18, 0.13, 0.09]],
+  diverging: [[0.13, 0.40, 0.67], [0.57, 0.77, 0.87], [0.94, 0.94, 0.94], [0.96, 0.65, 0.51], [0.70, 0.09, 0.17]],
+  erosion: [[0.97, 0.97, 0.97], [1.00, 0.88, 0.55], [0.99, 0.68, 0.38], [0.89, 0.29, 0.20], [0.50, 0.00, 0.00]]
+});
+
+// fieldRamp returns the ramp name for a field attribute. The rules are by
+// name, so a new field gets a sensible ramp until it is listed.
+export function fieldRamp(name) {
+  if (name === "temperature_c") return "thermal";
+  if (name === "rain_shadow") return "shadow";
+  if (name === "precipitation" || name === "runoff" || name === "drainage_area") return "water";
+  if (name === "soil_depth" || name === "sediment_depth" || name === "thickness") return "earth";
+  if (name === "hillslope_change_km" || name === "soil_change_km") return "diverging";
+  if (name === "fluvial_erosion_km") return "erosion";
+  return "terrain";
+}

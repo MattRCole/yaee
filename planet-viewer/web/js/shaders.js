@@ -83,19 +83,18 @@ vec3 plateColor(float plate) {
   // A golden-angle hue walk, so neighbouring plate numbers differ clearly.
   return hsv2rgb(vec3(fract(plate * 0.61803398875), 0.55, 0.90));
 }
+uniform vec3 uRamp0;
+uniform vec3 uRamp1;
+uniform vec3 uRamp2;
+uniform vec3 uRamp3;
+uniform vec3 uRamp4;
 vec3 scalarRamp(float t) {
-  // Five stops from deep blue through cyan and green to yellow and red, for a
-  // normalized scalar such as drainage or precipitation.
-  t = clamp(t, 0.0, 1.0);
-  vec3 c0 = vec3(0.05, 0.12, 0.45);
-  vec3 c1 = vec3(0.05, 0.65, 0.75);
-  vec3 c2 = vec3(0.20, 0.75, 0.25);
-  vec3 c3 = vec3(0.95, 0.85, 0.15);
-  vec3 c4 = vec3(0.85, 0.15, 0.10);
-  if (t < 0.25) return mix(c0, c1, t / 0.25);
-  if (t < 0.5) return mix(c1, c2, (t - 0.25) / 0.25);
-  if (t < 0.75) return mix(c2, c3, (t - 0.5) / 0.25);
-  return mix(c3, c4, (t - 0.75) / 0.25);
+  // Five stops supplied by the client, so each field keeps its own palette.
+  float s = clamp(t, 0.0, 1.0) * 4.0;
+  if (s < 1.0) return mix(uRamp0, uRamp1, s);
+  if (s < 2.0) return mix(uRamp1, uRamp2, s - 1.0);
+  if (s < 3.0) return mix(uRamp2, uRamp3, s - 2.0);
+  return mix(uRamp3, uRamp4, s - 3.0);
 }
 void main() {
   if (uLocalBlend > 0.5 && vAngularDistance > uLocalLimit) discard;
