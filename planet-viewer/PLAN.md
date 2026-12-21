@@ -7,7 +7,10 @@ It is the place to see the output of everything, or it is meant to be. The viewe
 generates nothing: it reads a packed artifact, serves tiles and facts, and draws them.
 Today it reads a feature-engine artifact, and it can also read a plain yaee datafile
 with `-height` choosing the attribute drawn as height and a field selector drawing any
-float64 attribute through the mask channel. As the other stages gain
+float64 attribute through the mask channel. The atlas box on the right explains the
+selection: a field's palette with its minimum, middle, and maximum; a layer's color and
+influence range; and the class swatches of a layer that declares classes. As the other
+stages gain
 packed outputs, an erosion artifact's channels - eroded elevation, drainage,
 alluvium, deposition - should be viewable here too, by generalizing what the server
 reads rather than by teaching the viewer to simulate anything.

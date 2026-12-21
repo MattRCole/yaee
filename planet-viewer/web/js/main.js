@@ -5,6 +5,7 @@ import { VERTEX_SHADER, FRAGMENT_SHADER } from "./shaders.js";
 import { createProgram } from "./buffers.js";
 import { TileManager, mockHeight } from "./tiles.js";
 import { initUI, initColorControls } from "./ui.js";
+import { createAtlas } from "./atlas.js";
 import { initTuner } from "./tuner.js";
 import { fetchClasses } from "./stack.js";
 import { featureColor, FIELD_RAMPS, fieldRamp } from "./color.js";
@@ -181,11 +182,13 @@ async function start() {
   const manager = new TileManager(gl, program, {
     meta, mock, n, field: fieldName, onUpdate: requestDraw
   });
+  const atlas = createAtlas();
   let featureRGB = [1, 0.85, 0.3];
   let stackLayers = [];
   let featureInfos = new Map();
   let tuner = null;
   let colorControls = null;
+  let featureClasses = [];
 
   // applyFeatureLayer is the one place the feature colour changes: it keeps
   // the select, the mask layer the tiles are fetched for, and the URL in step.
@@ -201,8 +204,10 @@ async function start() {
     }
     manager.setLayer(type);
     if (type) featureRGB = featureColor(type);
+    featureClasses = [];
     scheduleSave();
     requestDraw();
+    updateAtlas();
     refreshClasses(type);
   }
 
@@ -221,6 +226,24 @@ async function start() {
     }
     scheduleSave();
     requestDraw();
+    updateAtlas();
+  }
+
+  // updateAtlas explains the current color layer: a field's palette with real
+  // values, or a layer's color, influence range, and classes.
+  function updateAtlas() {
+    if (fieldName) {
+      const info = (meta.attributes ?? []).find(a => a.name === fieldName);
+      if (info) {
+        atlas.showField(info, FIELD_RAMPS[fieldRamp(fieldName)] ?? FIELD_RAMPS.terrain);
+      } else {
+        atlas.hide();
+      }
+    } else if (featureLayer) {
+      atlas.showLayer(featureLayer, featureRGB, featureClasses);
+    } else {
+      atlas.hide();
+    }
   }
 
   // refreshClasses asks the server which oracle classes a layer declares and
@@ -238,8 +261,10 @@ async function start() {
     }
     if (request !== classRequest || !colorControls) return;
     featureClass = colorControls.setClasses(list);
+    featureClasses = list;
     manager.setClass(featureClass);
     requestDraw();
+    updateAtlas();
   }
 
   if (!mock) {

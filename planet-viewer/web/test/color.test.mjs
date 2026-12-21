@@ -1,7 +1,7 @@
 // Tests for the field ramps.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FIELD_RAMPS, fieldRamp } from "../js/color.js";
+import { FIELD_RAMPS, fieldRamp, classColor } from "../js/color.js";
 
 test("every field ramp has five valid stops", () => {
   for (const [name, stops] of Object.entries(FIELD_RAMPS)) {
@@ -23,4 +23,13 @@ test("fieldRamp maps known fields to their palette", () => {
   assert.equal(fieldRamp("fluvial_erosion_km"), "erosion");
   assert.equal(fieldRamp("eroded_elevation"), "terrain");
   assert.equal(fieldRamp("something_new"), "terrain");
+});
+
+test("classColor walks distinct hues", () => {
+  const first = classColor(0);
+  const second = classColor(1);
+  assert.notDeepEqual(first, second);
+  for (const color of [first, second]) {
+    for (const value of color) assert.ok(value >= 0 && value <= 1);
+  }
 });

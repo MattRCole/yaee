@@ -102,3 +102,20 @@ export function fieldRamp(name) {
   if (name === "fluvial_erosion_km") return "erosion";
   return "terrain";
 }
+
+// hsvToRgb mirrors the shader's hsv2rgb, so a swatch drawn in the page matches
+// the colour the globe uses for the same index.
+export function hsvToRgb(h, s, v) {
+  const offsets = [0, 2 / 3, 1 / 3];
+  return offsets.map(offset => {
+    const p = Math.abs((((h + offset) % 1 + 1) % 1) * 6 - 3);
+    const channel = Math.max(0, Math.min(1, p - 1));
+    return v * (1 + (channel - 1) * s);
+  });
+}
+
+// classColor is the colour of the index-th oracle class: the same golden-angle
+// hue walk the shader uses for packed classes.
+export function classColor(index) {
+  return hsvToRgb((index * 0.61803398875) % 1, 0.65, 1);
+}
