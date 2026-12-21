@@ -402,3 +402,12 @@ p { color: var(--muted); margin: 8px 0; line-height: 1.35; }
   border: 1px solid #0006;
   border-radius: 2px;
 }
+
+.atlas-text {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+#atlas a { color: var(--accent); }

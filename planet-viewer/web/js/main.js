@@ -240,7 +240,7 @@ async function start() {
         atlas.hide();
       }
     } else if (featureLayer) {
-      atlas.showLayer(featureLayer, featureRGB, featureClasses);
+      atlas.showLayer(featureLayer, featureRGB, featureClasses, featureInfos.get(featureLayer) ?? {});
     } else {
       atlas.hide();
     }

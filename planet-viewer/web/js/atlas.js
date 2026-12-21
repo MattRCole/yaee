@@ -82,11 +82,35 @@ export function createAtlas() {
     root.hidden = false;
   }
 
-  function showLayer(type, rgb, classes = []) {
+  function addText(text) {
+    const line = document.createElement("p");
+    line.className = "atlas-text";
+    line.textContent = text;
+    body.append(line);
+  }
+
+  function showLayer(type, rgb, classes = [], info = {}) {
     title.textContent = type;
     clear();
     addBar(alphaGradientCss(rgb));
     addLabels(["0%", "100% influence"]);
+    if (info.summary) addText(info.summary);
+    if (info.lookFor) addText(`Look for: ${info.lookFor}`);
+    if (info.term) {
+      const line = document.createElement("p");
+      line.className = "atlas-text";
+      if (info.link) {
+        const link = document.createElement("a");
+        link.href = info.link;
+        link.target = "_blank";
+        link.rel = "noreferrer";
+        link.textContent = info.term;
+        line.append("Reference: ", link);
+      } else {
+        line.textContent = `Reference: ${info.term}`;
+      }
+      body.append(line);
+    }
     if (classes.length > 0) {
       const list = document.createElement("ul");
       list.className = "atlas-classes";
