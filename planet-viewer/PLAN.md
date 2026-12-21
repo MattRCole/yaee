@@ -6,7 +6,8 @@ Scope: the viewer module, `github.com/mattrcole/yaee/planet-viewer/server` and
 It is the place to see the output of everything, or it is meant to be. The viewer
 generates nothing: it reads a packed artifact, serves tiles and facts, and draws them.
 Today it reads a feature-engine artifact, and it can also read a plain yaee datafile
-with `-height` choosing the attribute drawn as height. As the other stages gain
+with `-height` choosing the attribute drawn as height and a field selector drawing any
+float64 attribute through the mask channel. As the other stages gain
 packed outputs, an erosion artifact's channels - eroded elevation, drainage,
 alluvium, deposition - should be viewable here too, by generalizing what the server
 reads rather than by teaching the viewer to simulate anything.

@@ -24,7 +24,8 @@ test("every field round-trips through the query string", () => {
     exaggeration: 7.5,
     baseColor: "plate",
     featureLayer: "rift_relief",
-    featureMix: 0.2
+    featureMix: 0.2,
+    field: "precipitation"
   };
   assert.deepEqual(readViewState(viewStateSearch(state)), state);
 });

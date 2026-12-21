@@ -122,6 +122,9 @@ type server struct {
 	radius   float64 // sphere radius at sea level, in km
 	// heightAttr is the per-sample float64 attribute drawn as height.
 	heightAttr string
+	// attributes lists the per-sample float64 attributes a client may draw
+	// in the mask channel.
+	attributes []attributeInfo
 	maxLevel   int
 	defaultN   int
 }
@@ -153,6 +156,7 @@ func newServer(artifact fengine.Artifact, heightAttr string, maxLevel, defaultN 
 		stack:      artifact.Stack,
 		radius:     world.Config.Radius,
 		heightAttr: heightAttr,
+		attributes: attributesOf(world),
 		maxLevel:   maxLevel,
 		defaultN:   defaultN,
 	}
@@ -198,11 +202,12 @@ func (s *server) routes(web string) http.Handler {
 // meta is the JSON body of GET /meta: the constants a client needs to request
 // tiles.
 type meta struct {
-	RadiusKm        float64 `json:"radius_km"`
-	HeightAttribute string  `json:"height_attribute"`
-	MaxLevel        int     `json:"max_level"`
-	DefaultN        int     `json:"default_n"`
-	MaxN            int     `json:"max_n"`
+	RadiusKm        float64         `json:"radius_km"`
+	HeightAttribute string          `json:"height_attribute"`
+	Attributes      []attributeInfo `json:"attributes"`
+	MaxLevel        int             `json:"max_level"`
+	DefaultN        int             `json:"default_n"`
+	MaxN            int             `json:"max_n"`
 }
 
 // handleMeta serves GET /meta.
@@ -212,7 +217,7 @@ func (s *server) handleMeta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	m := meta{RadiusKm: s.radius, HeightAttribute: s.heightAttr, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
+	m := meta{RadiusKm: s.radius, HeightAttribute: s.heightAttr, Attributes: s.attributes, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
 	if err := json.NewEncoder(w).Encode(m); err != nil {
 		log.Printf("meta: %v", err)
 	}

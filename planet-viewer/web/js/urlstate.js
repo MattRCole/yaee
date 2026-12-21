@@ -10,7 +10,7 @@
 //
 // Keys: mode=orbit|local, lat and lon (degrees), alt (km), heading and pitch
 // (degrees), color and featureMix (0..1), relief (1..30),
-// base=elevation|crust|plate, feature=<layer type>.
+// base=elevation|crust|plate, feature=<layer type>, field=<attribute name>.
 
 const DEGREE_DECIMALS = 4;
 const VALUE_DECIMALS = 2;
@@ -33,7 +33,8 @@ export const VIEW_DEFAULTS = Object.freeze({
   exaggeration: 1,
   baseColor: "elevation",
   featureLayer: "",
-  featureMix: 0.8
+  featureMix: 0.8,
+  field: ""
 });
 
 export const CAMERA_MODES = Object.freeze(["orbit", "local"]);
@@ -43,7 +44,7 @@ export const BASE_COLORS = Object.freeze(["elevation", "crust", "plate"]);
 // cannot survive once the state it described is gone.
 const MANAGED_KEYS = Object.freeze([
   "mode", "lat", "lon", "alt", "heading", "pitch",
-  "color", "relief", "base", "feature", "featureMix"
+  "color", "relief", "base", "feature", "featureMix", "field"
 ]);
 
 function clamp(value, low, high) {
@@ -86,6 +87,7 @@ export function readViewState(search = "", { radiusKm = 6370 } = {}) {
   const mode = params.get("mode");
   const base = params.get("base");
   const feature = params.get("feature");
+  const field = params.get("field");
   const longitude = numberOr(params, "lon", VIEW_DEFAULTS.focus.longitude);
   return {
     mode: CAMERA_MODES.includes(mode) ? mode : VIEW_DEFAULTS.mode,
@@ -106,7 +108,8 @@ export function readViewState(search = "", { radiusKm = 6370 } = {}) {
     ),
     baseColor: BASE_COLORS.includes(base) ? base : VIEW_DEFAULTS.baseColor,
     featureLayer: feature === null ? VIEW_DEFAULTS.featureLayer : feature.trim(),
-    featureMix: clampedParam(params, "featureMix", VIEW_DEFAULTS.featureMix, 0, 1)
+    featureMix: clampedParam(params, "featureMix", VIEW_DEFAULTS.featureMix, 0, 1),
+    field: field === null ? VIEW_DEFAULTS.field : field.trim()
   };
 }
 
@@ -134,6 +137,7 @@ export function viewStateSearch(state, currentSearch = "", { radiusKm = 6370 } =
   put("base", state.baseColor);
   put("feature", state.featureLayer);
   put("featureMix", state.featureMix);
+  put("field", state.field);
   const view = readViewState(raw, { radiusKm });
 
   const setIfChanged = (key, value, fallback, decimals) => {
@@ -153,5 +157,6 @@ export function viewStateSearch(state, currentSearch = "", { radiusKm = 6370 } =
   setIfChanged(
     "featureMix", view.featureMix, VIEW_DEFAULTS.featureMix, VALUE_DECIMALS
   );
+  if (view.field) params.set("field", view.field);
   return params.toString();
 }

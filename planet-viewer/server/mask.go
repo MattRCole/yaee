@@ -36,16 +36,21 @@ func (s *server) handleMask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if layer == "" {
-		http.Error(w, "layer is required", http.StatusBadRequest)
-		return
-	}
 	class, err := s.classParam(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if _, _, err := s.maskProgram(layer, class); err != nil {
+	field, err := s.fieldParam(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if layer == "" && field.Name == "" {
+		http.Error(w, "layer or field is required", http.StatusBadRequest)
+		return
+	}
+	if _, err := s.maskerFor(layer, class, field); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -63,7 +68,7 @@ func (s *server) handleMask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "tile is outside the level's grid", http.StatusNotFound)
 		return
 	}
-	data, err := s.maskTile(int(z), x, y, n, layer, class, depth)
+	data, err := s.maskTile(int(z), x, y, n, layer, class, depth, field)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -77,14 +82,14 @@ func (s *server) handleMask(w http.ResponseWriter, r *http.Request) {
 }
 
 // maskTile is one mask-only response: the header, then the mask byte of every
-// grid point. It evaluates one layer's mask, not the stack.
-func (s *server) maskTile(z int, x, y uint64, n int, layer, class string, depth float64) ([]byte, error) {
+// grid point. It evaluates one layer's mask or one attribute, not the stack.
+func (s *server) maskTile(z int, x, y uint64, n int, layer, class string, depth float64, field fieldRequest) ([]byte, error) {
 	box := boxOf(z, x, y)
 	side := n + 1
 	count := side * side
 	data := make([]byte, maskHeader+count)
 	writeHeader(data, maskMagic, maskVersion, z, x, y, n, box)
-	mask, classes, err := s.maskProgram(layer, class)
+	mask, err := s.maskerFor(layer, class, field)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +105,7 @@ func (s *server) maskTile(z int, x, y uint64, n int, layer, class string, depth 
 				Point:     fengine.Point{P: direction(lat, lon), Depth: depth},
 				SpacingKm: spacing,
 			}
-			data[offset] = s.maskByte(query, mask, class, classes)
+			data[offset] = mask.Mask(query)
 			offset++
 		}
 	}

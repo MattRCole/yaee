@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -402,8 +403,8 @@ func TestMeta(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := meta{RadiusKm: s.radius, HeightAttribute: s.heightAttr, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
-	if got != want {
+	want := meta{RadiusKm: s.radius, HeightAttribute: s.heightAttr, Attributes: s.attributes, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("meta = %+v, want %+v", got, want)
 	}
 }

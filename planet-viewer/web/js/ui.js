@@ -111,6 +111,35 @@ export function initUI({
   return { setMode, setStatus, setCameraState };
 }
 
+// initFieldControls fills the field select from /meta's attribute list and
+// wires it to onFieldChange. The controls are hidden when the world has no
+// scalar attributes. initialField is applied when the list still has it, and
+// the effective field is returned. set() changes the selection without firing
+// onFieldChange.
+export function initFieldControls(attributes, { onFieldChange, initialField = "" }) {
+  const controls = document.getElementById("fieldControls");
+  const select = document.getElementById("field");
+  if (!attributes || attributes.length === 0) {
+    controls.hidden = true;
+    return { field: "", set: () => "" };
+  }
+  for (const attribute of attributes) {
+    const option = document.createElement("option");
+    option.value = attribute.name;
+    option.textContent = attribute.unit
+      ? `${attribute.name} (${attribute.unit})`
+      : attribute.name;
+    select.append(option);
+  }
+  select.addEventListener("change", () => onFieldChange(select.value));
+  function set(name) {
+    const value = attributes.some(a => a.name === name) ? name : "";
+    select.value = value;
+    return value;
+  }
+  return { field: set(initialField), set };
+}
+
 // initFeatureControls fills the layer select and wires the feature-colour
 // fade. The controls are hidden when the stack has no layers. initialLayer is
 // applied when the stack still has it, and the effective layer is returned:

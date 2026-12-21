@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"math"
+	"net/http"
 	"testing"
 
 	"github.com/mattrcole/yaee"
@@ -18,7 +19,7 @@ func TestPlainWorldSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.tile(3, 1, 2, 4, "", "", 0); err != nil {
+	if _, err := s.tile(3, 1, 2, 4, "", "", 0, fieldRequest{}); err != nil {
 		t.Fatalf("tile from a plain world: %v", err)
 	}
 
@@ -46,11 +47,11 @@ func TestErodedBaseComposesWithFeatures(t *testing.T) {
 		t.Fatal(err)
 	}
 	const z, x, y, n = 5, 17, 10, 4
-	baseTile, err := base.tile(z, x, y, n, "", "", 0)
+	baseTile, err := base.tile(z, x, y, n, "", "", 0, fieldRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	erodedTile, err := eroded.tile(z, x, y, n, "", "", 0)
+	erodedTile, err := eroded.tile(z, x, y, n, "", "", 0, fieldRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +63,49 @@ func TestErodedBaseComposesWithFeatures(t *testing.T) {
 		e := math.Float32frombits(binary.LittleEndian.Uint32(erodedTile[at:]))
 		if diff := float64(e - b); math.Abs(diff-1) > 1e-4 {
 			t.Fatalf("vertex %d: eroded height %v, base height %v, difference %v", i, e, b, diff)
+		}
+	}
+}
+
+func TestFieldMask(t *testing.T) {
+	s := testServer(t)
+	const z, x, y, n = 3, 1, 2, 4
+	data, err := s.tile(z, x, y, n, "", "", 0, fieldRequest{Name: "elevation"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := (n + 1) * (n + 1)
+	mask := data[tileHeader+4*count : tileHeader+5*count]
+	nonzero := false
+	for _, b := range mask {
+		if b != 0 {
+			nonzero = true
+		}
+	}
+	if !nonzero {
+		t.Error("the attribute mask is all zero")
+	}
+
+	rec := get(t, s.handleMask, "/mask/1/0/0?n=2&field=elevation")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mask status %d, body %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestFieldParameterErrors(t *testing.T) {
+	s := testServer(t)
+	for _, tc := range []struct {
+		target  string
+		handler http.HandlerFunc
+	}{
+		{"/tile/1/0/0?n=2&field=elevation&layer=ocean_ridge", s.handleTile},
+		{"/tile/1/0/0?n=2&field=nope", s.handleTile},
+		{"/tile/1/0/0?n=2&field=elevation&scale=wrong", s.handleTile},
+		{"/mask/1/0/0?n=2", s.handleMask},
+	} {
+		rec := get(t, tc.handler, tc.target)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", tc.target, rec.Code)
 		}
 	}
 }

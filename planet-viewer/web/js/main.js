@@ -4,7 +4,7 @@ import { Camera, pickPosition } from "./camera.js";
 import { VERTEX_SHADER, FRAGMENT_SHADER } from "./shaders.js";
 import { createProgram } from "./buffers.js";
 import { TileManager, mockHeight } from "./tiles.js";
-import { initUI, initFeatureControls } from "./ui.js";
+import { initUI, initFeatureControls, initFieldControls } from "./ui.js";
 import { initTuner } from "./tuner.js";
 import { fetchClasses } from "./stack.js";
 import { featureColor } from "./color.js";
@@ -13,9 +13,9 @@ import { createScaleBar } from "./scale.js";
 import { FACTS_BASE_URL, createFactWindow, fetchFacts, mockFacts } from "./facts.js";
 import { readViewState, viewStateSearch } from "./urlstate.js";
 
-const FALLBACK_META = { radius_km: 6370, max_level: 9, default_n: 64, max_n: 256 };
+const FALLBACK_META = { radius_km: 6370, max_level: 9, default_n: 64, max_n: 256, attributes: [] };
 // Mock mode has no server, so it needs its own level cap to stay light.
-const MOCK_META = { radius_km: 6370, max_level: 5, default_n: 64, max_n: 256 };
+const MOCK_META = { radius_km: 6370, max_level: 5, default_n: 64, max_n: 256, attributes: [] };
 const SHIFT_SPEED = 5;
 // Slider drags and held keys change state many times a second; a short delay
 // coalesces them into one history.replaceState (which adds no history entry).
@@ -23,7 +23,7 @@ const SAVE_DELAY_MS = 200;
 const UNIFORM_NAMES = [
   "uOrbitMvp", "uLocalMvp", "uExaggeration", "uRadiusKm", "uLocalBlend", "uFocus",
   "uEast", "uNorth", "uLocalLimit", "uTerrainShading", "uCavity", "uColorMix",
-  "uFeatureMix", "uFeatureColor", "uFeaturePacked", "uKeyLight", "uBaseMode"
+  "uFeatureMix", "uFeatureColor", "uFeaturePacked", "uMaskRamp", "uKeyLight", "uBaseMode"
 ];
 
 async function fetchMeta() {
@@ -116,6 +116,7 @@ async function start() {
   let featureLayer = saved.featureLayer;
   let featureClass = "";
   let featureDepth = 0;
+  let fieldName = saved.field;
   // The depth slider fires many times a second; apply the settled value once
   // so a drag does not queue a refresh per pixel.
   const DEPTH_DELAY_MS = 180;
@@ -137,7 +138,8 @@ async function start() {
       exaggeration,
       baseColor: ["elevation", "crust", "plate"][baseMode],
       featureLayer,
-      featureMix
+      featureMix,
+      field: fieldName
     };
   }
   function saveNow() {
@@ -173,12 +175,18 @@ async function start() {
     }
   });
   const manager = new TileManager(gl, program, {
-    meta, mock, n, onUpdate: requestDraw
+    meta, mock, n, field: fieldName, onUpdate: requestDraw
   });
   let featureRGB = [1, 0.85, 0.3];
   let stackLayers = [];
   let tuner = null;
   let features = null;
+  const fieldControls = initFieldControls(meta.attributes ?? [], {
+    initialField: fieldName,
+    onFieldChange: name => applyField(name)
+  });
+  fieldName = fieldControls.field;
+  manager.setField(fieldName);
 
   // applyFeatureLayer is the one place the feature colour changes: it keeps
   // the select, the mask layer the tiles are fetched for, and the URL in step.
@@ -186,12 +194,29 @@ async function start() {
   // requested for a layer the stack does not contain.
   function applyFeatureLayer(type) {
     featureLayer = type;
+    if (type) {
+      // A layer and a field share the mask channel.
+      fieldName = "";
+      fieldControls.set("");
+      manager.setField("");
+    }
     if (features) features.set(type);
     manager.setLayer(type);
     if (type) featureRGB = featureColor(type);
     scheduleSave();
     requestDraw();
     refreshClasses(type);
+  }
+
+  // applyField selects a per-sample attribute for the mask channel, clearing
+  // the feature layer.
+  function applyField(name) {
+    fieldName = name;
+    fieldControls.set(name);
+    manager.setField(name);
+    if (name) applyFeatureLayer("");
+    scheduleSave();
+    requestDraw();
   }
 
   // refreshClasses asks the server which oracle classes a layer declares and
@@ -385,6 +410,7 @@ async function start() {
     gl.uniform1f(uniforms.uFeatureMix, featureMix);
     gl.uniform3fv(uniforms.uFeatureColor, featureRGB);
     gl.uniform1i(uniforms.uFeaturePacked, featureClass === "all" ? 1 : 0);
+    gl.uniform1i(uniforms.uMaskRamp, fieldName ? 1 : 0);
     gl.uniform3fv(uniforms.uKeyLight, frame.keyLight);
     gl.uniform1i(uniforms.uBaseMode, baseMode);
 

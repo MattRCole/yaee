@@ -69,11 +69,12 @@ export function parseTileBuffer(buffer) {
   };
 }
 
-export async function fetchTile(baseUrl, z, x, y, n, layer, featureClass = "", depth = 0) {
+export async function fetchTile(baseUrl, z, x, y, n, layer, featureClass = "", depth = 0, field = "") {
   const mask = layer ? `&layer=${encodeURIComponent(layer)}` : "";
   const classes = featureClass ? `&class=${encodeURIComponent(featureClass)}` : "";
   const deep = depth ? `&depth=${encodeURIComponent(depth)}` : "";
-  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}${mask}${classes}${deep}`);
+  const drawn = field ? `&field=${encodeURIComponent(field)}` : "";
+  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}${mask}${classes}${deep}${drawn}`);
   if (!response.ok) throw new Error(`tile ${z}/${x}/${y}: HTTP ${response.status}`);
   return parseTileBuffer(await response.arrayBuffer());
 }
@@ -108,23 +109,24 @@ export function parseMaskBuffer(buffer) {
 
 // Fetch only the mask block: what a colour-layer, class, or depth change
 // needs, without the server resampling the surface.
-export async function fetchMask(baseUrl, z, x, y, n, layer, featureClass = "", depth = 0) {
+export async function fetchMask(baseUrl, z, x, y, n, layer, featureClass = "", depth = 0, field = "") {
   const classes = featureClass ? `&class=${encodeURIComponent(featureClass)}` : "";
   const deep = depth ? `&depth=${encodeURIComponent(depth)}` : "";
-  const response = await fetch(
-    `${baseUrl}/${z}/${x}/${y}?n=${n}&layer=${encodeURIComponent(layer)}${classes}${deep}`
-  );
+  const drawn = field
+    ? `&field=${encodeURIComponent(field)}`
+    : `&layer=${encodeURIComponent(layer)}`;
+  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}${drawn}${classes}${deep}`);
   if (!response.ok) throw new Error(`mask ${z}/${x}/${y}: HTTP ${response.status}`);
   return parseMaskBuffer(await response.arrayBuffer());
 }
 
 // A stale tile refreshes just its mask when the mask is all that a change
-// affects: the layer, class, and depth feed only the mask block, while the
-// heights, crust type, and plate number are unchanged. Without a layer there
-// is no mask to ask for (the endpoint requires one), and mock mode has no
-// server, so both fall back to fetching the whole tile.
-export function canRefreshMask(node, { mock, layer }) {
-  return !mock && Boolean(layer) && node.stale && Boolean(node.mesh?.maskBuffer);
+// affects: the layer, class, depth, and field feed only the mask block, while
+// the heights, crust type, and plate number are unchanged. Without a layer or
+// field there is no mask to ask for (the endpoint requires one), and mock mode
+// has no server, so both fall back to fetching the whole tile.
+export function canRefreshMask(node, { mock, layer, field = "" }) {
+  return !mock && Boolean(layer || field) && node.stale && Boolean(node.mesh?.maskBuffer);
 }
 
 // Deterministic synthetic height in km: a fixed sum of sinusoids of the unit
@@ -168,7 +170,7 @@ export function mockTile(z, x, y, n) {
 export class TileManager {
   constructor(gl, program, {
     meta, mock = false, baseUrl = TILE_BASE_URL, maskBaseUrl = MASK_BASE_URL,
-    n, layer = "", featureClass = "", featureDepth = 0,
+    n, layer = "", featureClass = "", featureDepth = 0, field = "",
     maxCachedMeshes = MAX_CACHED_MESHES, onUpdate = () => {}
   }) {
     this.gl = gl;
@@ -181,6 +183,7 @@ export class TileManager {
     this.layer = layer;
     this.featureClass = featureClass;
     this.featureDepth = featureDepth;
+    this.field = field;
     this.maxCachedMeshes = maxCachedMeshes;
     this.onUpdate = onUpdate;
     this.nodes = new Map();
@@ -241,12 +244,12 @@ export class TileManager {
       } else if (canRefreshMask(node, this)) {
         load = fetchMask(
           this.maskBaseUrl, node.z, node.x, node.y, this.n,
-          this.layer, this.featureClass, this.featureDepth
+          this.layer, this.featureClass, this.featureDepth, this.field
         ).then(mask => ({ mask }));
       } else {
         load = fetchTile(
           this.baseUrl, node.z, node.x, node.y, this.n,
-          this.layer, this.featureClass, this.featureDepth
+          this.layer, this.featureClass, this.featureDepth, this.field
         ).then(tile => ({ tile }));
       }
       load
@@ -314,10 +317,21 @@ export class TileManager {
   }
 
   // setLayer changes which layer's mask the tiles carry, refreshing the
-  // cached masks in place when it changes.
+  // cached masks in place when it changes. A layer and a field exclude each
+  // other.
   setLayer(layer) {
     if (layer === this.layer) return;
     this.layer = layer;
+    if (layer) this.field = "";
+    this.invalidate();
+  }
+
+  // setField changes which attribute's mask the tiles carry, refreshing the
+  // cached masks in place when it changes.
+  setField(field) {
+    if (field === this.field) return;
+    this.field = field;
+    if (field) this.layer = "";
     this.invalidate();
   }
 

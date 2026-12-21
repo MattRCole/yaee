@@ -64,8 +64,13 @@ func (s *server) handleTile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "class needs layer", http.StatusBadRequest)
 		return
 	}
-	if layer != "" {
-		if _, _, err := s.maskProgram(layer, class); err != nil {
+	field, err := s.fieldParam(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if layer != "" || field.Name != "" {
+		if _, err := s.maskerFor(layer, class, field); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -84,7 +89,7 @@ func (s *server) handleTile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("tile (%d, %d) is outside level %d: x is 0 to %d, y is 0 to %d", x, y, z, cols-1, rows-1), http.StatusNotFound)
 		return
 	}
-	data, err := s.tile(int(z), x, y, n, layer, class, depth)
+	data, err := s.tile(int(z), x, y, n, layer, class, depth, field)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -215,15 +220,15 @@ func boxOf(z int, x, y uint64) tileBox {
 }
 
 // tile returns the encoded tile (z, x, y) with n cells per side, carrying the
-// mask of the named layer when layer is not empty, and the crust type and
-// plate number of every vertex.
+// mask of the named layer or field when either is given, and the crust type
+// and plate number of every vertex.
 //
 // Every grid point is sampled as the yaee elevation interpolated from the
 // world plus the composed feature modifier. The modifier is banded to the
 // grid's meridional spacing, (lat1-lat0)·π/180·radius/n km, which does not
 // depend on latitude. Crust type and plate number are those of the nearest
 // world sample.
-func (s *server) tile(z int, x, y uint64, n int, layer, class string, depth float64) ([]byte, error) {
+func (s *server) tile(z int, x, y uint64, n int, layer, class string, depth float64, field fieldRequest) ([]byte, error) {
 	box := boxOf(z, x, y)
 	side := n + 1
 	count := side * side
@@ -242,14 +247,9 @@ func (s *server) tile(z int, x, y uint64, n int, layer, class string, depth floa
 		return nil, fmt.Errorf("world has no single-component int32 %s attribute", yaee.AttrPlate)
 	}
 
-	var mask *fengine.Composer
-	var classes []string
-	if layer != "" {
-		var err error
-		mask, classes, err = s.maskProgram(layer, class)
-		if err != nil {
-			return nil, err
-		}
+	mask, err := s.maskerFor(layer, class, field)
+	if err != nil {
+		return nil, err
 	}
 
 	latStep := (box.lat1 - box.lat0) / float64(n)
@@ -273,7 +273,7 @@ func (s *server) tile(z int, x, y uint64, n int, layer, class string, depth floa
 			binary.LittleEndian.PutUint32(data[offset:], math.Float32bits(float32(base+dz)))
 			offset += 4
 			if mask != nil {
-				data[maskOffset] = s.maskByte(query, mask, class, classes)
+				data[maskOffset] = mask.Mask(query)
 			}
 			maskOffset++
 			nearest := s.env.NearestSample(p)

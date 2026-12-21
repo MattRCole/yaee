@@ -23,6 +23,73 @@ func classNames(c *fengine.Composer) []string {
 	return nil
 }
 
+// masker fills the mask byte of a tile or mask request: from a feature's
+// influence or oracle class, or from a per-sample attribute.
+type masker interface {
+	// Mask returns the mask byte at one query.
+	Mask(q fengine.Query) uint8
+	// Classes returns the oracle class names, or nil.
+	Classes() []string
+}
+
+// featureMasker draws one feature layer's mask.
+type featureMasker struct {
+	server  *server
+	mask    *fengine.Composer
+	class   string
+	classes []string
+}
+
+func (m featureMasker) Mask(q fengine.Query) uint8 {
+	return m.server.maskByte(q, m.mask, m.class, m.classes)
+}
+
+func (m featureMasker) Classes() []string { return m.classes }
+
+// attributeMasker draws one per-sample attribute, normalized to the mask
+// byte's range.
+type attributeMasker struct {
+	env      *fengine.Env
+	attr     attributeInfo
+	logScale bool
+}
+
+func (m attributeMasker) Mask(q fengine.Query) uint8 {
+	v, ok := m.env.Scalar(q.Point.P, m.attr.Name)
+	if !ok {
+		return 0
+	}
+	return m.attr.Byte(v, m.logScale)
+}
+
+func (m attributeMasker) Classes() []string { return nil }
+
+// maskerFor returns the masker a request asks for, or nil for no mask. A
+// field and a layer are mutually exclusive, and a class needs a layer.
+func (s *server) maskerFor(layer, class string, field fieldRequest) (masker, error) {
+	if field.Name != "" {
+		if layer != "" {
+			return nil, fmt.Errorf("field and layer cannot both be given")
+		}
+		if class != "" {
+			return nil, fmt.Errorf("class needs layer")
+		}
+		attr, ok := s.attribute(field.Name)
+		if !ok {
+			return nil, fmt.Errorf("no single-component float64 attribute named %q", field.Name)
+		}
+		return attributeMasker{env: s.env, attr: attr, logScale: field.Log}, nil
+	}
+	if layer == "" {
+		return nil, nil
+	}
+	mask, classes, err := s.maskProgram(layer, class)
+	if err != nil {
+		return nil, err
+	}
+	return featureMasker{server: s, mask: mask, class: class, classes: classes}, nil
+}
+
 // maskProgram returns the one-layer program of a layer and its oracle
 // classes, for the mask byte of a tile or mask request.
 func (s *server) maskProgram(layer, class string) (*fengine.Composer, []string, error) {

@@ -39,7 +39,7 @@ not depend on latitude); the server bands features to it.
 
 ## Requests
 
-    GET /tile/{z}/{x}/{y}?n={n}&layer={type}&class={name}&depth={km}
+    GET /tile/{z}/{x}/{y}?n={n}&layer={type}&class={name}&depth={km}&field={attribute}&scale={linear|log}
 
 `n` is the number of cells per side: optional, default 64, from 1 to 256.
 `layer` is optional: a layer type in the current stack, whose mask the tile
@@ -47,8 +47,13 @@ then carries for feature colouring. An unknown layer type is `400`. `class`
 is optional and needs `layer`: it selects what the mask carries - the
 potential of a named oracle class, or `all` for the dominant class packed
 into one byte. `depth` is optional, in km below the surface: it only changes
-what an oracle class reports, since the surface is always at depth 0. The
-response is binary, `application/octet-stream`, laid out below.
+what an oracle class reports, since the surface is always at depth 0.
+`field` is optional and excludes `layer`: a single-component float64
+per-sample attribute, which the mask then carries normalized to 0..255 over
+the attribute's range. `scale` is optional with `field`: `linear`, or `log`
+to space the values logarithmically; the default is the attribute's `log`
+suggestion from `/meta`. The response is binary, `application/octet-stream`,
+laid out below.
 
     GET /classes?layer={type}
 
@@ -84,10 +89,17 @@ values are its `params` members.
 
 returns JSON:
 
-    {"radius_km": 6370, "height_attribute": "elevation", "max_level": 9, "default_n": 64, "max_n": 256}
+    {"radius_km": 6370, "height_attribute": "elevation",
+     "attributes": [{"name": "elevation", "unit": "km", "min": -10, "max": 10, "log": false}],
+     "max_level": 9, "default_n": 64, "max_n": 256}
 
 `height_attribute` names the per-sample float64 attribute the server draws as
 height. It is `elevation` unless the server was started with `-height`.
+
+`attributes` lists every single-component float64 attribute of the world, with
+its unit, its finite minimum and maximum, and `log`, whether a logarithmic
+scale is suggested for it (true when the values span orders of magnitude, as
+drainage area does). Any of them may be requested as a tile's `field`.
 
     GET /facts?lat={lat}&lon={lon}
 
@@ -169,17 +181,18 @@ two triangles per cell:
 
 ## Mask-only requests
 
-    GET /mask/{z}/{x}/{y}?n={n}&layer={type}&class={name}&depth={km}
+    GET /mask/{z}/{x}/{y}?n={n}&layer={type}&class={name}&depth={km}&field={attribute}&scale={linear|log}
 
-A tile's mask block without the rest: for refreshing the feature colour when
-only the mask changed - a different layer, class, or depth. `layer` is
-required and must be a layer type of the current stack. `class`, `depth`, and
-`n` mean what they mean for `/tile`.
+A tile's mask block without the rest: for refreshing the colour when only the
+mask changed - a different layer, class, depth, or field. One of `layer` and
+`field` is required; `field` excludes `class`. `class`, `depth`, `field`,
+`scale`, and `n` mean what they mean for `/tile`.
 
 The grid is the same `(n+1) × (n+1)` grid over the same box as the tile, and
 every mask byte means exactly what it means in the tile's mask block: the
 layer's topology influence when `class` is absent, the potential of the named
-class when it is given, or the packed dominant class for `class=all`.
+class when it is given, the packed dominant class for `class=all`, or the
+normalized attribute value for a `field`.
 
 Little endian:
 
@@ -201,8 +214,8 @@ A client applies it by replacing the mask vertex buffer of the tile with the
 same `z`, `x`, `y`, and `n`; the heights, crust type, and plate number are
 unchanged.
 
-Errors are as for `/tile`: a malformed parameter, an unknown layer, or a
-class the layer does not have is `400`; a level past the server's maximum, or
+Errors are as for `/tile`: a malformed parameter, an unknown layer or field, or
+a class the layer does not have is `400`; a level past the server's maximum, or
 `x` or `y` outside the level's grid, is `404`.
 
 ## Errors

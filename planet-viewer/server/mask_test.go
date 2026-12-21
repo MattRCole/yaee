@@ -58,7 +58,7 @@ func TestMaskMatchesTileMask(t *testing.T) {
 		t.Fatalf("status %d, body %q", rec.Code, rec.Body.String())
 	}
 	mask := rec.Body.Bytes()[maskHeader:]
-	tile, err := s.tile(1, 0, 0, n, "ore_system", "porphyry", 3)
+	tile, err := s.tile(1, 0, 0, n, "ore_system", "porphyry", 3, fieldRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}

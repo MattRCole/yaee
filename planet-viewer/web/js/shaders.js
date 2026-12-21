@@ -66,6 +66,7 @@ uniform float uColorMix;
 uniform float uFeatureMix;
 uniform vec3 uFeatureColor;
 uniform int uFeaturePacked;
+uniform int uMaskRamp;
 uniform vec3 uKeyLight;
 uniform int uBaseMode;
 out vec4 outColor;
@@ -81,6 +82,20 @@ vec3 hsv2rgb(vec3 c) {
 vec3 plateColor(float plate) {
   // A golden-angle hue walk, so neighbouring plate numbers differ clearly.
   return hsv2rgb(vec3(fract(plate * 0.61803398875), 0.55, 0.90));
+}
+vec3 scalarRamp(float t) {
+  // Five stops from deep blue through cyan and green to yellow and red, for a
+  // normalized scalar such as drainage or precipitation.
+  t = clamp(t, 0.0, 1.0);
+  vec3 c0 = vec3(0.05, 0.12, 0.45);
+  vec3 c1 = vec3(0.05, 0.65, 0.75);
+  vec3 c2 = vec3(0.20, 0.75, 0.25);
+  vec3 c3 = vec3(0.95, 0.85, 0.15);
+  vec3 c4 = vec3(0.85, 0.15, 0.10);
+  if (t < 0.25) return mix(c0, c1, t / 0.25);
+  if (t < 0.5) return mix(c1, c2, (t - 0.25) / 0.25);
+  if (t < 0.75) return mix(c2, c3, (t - 0.5) / 0.25);
+  return mix(c3, c4, (t - 0.75) / 0.25);
 }
 void main() {
   if (uLocalBlend > 0.5 && vAngularDistance > uLocalLimit) discard;
@@ -106,6 +121,12 @@ void main() {
     featureColor = index < 0.5
       ? vec3(0.0)
       : hsv2rgb(vec3(fract((index - 1.0) * 0.61803398875), 0.65, 1.0));
+  }
+  if (uMaskRamp == 1) {
+    // A scalar field, not a feature: the mask byte is the normalized value,
+    // so show the whole ramp rather than one layer's colour.
+    featureColor = scalarRamp(vMask);
+    featureMask = 1.0;
   }
   color = mix(color, featureColor, uFeatureMix * featureMask);
   vec3 radial = normalize(vNormal);
