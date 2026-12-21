@@ -494,6 +494,7 @@ func renderCommand() *command {
 		inPath  = fs.String("in", "", "Read the world from the datafile in this `file`. Required.")
 		outPath = fs.String("out", "", "Write the PNG image to this `file`, replacing it if it exists. Required.")
 		kind    = fs.String("kind", "elevation", "What to draw: `name` is one of "+kindNames()+".")
+		attr    = fs.String("attribute", "", "Draw this per-sample float64 `name` attribute instead of -kind, as a height field in km.")
 		width   = fs.Int("width", 2048, fmt.Sprintf("Width of the image in `pixels`: an even number from %d to %d. The height is half the width.", render.MinWidth, render.MaxWidth))
 		verbose = fs.Bool("v", false, "Print the image size and timings to standard error.")
 	)
@@ -545,6 +546,12 @@ sedimentary. Any other combination is magenta (255, 0, 255).
 
 A datafile without the attribute a kind needs is an error.
 
+-attribute NAME draws that per-sample attribute instead of -kind. It must
+be float64 with one component, and it is coloured as a height in km with
+the same scale as -kind elevation. Use it for a field a later stage added,
+such as the erosion module's "eroded_elevation":
+  yaee render -in tmp/eroded.yaee -attribute eroded_elevation -out tmp/eroded.png
+
 The same datafile and width give the same PNG, byte for byte.
 
 Example:
@@ -566,11 +573,16 @@ Example:
 				return fmt.Errorf("%s: %w", *inPath, err)
 			}
 			read := time.Now()
-			draw, ok := kinds[*kind]
-			if !ok {
-				return usageError{fmt.Sprintf("unknown -kind %q; it must be one of %s", *kind, kindNames())}
+			var img *image.NRGBA
+			if *attr != "" {
+				img, err = render.Attribute(world, *attr, *width)
+			} else {
+				draw, ok := kinds[*kind]
+				if !ok {
+					return usageError{fmt.Sprintf("unknown -kind %q; it must be one of %s", *kind, kindNames())}
+				}
+				img, err = draw(world, *width)
 			}
-			img, err := draw(world, *width)
 			if err != nil {
 				return err
 			}

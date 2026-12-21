@@ -40,6 +40,36 @@ func pixelCentre(col, row, width int) (x, y, z float64) {
 	return math.Cos(lat) * math.Cos(lon), math.Cos(lat) * math.Sin(lon), math.Sin(lat)
 }
 
+func TestAttribute(t *testing.T) {
+	w := world(t, 500, func(x, y, z float64) float64 { return 0 })
+	values := make([]float64, w.NumSamples())
+	for i := range values {
+		values[i] = 1.5
+	}
+	w.Attributes = append(w.Attributes, yaee.Attribute{
+		Name: "test_height", Unit: "km", Type: yaee.Float64, Components: 1, Float64s: values,
+	})
+	const width = 64
+	img, err := Attribute(w, "test_height", width)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ElevationColour(1.5)
+	for row := 0; row < width/2; row++ {
+		for col := 0; col < width; col++ {
+			if got := img.NRGBAAt(col, row); got != want {
+				t.Fatalf("pixel (%d, %d) = %v, want %v", col, row, got, want)
+			}
+		}
+	}
+	if _, err := Attribute(w, "missing", width); !errors.Is(err, ErrNoAttribute) {
+		t.Errorf("missing attribute: err = %v, want ErrNoAttribute", err)
+	}
+	if _, err := Attribute(w, yaee.AttrPlate, width); !errors.Is(err, ErrNoAttribute) {
+		t.Errorf("non-float64 attribute: err = %v, want ErrNoAttribute", err)
+	}
+}
+
 func TestElevationColour(t *testing.T) {
 	tests := []struct {
 		km   float64

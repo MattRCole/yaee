@@ -70,6 +70,23 @@ func Elevation(w *yaee.World, width int) (*image.NRGBA, error) {
 	return paint(grid, width, func(sample int32) color.NRGBA { return ElevationColour(a.Float64s[sample]) }), nil
 }
 
+// Attribute draws the named per-sample attribute as an equirectangular image
+// with the size and layout that Elevation documents. The attribute must be
+// float64 with one component, and it is coloured as a height in km by
+// ElevationColour: it is meant for height-like data, such as a stage's eroded
+// surface.
+func Attribute(w *yaee.World, name string, width int) (*image.NRGBA, error) {
+	a := w.Attribute(name)
+	if a == nil || a.Type != yaee.Float64 || a.Components != 1 || len(a.Float64s) != w.NumSamples() {
+		return nil, attributeError(w, name, "float64")
+	}
+	grid, err := nearestSamples(w, width)
+	if err != nil {
+		return nil, err
+	}
+	return paint(grid, width, func(sample int32) color.NRGBA { return ElevationColour(a.Float64s[sample]) }), nil
+}
+
 // Plates draws the world's plates as an equirectangular image with the
 // size and layout that Elevation documents. A pixel takes the colour,
 // given by PlateColour, of the plate of the sample nearest to its
