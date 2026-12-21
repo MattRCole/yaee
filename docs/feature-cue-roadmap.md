@@ -20,6 +20,13 @@ Every downstream candidate must identify:
 - whether it is a tectonic cue, an independently assumed event, or generated
   feature geometry.
 
+**Status (2026-12-20):** the YAEE-side items Y1-Y6 are implemented in the
+datafile: `PLIN` (1.7.0), `PMOT` (1.8.0), `SFRN` and `TEVT` (1.9.0, 1.10.0),
+Y4 (1.11.0), and Y5/Y6 (1.12.0). Section B remains the downstream requirements
+contract; feature-engine now implements stylized layers for several of those
+candidate systems (`fengine layers` lists the registry). A layer is a procedural
+construct, not evidence that the geological feature exists.
+
 ## A. YAEE output features
 
 These features add history and context for downstream systems. They do not add
@@ -27,6 +34,9 @@ feature geometry or alter existing elevation and mesh values. Each data addition
 must preserve deterministic output and follow the datafile compatibility rules.
 
 ### Y1. Stable plate identity and lineage
+
+**Status:** implemented in library version 1.7.0 as `PLIN`: stable plate
+identities, lifecycle events, and the final-label-to-identity map.
 
 **Requirements**
 
@@ -57,6 +67,9 @@ must preserve deterministic output and follow the datafile compatibility rules.
 - Every active plate in a snapshot resolves to exactly one stable ID.
 
 ### Y2. Time-resolved plate motion
+
+**Status:** implemented in library version 1.8.0 as `PMOT`: exact per-step
+rigid rotations joined to stable plate identities.
 
 **Requirements**
 

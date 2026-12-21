@@ -45,11 +45,17 @@ triangulation.
 
 ### Availability in YAEE today
 
+**Status (2026-12-20):** current through library 1.15.0 for the sections
+listed. The requirements are a downstream contract, not a claim that
+feature-engine implements them.
+
 | YAEE output | Relevant use | What it does not supply |
 |---|---|---|
 | `META/config` | Run provenance and global model parameters, including radius, duration, time step, sample spacing, and tectonic rates/limits. | It does not say where a configured process occurred or prove an event. A seed is not a recoverable event log. |
 | `SMPL` / `TRIS` | Coordinates and numerical lookup/interpolation support for YAEE-indexed attributes. | The samples and triangulation are not the required downstream geometry or authoritative geological connectivity. |
 | `PLAT` | Final plate rotations; with a location and plate assignment, permits calculation of instantaneous endpoint velocity. | No motion path, persistent plate identity, or event history. |
+| `PLIN` / `PlateLineage` | Stable plate identities, lifecycle events (creation, split, accretion, disappearance), and the final-label-to-identity map. | Run-local identity only: not geological provenance, terrane identity, or craton age. |
+| `PMOT` / `PlateMotionHistory` | Exact per-step rigid rotations per stable identity, with time interval and resampling frame. | Plate motion only: no hotspot persistence, material tracking through accretion, or event-time boundary geometry. |
 | `PATH` | Final plate-label boundary splines and final zero-elevation shoreline splines. | Both are final mesh-derived contours. `PATH` is not event-time boundary geometry, a fault trace, a suture, or sub-grid geology. |
 | `BKIN` | Signed final boundary-normal and boundary-tangential relative speeds at the controls of kind-1 `PATH` paths, with local frame availability flags. | Endpoint snapshot only: no accumulated strain/displacement, past kinematics, or validated fault/process classification. |
 | `SFRN` | Ordered unit-vector snapshots of YAEE-detected subduction-front components at each step end; stable overriding/downgoing `PLIN` identities; step interval; signed local normal/tangential relative speeds using step-start motion; explicit frame availability. | Independent snapshots, not episodes or tracks. Native sample-scale geometry only; no sub-grid detail, material trajectories, slab geometry, trench, fault, suture, or geological validation. |

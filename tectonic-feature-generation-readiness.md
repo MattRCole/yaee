@@ -1,5 +1,12 @@
 # YAEE tectonic-feature generation readiness (strictly mesh-ignoring)
 
+> **Historical snapshot (2026-12-13).** This assessment predates the fork's
+> package reorganization and later output additions. It is kept for its
+> verdicts and stated limits, not as the current contract: current semantics
+> are in [docs/datafile.md](docs/datafile.md), and feature-engine's own
+> contracts are in `feature-engine/docs/`. Package paths in the evidence
+> sections refer to the layout at the time of writing.
+
 ## Scope and verdict meaning
 
 This assesses whether YAEE's **non-mesh output** can seed a separate generator that constructs each phenomenon from scratch. It does not assess using YAEE's sampled surface, `SMPL`/`TRIS`, mesh-derived raster fields, or mesh spacing as a terrain foundation, nor placing labels on that mesh. “Enough” would mean adequate inputs for credible feature geometry, orientation, scale, material behavior, and setting; “partial cue only” means an aggregate event can seed a consciously stylized construct, not a realistic reconstruction; “insufficient” means the standalone output does not establish that feature or its usable spatial arrangement.
