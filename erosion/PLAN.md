@@ -156,3 +156,10 @@ What they say:
   apply it only where the tectonic stage recorded it.
 - The command defaults stay K = 0.001 and no diffusion: a visible carve
   without uplift. A visual review is still needed to tune the look.
+
+### 8. Tectonic uplift
+
+Uplift from the world's own record: `-uplift-attribute` names a per-sample
+field, scaled by `-uplift-scale`, used in place of the uniform uplift.
+**Done.** The stored `uplift` is the last tectonic step's subduction rate, so
+using it assumes that rate persists; the scale is there to temper that.

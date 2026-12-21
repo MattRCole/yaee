@@ -44,6 +44,13 @@ type Params struct {
 	// RunoffAttribute names a per-sample float64 attribute that multiplies
 	// drainage area to give discharge. Empty means uniform runoff.
 	RunoffAttribute string
+	// UpliftAttribute names a per-sample float64 attribute of uplift in
+	// km/My, multiplied by UpliftScale and used instead of Uplift. In a yaee
+	// world, "uplift" is the subduction uplift of the last tectonic step, so
+	// using it assumes that rate persists. Empty leaves Uplift in charge.
+	UpliftAttribute string
+	// UpliftScale multiplies UpliftAttribute. 1 uses the attribute as written.
+	UpliftScale float64
 	// TransportLength is the distance over which a sediment pulse settles,
 	// in km. 0 leaves the material where the fluvial step removed it: no
 	// deposition and no lake filling.
@@ -107,6 +114,8 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		return nil, fmt.Errorf("erosion: SoilProduction is negative: %v", p.SoilProduction)
 	case p.TransportLength < 0:
 		return nil, fmt.Errorf("erosion: TransportLength is negative: %v", p.TransportLength)
+	case p.UpliftScale < 0 || math.IsNaN(p.UpliftScale) || math.IsInf(p.UpliftScale, 0):
+		return nil, fmt.Errorf("erosion: UpliftScale must be finite and at least 0: %v", p.UpliftScale)
 	}
 	soilOn := p.SoilDiffusion > 0 || p.SoilProduction > 0
 	if soilOn && p.SoilDecayDepth <= 0 {
@@ -128,6 +137,10 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	uplift, err := upliftField(w, p.UpliftAttribute, p.UpliftScale)
+	if err != nil {
+		return nil, err
+	}
 
 	z := append([]float64(nil), attr.Float64s...)
 	sea := make([]bool, len(z))
@@ -141,7 +154,7 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 			copy(soil, a.Float64s)
 		}
 	}
-	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, Factor: factor, Runoff: runoff}
+	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, UpliftField: uplift, Factor: factor, Runoff: runoff}
 	creep := Hillslope{D: p.Diffusion}
 	soilLaw := SoilHillslope{Diffusivity: p.SoilDiffusion, DecayDepth: p.SoilDecayDepth, Production: p.SoilProduction}
 	var sediment, before []float64
@@ -237,4 +250,27 @@ func runoffField(w *yaee.World, name string) ([]float64, error) {
 		}
 	}
 	return a.Float64s, nil
+}
+
+// upliftField reads the named per-sample uplift attribute, scaled. An empty
+// name gives nil.
+func upliftField(w *yaee.World, name string, scale float64) ([]float64, error) {
+	if name == "" {
+		return nil, nil
+	}
+	if scale < 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
+		return nil, fmt.Errorf("erosion: uplift scale must be finite and at least 0: %v", scale)
+	}
+	a := w.Attribute(name)
+	if a == nil || a.Type != yaee.Float64 || a.Components != 1 || len(a.Float64s) != w.NumSamples() {
+		return nil, fmt.Errorf("erosion: world has no usable %q attribute", name)
+	}
+	out := make([]float64, len(a.Float64s))
+	for i, v := range a.Float64s {
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, fmt.Errorf("erosion: %s[%d] is not a finite non-negative uplift: %v", name, i, v)
+		}
+		out[i] = v * scale
+	}
+	return out, nil
 }

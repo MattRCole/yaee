@@ -42,9 +42,11 @@ linear hillslope diffusion (km²/My); `-soil-diffusion`, `-soil-decay-depth`, an
 `-rock-igneous`, `-rock-metamorphic`, and `-rock-sedimentary` scale the
 stream-power erodibility by rock type; `-runoff-attribute` names a per-sample
 float64 field that multiplies drainage area to give discharge; `-climate`
-computes the analytic climate, writes `temperature_c`, `precipitation`, and
-`runoff`, and uses that runoff. Their defaults leave diffusion, soil, rock
-differences, and runoff uniform.
+computes the analytic climate, writes `temperature_c`, `precipitation`,
+`runoff`, and `rain_shadow`, and uses that runoff; `-uplift-attribute` names a
+per-sample uplift field (km/My), scaled by `-uplift-scale`, used instead of the
+uniform `-uplift`. Their defaults leave diffusion, soil, rock differences,
+runoff, and uplift uniform or off.
 
 To look at the eroded surface, render the output attribute from the repository
 root:

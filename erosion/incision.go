@@ -19,6 +19,9 @@ type StreamPower struct {
 	M float64
 	// Uplift is the rock uplift rate, in km/My.
 	Uplift float64
+	// UpliftField is a per-sample uplift rate in km/My. Where it is non-nil it
+	// takes the place of Uplift.
+	UpliftField []float64
 	// Factor multiplies K at each sample, one value per sample. It is nil for
 	// a uniform K. A sample whose factor is 0 does not erode.
 	Factor []float64
@@ -48,6 +51,10 @@ func (p StreamPower) Step(z []float64, r *Routing, dt float64) {
 		if p.Factor != nil {
 			alpha *= p.Factor[v]
 		}
-		z[v] = (z[v] + p.Uplift*dt + alpha*z[j]) / (1 + alpha)
+		uplift := p.Uplift
+		if p.UpliftField != nil {
+			uplift = p.UpliftField[v]
+		}
+		z[v] = (z[v] + uplift*dt + alpha*z[j]) / (1 + alpha)
 	}
 }

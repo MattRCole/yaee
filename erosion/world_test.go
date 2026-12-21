@@ -184,3 +184,64 @@ func TestRunCancelled(t *testing.T) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
+
+func TestUpliftField(t *testing.T) {
+	w := smallWorld(t)
+	attr := w.Attribute(yaee.AttrUplift)
+	if attr == nil {
+		t.Fatal("the world has no uplift attribute")
+	}
+	field, err := upliftField(w, yaee.AttrUplift, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range field {
+		if field[i] != 2*attr.Float64s[i] {
+			t.Fatalf("uplift %d = %v, want %v", i, field[i], 2*attr.Float64s[i])
+		}
+	}
+	if _, err := upliftField(w, "missing", 1); err == nil {
+		t.Error("a missing uplift attribute was accepted")
+	}
+	if _, err := upliftField(w, yaee.AttrUplift, -1); err == nil {
+		t.Error("a negative uplift scale was accepted")
+	}
+}
+
+func TestRunUpliftAttribute(t *testing.T) {
+	w := smallWorld(t)
+	for i := range w.Attribute(yaee.AttrUplift).Float64s {
+		w.Attribute(yaee.AttrUplift).Float64s[i] = 0.01
+	}
+	initial := append([]float64(nil), w.Attribute(yaee.AttrElevation).Float64s...)
+	res, err := Run(context.Background(), w, Params{
+		K: 0, Dt: 1, Steps: 1, UpliftAttribute: yaee.AttrUplift, UpliftScale: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range initial {
+		if res.Elevation[i] != initial[i] {
+			t.Fatalf("scale 0 changed elevation %d from %v to %v", i, initial[i], res.Elevation[i])
+		}
+	}
+
+	res, err = Run(context.Background(), w, Params{
+		K: 0, Dt: 1, Steps: 1, UpliftAttribute: yaee.AttrUplift, UpliftScale: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raised := false
+	for i := range initial {
+		if res.Elevation[i] < initial[i] {
+			t.Fatalf("uplift lowered sample %d from %v to %v", i, initial[i], res.Elevation[i])
+		}
+		if res.Elevation[i] > initial[i] {
+			raised = true
+		}
+	}
+	if !raised {
+		t.Error("no sample rose with the uplift attribute")
+	}
+}

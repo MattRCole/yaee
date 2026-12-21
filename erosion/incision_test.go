@@ -93,3 +93,23 @@ func TestStreamPowerKeepsSlopeOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamPowerUpliftField(t *testing.T) {
+	m := chainMesh(4)
+	initial := []float64{0, 10, 20, 30}
+	r := Route(m, initial, []bool{true, false, false, false})
+	withScalar := append([]float64(nil), initial...)
+	withField := append([]float64(nil), initial...)
+	noUplift := append([]float64(nil), initial...)
+	StreamPower{K: 1, M: 0, Uplift: 5}.Step(withScalar, r, 1)
+	StreamPower{K: 1, M: 0, Uplift: 5, UpliftField: []float64{0, 0, 0, 0}}.Step(withField, r, 1)
+	StreamPower{K: 1, M: 0}.Step(noUplift, r, 1)
+	for i := range initial {
+		if math.Abs(withField[i]-noUplift[i]) > 1e-12 {
+			t.Errorf("sample %d: a zero uplift field gave %v, not the no-uplift %v", i, withField[i], noUplift[i])
+		}
+		if i > 0 && withScalar[i] <= withField[i] {
+			t.Errorf("sample %d: scalar uplift %v did not raise it above %v", i, withScalar[i], withField[i])
+		}
+	}
+}
