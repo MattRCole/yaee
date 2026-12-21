@@ -30,6 +30,16 @@ type Params struct {
 	// value, indexed by it. It is nil or empty for no effect; an index past
 	// its end has no effect. Values below 1 make that rock harder.
 	RockFactors []float64
+	// SoilDiffusion is the saturated soil diffusivity, in km²/My. 0 turns
+	// soil transport off.
+	SoilDiffusion float64
+	// SoilDecayDepth is the soil depth at which transport is about 63% of
+	// its saturated value, in km. It must be positive when soil transport or
+	// production is on.
+	SoilDecayDepth float64
+	// SoilProduction is the bare-bedrock soil production rate, in km/My. 0
+	// turns soil production off.
+	SoilProduction float64
 }
 
 // Result is the outcome of Run.
@@ -41,6 +51,8 @@ type Result struct {
 	Receiver []int32
 	// DrainageArea is the final upstream area, in km².
 	DrainageArea []float64
+	// Soil is the final soil depth, in km, or nil when no soil process ran.
+	Soil []float64
 }
 
 // Run erodes the land of w. It does not change w.
@@ -65,6 +77,16 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		return nil, fmt.Errorf("erosion: Steps is negative: %d", p.Steps)
 	case p.Diffusion < 0:
 		return nil, fmt.Errorf("erosion: Diffusion is negative: %v", p.Diffusion)
+	case p.SoilDiffusion < 0:
+		return nil, fmt.Errorf("erosion: SoilDiffusion is negative: %v", p.SoilDiffusion)
+	case p.SoilDecayDepth < 0:
+		return nil, fmt.Errorf("erosion: SoilDecayDepth is negative: %v", p.SoilDecayDepth)
+	case p.SoilProduction < 0:
+		return nil, fmt.Errorf("erosion: SoilProduction is negative: %v", p.SoilProduction)
+	}
+	soilOn := p.SoilDiffusion > 0 || p.SoilProduction > 0
+	if soilOn && p.SoilDecayDepth <= 0 {
+		return nil, fmt.Errorf("erosion: SoilDecayDepth must be positive when soil processes are on")
 	}
 	attr := w.Attribute(yaee.AttrElevation)
 	if attr == nil || attr.Type != yaee.Float64 || attr.Components != 1 || len(attr.Float64s) != w.NumSamples() {
@@ -84,8 +106,16 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 	for i, v := range z {
 		sea[i] = v <= 0
 	}
+	var soil []float64
+	if soilOn {
+		soil = make([]float64, len(z))
+		if a := w.Attribute(AttrSoilDepth); a != nil && a.Type == yaee.Float64 && a.Components == 1 && len(a.Float64s) == len(z) {
+			copy(soil, a.Float64s)
+		}
+	}
 	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, Factor: factor}
 	creep := Hillslope{D: p.Diffusion}
+	soilLaw := SoilHillslope{Diffusivity: p.SoilDiffusion, DecayDepth: p.SoilDecayDepth, Production: p.SoilProduction}
 	var routing *Routing
 	for step := 0; step < p.Steps; step++ {
 		if err := ctx.Err(); err != nil {
@@ -94,6 +124,9 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		routing = Route(mesh, z, sea)
 		law.Step(z, routing, p.Dt)
 		creep.Step(z, mesh, p.Dt)
+		if soilOn {
+			soilLaw.Step(z, soil, mesh, p.Dt)
+		}
 		for i, v := range z {
 			sea[i] = v <= 0
 		}
@@ -103,6 +136,7 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		Elevation:    z,
 		Receiver:     routing.Receiver,
 		DrainageArea: routing.Area,
+		Soil:         soil,
 	}, nil
 }
 

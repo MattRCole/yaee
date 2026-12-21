@@ -30,6 +30,9 @@ func run() error {
 	dt := flag.Float64("dt", 2, "time step, My")
 	steps := flag.Int("steps", 100, "number of erosion steps")
 	diffusion := flag.Float64("diffusion", 0, "hillslope diffusivity, km²/My; 0 disables it")
+	soilDiffusion := flag.Float64("soil-diffusion", 0, "saturated soil diffusivity, km²/My; 0 disables soil transport")
+	soilDecayDepth := flag.Float64("soil-decay-depth", 0.5, "soil depth at which transport is 63% saturated, km")
+	soilProduction := flag.Float64("soil-production", 0, "bare-bedrock soil production, km/My; 0 disables it")
 	rockIgneous := flag.Float64("rock-igneous", 1, "erodibility factor for igneous rock")
 	rockMetamorphic := flag.Float64("rock-metamorphic", 1, "erodibility factor for metamorphic rock")
 	rockSedimentary := flag.Float64("rock-sedimentary", 1, "erodibility factor for sedimentary rock")
@@ -53,6 +56,10 @@ func run() error {
 		K: *k, M: *m, Uplift: *uplift, Dt: *dt, Steps: *steps,
 		Diffusion:   *diffusion,
 		RockFactors: []float64{1, *rockIgneous, *rockMetamorphic, *rockSedimentary},
+
+		SoilDiffusion:  *soilDiffusion,
+		SoilDecayDepth: *soilDecayDepth,
+		SoilProduction: *soilProduction,
 	})
 	if err != nil {
 		return err

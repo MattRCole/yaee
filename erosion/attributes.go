@@ -13,14 +13,20 @@ const (
 	AttrDrainageArea = "drainage_area"
 	// AttrReceiver is the sample each sample drains to, or -1 at base level.
 	AttrReceiver = "receiver"
+	// AttrSoilDepth is the soil depth at the end of the run, in km. It is
+	// written only when a soil process ran.
+	AttrSoilDepth = "soil_depth"
 )
 
-// AddTo writes the result into w as three attributes, replacing them if they
+// AddTo writes the result into w as attributes, replacing them if they
 // are already present. Every other attribute is unchanged.
 func (r *Result) AddTo(w *yaee.World) {
 	SetFloat64Attribute(w, AttrErodedElevation, "km", r.Elevation)
 	SetInt32Attribute(w, AttrReceiver, "", r.Receiver)
 	SetFloat64Attribute(w, AttrDrainageArea, "km²", r.DrainageArea)
+	if r.Soil != nil {
+		SetFloat64Attribute(w, AttrSoilDepth, "km", r.Soil)
+	}
 }
 
 // SetFloat64Attribute replaces the attribute name, or adds it, with the

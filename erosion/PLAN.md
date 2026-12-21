@@ -73,9 +73,9 @@ Done when:
 Linear and depth-dependent hillslope diffusion, a soil-depth state, and
 erodibility by `rock_type`.
 
-**Partly done.** Linear hillslope diffusion (`Hillslope`) and erodibility by
-`rock_type` (`Params.RockFactors`) are built and tested. Depth-dependent
-diffusion and a soil-depth state remain.
+**Done** for linear diffusion (`Hillslope`), depth-dependent transport with
+soil production (`SoilHillslope`, writing an optional `soil_depth`), and
+erodibility by `rock_type` (`Params.RockFactors`).
 
 ### 5. Handoff
 

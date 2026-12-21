@@ -96,6 +96,36 @@ func TestRunRockFactors(t *testing.T) {
 	}
 }
 
+func TestRunSoil(t *testing.T) {
+	w := smallWorld(t)
+	res, err := Run(context.Background(), w, Params{
+		K: 0.01, M: 0.5, Dt: 2, Steps: 3,
+		SoilDiffusion: 10, SoilDecayDepth: 0.5, SoilProduction: 0.001,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Soil) != w.NumSamples() {
+		t.Fatalf("%d soil values, want %d", len(res.Soil), w.NumSamples())
+	}
+	for i, v := range res.Soil {
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			t.Fatalf("soil %d = %v", i, v)
+		}
+	}
+	res.AddTo(w)
+	if w.Attribute(AttrSoilDepth) == nil {
+		t.Error("AddTo did not write soil_depth")
+	}
+}
+
+func TestRunSoilNeedsDecayDepth(t *testing.T) {
+	w := smallWorld(t)
+	if _, err := Run(context.Background(), w, Params{Dt: 2, Steps: 1, SoilProduction: 1}); err == nil {
+		t.Error("soil production with no decay depth was accepted")
+	}
+}
+
 func TestRunCancelled(t *testing.T) {
 	w := smallWorld(t)
 	ctx, cancel := context.WithCancel(context.Background())
