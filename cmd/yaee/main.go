@@ -52,6 +52,7 @@ Usage:
 Commands:
   generate   Generate a world and write it as a datafile.
   render     Read a datafile and write an image of it.
+  diff       Read one or more datafiles and write images of their differences.
   stats      Read a datafile and print measurements of its world as JSON.
   version    Print the version of the yaee library.
   help       Print this text. "yaee help <command>" prints a command's help.
@@ -91,10 +92,20 @@ type usageError struct{ msg string }
 
 func (e usageError) Error() string { return e.msg }
 
+// repeatable collects a flag given more than once.
+type repeatable []string
+
+func (r *repeatable) String() string { return strings.Join(*r, ",") }
+
+func (r *repeatable) Set(value string) error {
+	*r = append(*r, value)
+	return nil
+}
+
 // commands returns the sub-commands, freshly built so that a flag's
 // value never survives from one run to the next.
 func commands() []*command {
-	return []*command{generateCommand(), renderCommand(), statsCommand(), versionCommand()}
+	return []*command{generateCommand(), renderCommand(), diffCommand(), statsCommand(), versionCommand()}
 }
 
 // run executes the command line and returns the exit status.
@@ -598,6 +609,141 @@ Example:
 				fmt.Fprintf(stderr, "%s: %dx%d pixels, %d bytes; datafile read in %.2fs, drawn in %.2fs, written in %.2fs\n",
 					*outPath, *width, *width/2, size,
 					read.Sub(start).Seconds(), drawn.Sub(read).Seconds(), time.Since(drawn).Seconds())
+			}
+			return nil
+		},
+	}
+}
+
+// sanitizeName makes a file name from an attribute or world name.
+func sanitizeName(name string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			return r
+		}
+		return '_'
+	}, name)
+}
+
+// worldName is a world file's base name without its extension, sanitized.
+func worldName(path string) string {
+	return sanitizeName(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+}
+
+// readWorld reads one datafile.
+func readWorld(path string) (*yaee.World, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	w, err := yaee.Read(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return w, nil
+}
+
+func diffCommand() *command {
+	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
+	var against repeatable
+	var (
+		inPath  = fs.String("in", "", "Read the base world from the datafile in this `file`. Required.")
+		attr    = fs.String("attribute", "", "Difference this per-sample float64 `name` attribute. Required.")
+		attr2   = fs.String("attribute2", "", "Subtract this `name` attribute of the same file instead. Only without -against; defaults to -attribute.")
+		outPath = fs.String("out", "", "Write the PNG images to this `directory`. Required.")
+		clamp   = fs.Float64("clamp", 0, "Colour limit in km; 0 uses the largest absolute difference.")
+		width   = fs.Int("width", 2048, fmt.Sprintf("Width of each image in `pixels`: an even number from %d to %d. The height is half the width.", render.MinWidth, render.MaxWidth))
+	)
+	fs.Var(&against, "against", "Compare against the world in this `file`; repeatable. Each image is this world minus the base.")
+	return &command{
+		name:    "diff",
+		summary: "yaee diff reads one or more datafiles and writes images of their differences.",
+		notes: `Every image is drawn from the base world alone: each -against world must
+have the same samples and triangulation as -in, or the command fails. This
+is checked, not assumed, so worlds made with different settings cannot be
+compared by accident.
+
+Without -against, the difference is attribute minus attribute2 within -in.
+With -against, each image is the -against world's attribute minus the base
+world's, so a positive value means the compared world is higher.
+
+-out is a directory, created if it does not exist. Each image is named for
+what it compares:
+  <attribute>-minus-<attribute2>.png
+  <against file>-minus-<base file>-<attribute>.png
+
+The colour is diverging, symmetric about 0: neutral grey at 0, blue toward
+the negative limit, and warm brown toward the positive one. -clamp fixes the
+limit in km; 0 uses the largest absolute difference. A line on standard
+error gives each image's minimum, maximum, mean, limit, and the share of
+samples beyond the limit.
+
+Example:
+  yaee diff -in tmp/tune25.yaee -attribute eroded_elevation -attribute2 elevation -out tmp/diffs
+  yaee diff -in tmp/tune25.yaee -against tmp/tune25-nouplift.yaee -attribute eroded_elevation -out tmp/diffs
+`,
+		flags: fs,
+		run: func(ctx context.Context, stdout, stderr io.Writer) error {
+			if *inPath == "" || *attr == "" || *outPath == "" {
+				return usageError{"-in, -attribute, and -out are all required"}
+			}
+			base, err := readWorld(*inPath)
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(*outPath, 0o755); err != nil {
+				return err
+			}
+
+			type job struct {
+				file         string
+				a, b         *yaee.World
+				nameA, nameB string
+			}
+			var jobs []job
+			if len(against) == 0 {
+				nameB := *attr2
+				if nameB == "" {
+					nameB = *attr
+				}
+				if nameB == *attr {
+					return usageError{"-attribute and -attribute2 must differ"}
+				}
+				jobs = append(jobs, job{
+					file: fmt.Sprintf("%s-minus-%s.png", sanitizeName(*attr), sanitizeName(nameB)),
+					a:    base, b: base, nameA: *attr, nameB: nameB,
+				})
+			} else {
+				if *attr2 != "" {
+					return usageError{"-attribute2 is only for comparing two attributes of one file"}
+				}
+				for _, path := range against {
+					other, err := readWorld(path)
+					if err != nil {
+						return err
+					}
+					jobs = append(jobs, job{
+						file: fmt.Sprintf("%s-minus-%s-%s.png", worldName(path), worldName(*inPath), sanitizeName(*attr)),
+						a:    other, b: base, nameA: *attr, nameB: *attr,
+					})
+				}
+			}
+			for _, j := range jobs {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				img, stats, err := render.Difference(j.a, j.b, j.nameA, j.nameB, *width, *clamp)
+				if err != nil {
+					return fmt.Errorf("%s: %w", j.file, err)
+				}
+				path := filepath.Join(*outPath, j.file)
+				if _, err := writeFile(path, func(w io.Writer) error { return render.WritePNG(w, img) }); err != nil {
+					return err
+				}
+				fmt.Fprintf(stderr, "%s: min %g km, max %g km, mean %g km, limit %g km, %.1f%% saturated\n",
+					path, stats.Min, stats.Max, stats.Mean, stats.Limit, stats.Saturated*100)
 			}
 			return nil
 		},
