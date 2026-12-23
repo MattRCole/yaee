@@ -44,6 +44,9 @@ type Params struct {
 	// RunoffAttribute names a per-sample float64 attribute that multiplies
 	// drainage area to give discharge. Empty means uniform runoff.
 	RunoffAttribute string
+	// HeightAttribute names the per-sample float64 attribute erosion acts on.
+	// Empty means "elevation".
+	HeightAttribute string
 	// UpliftAttribute names a per-sample float64 attribute of uplift in
 	// km/My, multiplied by UpliftScale and used instead of Uplift. In a yaee
 	// world, "uplift" is the subduction uplift of the last tectonic step, so
@@ -125,9 +128,13 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 	if soilOn && p.SoilDecayDepth <= 0 {
 		return nil, fmt.Errorf("erosion: SoilDecayDepth must be positive when soil processes are on")
 	}
-	attr := w.Attribute(yaee.AttrElevation)
+	heightName := p.HeightAttribute
+	if heightName == "" {
+		heightName = yaee.AttrElevation
+	}
+	attr := w.Attribute(heightName)
 	if attr == nil || attr.Type != yaee.Float64 || attr.Components != 1 || len(attr.Float64s) != w.NumSamples() {
-		return nil, fmt.Errorf("erosion: world has no usable %q attribute", yaee.AttrElevation)
+		return nil, fmt.Errorf("erosion: world has no usable %q attribute", heightName)
 	}
 	mesh, err := NewMesh(w)
 	if err != nil {

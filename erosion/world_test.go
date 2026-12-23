@@ -245,3 +245,29 @@ func TestRunUpliftAttribute(t *testing.T) {
 		t.Error("no sample rose with the uplift attribute")
 	}
 }
+
+func TestRunHeightAttribute(t *testing.T) {
+	w := smallWorld(t)
+	elevation := w.Attribute(yaee.AttrElevation)
+	custom := append([]float64(nil), elevation.Float64s...)
+	for i := range custom {
+		custom[i] += 1
+	}
+	w.Attributes = append(w.Attributes, yaee.Attribute{
+		Name: "custom_height", Unit: "km", Type: yaee.Float64, Components: 1, Float64s: custom,
+	})
+	res, err := Run(context.Background(), w, Params{
+		K: 0, Dt: 1, Steps: 1, HeightAttribute: "custom_height",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range custom {
+		if res.Elevation[i] != custom[i] {
+			t.Fatalf("sample %d: %v, want the custom height %v", i, res.Elevation[i], custom[i])
+		}
+	}
+	if _, err := Run(context.Background(), w, Params{HeightAttribute: "missing"}); err == nil {
+		t.Error("a missing height attribute was accepted")
+	}
+}

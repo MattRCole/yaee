@@ -88,8 +88,13 @@ on top. The artifact shape is decided with
 Done when:
 
 - An eroded world packs as a feature artifact, and the viewer serves a tile that
-  is the eroded base plus the feature modifiers.
+  is the eroded base plus the feature modifiers. **Partly done**: `fengine bake`
+  writes the composed feature surface as an attribute, and erosion's
+  `-height-attribute` erodes it. On a 100 km world the baked modifier (−1.96 to
+  5.34 km, mean 0.70) survived erosion: the post-erosion difference from the
+  plain base was −1.59 to 7.97 km, mean 0.78. The packed viewer artifact remains.
 - The base attribute is selectable at the server, not baked into the artifact.
+  **Done**: `-height`.
 
 ### 6. Climate forcing
 

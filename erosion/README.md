@@ -46,8 +46,9 @@ float64 field that multiplies drainage area to give discharge; `-climate`
 computes the analytic climate, writes `temperature_c`, `precipitation`,
 `runoff`, and `rain_shadow`, and uses that runoff; `-uplift-attribute` names a
 per-sample uplift field (km/My), scaled by `-uplift-scale`, used instead of the
-uniform `-uplift`. Their defaults leave diffusion, soil, rock differences,
-runoff, and uplift uniform or off.
+uniform `-uplift`; `-height-attribute` names the per-sample float64 field to
+erode instead of `elevation`, such as a feature bake. Their defaults leave
+diffusion, soil, rock differences, runoff, and uplift uniform or off.
 
 To look at the eroded surface, render the output attribute from the repository
 root:

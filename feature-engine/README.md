@@ -117,6 +117,7 @@ go run ./cmd/fengine regions -in ../tmp/world.yaee -class karst
 go run ./cmd/fengine potentials -in ../tmp/world.yaee -spacing 100 -out ../tmp/potentials.json
 go run ./cmd/fengine preset -in ../tmp/world.yaee -name demo -description "demo stack" -out ../tmp/demo.preset.json
 go run ./cmd/fengine review -in ../tmp/world.yaee -out ../tmp/review.html
+go run ./cmd/fengine bake -in ../tmp/world.yaee -out ../tmp/baked.yaee
 ```
 
 `eval` prints JSON: the total height modifier and one contribution per feature

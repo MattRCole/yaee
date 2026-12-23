@@ -35,6 +35,7 @@ func run() error {
 	soilProduction := flag.Float64("soil-production", 0, "bare-bedrock soil production, km/My; 0 disables it")
 	transportLength := flag.Float64("transport-length", 0, "distance over which a sediment pulse settles, km; 0 disables deposition")
 	runoffAttr := flag.String("runoff-attribute", "", "per-sample float64 attribute that multiplies drainage area to give discharge")
+	heightAttr := flag.String("height-attribute", "", "per-sample float64 attribute to erode; default elevation")
 	upliftAttr := flag.String("uplift-attribute", "", "per-sample float64 uplift attribute, km/My, used instead of -uplift")
 	upliftScale := flag.Float64("uplift-scale", 1, "multiplier on -uplift-attribute")
 	climate := flag.Bool("climate", false, "compute the analytic climate, write its attributes, and use its runoff instead of -runoff-attribute")
@@ -84,6 +85,7 @@ func run() error {
 		RunoffAttribute: runoffAttribute,
 		TransportLength: *transportLength,
 
+		HeightAttribute: *heightAttr,
 		UpliftAttribute: *upliftAttr,
 		UpliftScale:     *upliftScale,
 	})

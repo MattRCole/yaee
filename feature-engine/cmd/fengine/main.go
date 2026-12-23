@@ -11,6 +11,7 @@
 //	fengine diff -in world.yaee -a stack-a.json -b stack-b.json -out diff.png
 //	fengine preset -in world.yaee -name NAME [-description TEXT] -out preset.json
 //	fengine pack -in world.yaee -out artifact.yaee [-store]
+//	fengine bake -in world.yaee -out baked.yaee [-base elevation] [-attribute baked_elevation]
 //	fengine mesh [-in artifact.yaee] [-lat0 -90 -lon0 -180 -lat1 90 -lon1 180] [-step 1] [-lod 0] [-format csv|obj] [-out file]
 //	fengine oracle -in world.yaee -lat 10 -lon 20 [-depth 0] [-depth-to 10 -step 2] [-spacing 0] [-class name]
 //	fengine regions -in world.yaee -class karst [-threshold 0.5] [-spacing 0] [-depth 0]
@@ -53,6 +54,8 @@ func main() {
 		presetCommand(os.Args[2:])
 	case "pack":
 		packCommand(os.Args[2:])
+	case "bake":
+		bakeCommand(os.Args[2:])
 	case "mesh":
 		meshCommand(os.Args[2:])
 	case "oracle":
@@ -84,6 +87,7 @@ Usage:
   fengine preset -in world.yaee -name NAME [-description TEXT] -out preset.json
   fengine review -in world.yaee -out review.html
   fengine pack -in world.yaee -out artifact.yaee [-store]
+  fengine bake -in world.yaee -out baked.yaee [-base elevation] [-attribute baked_elevation]
   fengine mesh [-in artifact.yaee] [-lat0 -90 -lon0 -180 -lat1 90 -lon1 180] [-step 1] [-lod 0] [-format csv|obj] [-out file]
   fengine oracle -in world.yaee -lat 10 -lon 20 [-depth 0] [-depth-to 10 -step 2] [-spacing 0] [-class name]
   fengine regions -in world.yaee -class karst [-threshold 0.5] [-spacing 0] [-depth 0]
@@ -97,7 +101,8 @@ diff draws the change from stack A to stack B. preset writes the effective
 stack as a named, described preset. review writes a self-contained HTML page
 with context maps, intensity sweeps, globe views, and stats.
 pack writes one artifact: a world datafile and a layer stack, the world
-gzipped unless -store. mesh samples a latitude/longitude box of that artifact
+gzipped unless -store. bake evaluates the stack at every sample and writes the world with
+the composed surface as an attribute. mesh samples a latitude/longitude box of that artifact
 and writes the surface as csv vertices or an obj mesh; with no -in it uses the
 artifact embedded at build time (-tags fengine_embedded). oracle prints the
 information records at a point, or one set per depth step. regions prints the
