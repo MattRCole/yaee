@@ -25,9 +25,12 @@ function defaultPose() {
   };
 }
 
-// minimumAltitudeKm keeps the eye above the tallest terrain, which the
-// exaggeration scales.
-function minimumAltitudeKm(exaggeration) {
+// minimumAltitudeKm keeps the eye above the terrain. Orbit stays above the
+// tallest possible relief, scaled by exaggeration; local mode goes down to
+// 1 km from the unexaggerated surface whatever the exaggeration, with no
+// terrain collision.
+function minimumAltitudeKm(exaggeration, mode = "orbit") {
+  if (mode === "local") return 1;
   return Math.max(1, MAX_ELEVATION_KM * exaggeration + 1);
 }
 
@@ -188,7 +191,7 @@ export class Camera {
       },
       altitudeKm: clamp(
         altitudeKm,
-        minimumAltitudeKm(this.exaggeration),
+        minimumAltitudeKm(this.exaggeration, this.mode),
         19 * this.radiusKm
       ),
       heading: ((heading % 360) + 360) % 360,
@@ -213,7 +216,7 @@ export class Camera {
     const speed = shiftKey ? 5 : 1;
     this.pose.altitudeKm = clamp(
       this.pose.altitudeKm * Math.exp(deltaY * 0.001 * speed),
-      minimumAltitudeKm(this.exaggeration),
+      minimumAltitudeKm(this.exaggeration, this.mode),
       19 * this.radiusKm
     );
     this.updateAutomaticMode();
@@ -223,7 +226,7 @@ export class Camera {
     const speed = shiftKey ? 5 : 1;
     this.pose.altitudeKm = clamp(
       this.pose.altitudeKm * Math.exp(direction * 0.35 * deltaSeconds * speed),
-      minimumAltitudeKm(this.exaggeration),
+      minimumAltitudeKm(this.exaggeration, this.mode),
       19 * this.radiusKm
     );
     this.updateAutomaticMode();
