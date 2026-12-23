@@ -80,6 +80,10 @@ type Result struct {
 	// SoilChange is the cumulative surface change by soil transport, in km,
 	// positive where it rose. It is zero when no soil process ran.
 	SoilChange []float64
+	// ErosionPower is the accumulated stream-power exposure, in km^(2m)·My:
+	// the sum over steps of A^m·S·dt, with A in km². Divide an erosion
+	// amount by it to get an effective erodibility.
+	ErosionPower []float64
 	// Exported is the sediment volume that reached the sea, in km³.
 	Exported float64
 }
@@ -154,7 +158,8 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 			copy(soil, a.Float64s)
 		}
 	}
-	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, UpliftField: uplift, Factor: factor, Runoff: runoff}
+	power := make([]float64, len(z))
+	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, UpliftField: uplift, Factor: factor, Runoff: runoff, Power: power}
 	creep := Hillslope{D: p.Diffusion}
 	soilLaw := SoilHillslope{Diffusivity: p.SoilDiffusion, DecayDepth: p.SoilDecayDepth, Production: p.SoilProduction}
 	var sediment, before []float64
@@ -206,6 +211,7 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		FluvialErosion:  fluvial,
 		HillslopeChange: hillslopeChange,
 		SoilChange:      soilChange,
+		ErosionPower:    power,
 		Exported:        exported,
 	}, nil
 }

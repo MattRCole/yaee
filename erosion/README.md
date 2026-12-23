@@ -35,6 +35,7 @@ that adds:
 | `fluvial_erosion_km` | float64 | km | Cumulative lowering by stream power |
 | `hillslope_change_km` | float64 | km | Cumulative surface change by hillslope diffusion |
 | `soil_change_km` | float64 | km | Cumulative surface change by soil transport; written when a soil process runs |
+| `erosion_power` | float64 | km^(2m)·My | Accumulated `A^m·S·dt`; divide an erosion amount by it for an effective erodibility |
 
 `go run ./cmd/erode -h` lists every flag and its default. `-diffusion` adds
 linear hillslope diffusion (km²/My); `-soil-diffusion`, `-soil-decay-depth`, and

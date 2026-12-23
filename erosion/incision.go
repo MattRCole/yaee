@@ -28,6 +28,11 @@ type StreamPower struct {
 	// Runoff multiplies drainage area to give discharge, one value per
 	// sample. It is nil for a uniform runoff of 1.
 	Runoff []float64
+	// Power, when not nil, accumulates A^m·S·dt at each sample, with A the
+	// effective (runoff-scaled) area and S the slope after the step. It is the
+	// erosion's exposure: an erosion amount divided by the exposure is an
+	// effective erodibility.
+	Power []float64
 }
 
 // Step erodes z in place by dt My over the routing r. Samples at base level,
@@ -55,6 +60,12 @@ func (p StreamPower) Step(z []float64, r *Routing, dt float64) {
 		if p.UpliftField != nil {
 			uplift = p.UpliftField[v]
 		}
-		z[v] = (z[v] + uplift*dt + alpha*z[j]) / (1 + alpha)
+		newZ := (z[v] + uplift*dt + alpha*z[j]) / (1 + alpha)
+		if p.Power != nil {
+			if slope := (newZ - z[j]) / length; slope > 0 {
+				p.Power[v] += math.Pow(area, p.M) * slope * dt
+			}
+		}
+		z[v] = newZ
 	}
 }

@@ -27,6 +27,9 @@ const (
 	// AttrSoilChange is the cumulative surface change by soil transport, in
 	// km. It is written only when a soil process ran.
 	AttrSoilChange = "soil_change_km"
+	// AttrErosionPower is the accumulated stream-power exposure, in
+	// km^(2m)·My.
+	AttrErosionPower = "erosion_power"
 )
 
 // AddTo writes the result into w as attributes, replacing them if they
@@ -43,6 +46,7 @@ func (r *Result) AddTo(w *yaee.World) {
 	}
 	SetFloat64Attribute(w, AttrFluvialErosion, "km", r.FluvialErosion)
 	SetFloat64Attribute(w, AttrHillslopeChange, "km", r.HillslopeChange)
+	SetFloat64Attribute(w, AttrErosionPower, "km^(2m)·My", r.ErosionPower)
 	if r.Soil != nil {
 		SetFloat64Attribute(w, AttrSoilChange, "km", r.SoilChange)
 	}

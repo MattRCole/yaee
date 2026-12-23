@@ -19,10 +19,10 @@ func TestResultAddToRoundTrips(t *testing.T) {
 	}
 	res.AddTo(w)
 	res.AddTo(w) // a second run replaces, it does not duplicate
-	if got, want := len(w.Attributes), before+5; got != want {
+	if got, want := len(w.Attributes), before+6; got != want {
 		t.Fatalf("%d attributes after two AddTo calls, want %d", got, want)
 	}
-	for _, name := range []string{AttrErodedElevation, AttrDrainageArea, AttrReceiver, AttrFluvialErosion, AttrHillslopeChange} {
+	for _, name := range []string{AttrErodedElevation, AttrDrainageArea, AttrReceiver, AttrFluvialErosion, AttrHillslopeChange, AttrErosionPower} {
 		if w.Attribute(name) == nil {
 			t.Errorf("attribute %q is missing", name)
 		}
@@ -36,7 +36,7 @@ func TestResultAddToRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{AttrErodedElevation, AttrDrainageArea, AttrReceiver, AttrFluvialErosion, AttrHillslopeChange} {
+	for _, name := range []string{AttrErodedElevation, AttrDrainageArea, AttrReceiver, AttrFluvialErosion, AttrHillslopeChange, AttrErosionPower} {
 		a := got.Attribute(name)
 		if a == nil {
 			t.Fatalf("attribute %q did not survive the round trip", name)
