@@ -79,6 +79,8 @@ export function createAtlas() {
       note.textContent = "log scale";
       body.append(note);
     }
+    if (info.summary) addText(info.summary);
+    if (info.lookFor) addText(`Look for: ${info.lookFor}`);
     root.hidden = false;
   }
 

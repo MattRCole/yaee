@@ -21,6 +21,10 @@ type attributeInfo struct {
 	// Log suggests a logarithmic scale, for attributes whose values span
 	// orders of magnitude, such as drainage area.
 	Log bool `json:"log"`
+	// Summary is a one-line explanation of the attribute.
+	Summary string `json:"summary,omitempty"`
+	// LookFor says what to look for in an image of it.
+	LookFor string `json:"look_for,omitempty"`
 	// Group is the attribute's semantic type, for subdividing a long field
 	// list. It is one of the group constants below.
 	Group string `json:"group"`
@@ -59,6 +63,46 @@ func attributeGroup(name string) string {
 	return groupOther
 }
 
+// attributeText returns a one-line explanation of an attribute and what to
+// look for in an image of it. Both are empty for an attribute that needs no
+// explanation.
+func attributeText(name string) (summary, lookFor string) {
+	switch name {
+	case "fluvial_erosion_km":
+		return "Cumulative lowering by river incision (stream power), in km. Positive is how far the surface was cut down; material redeposited nearby is not subtracted.",
+			"Bright values trace the drainage network, strongest where discharge and slope are both large. Compare with drainage_area: the same area erodes more where the slope is steeper."
+
+	case "drainage_area":
+		return "Upstream land area at the sample, in km², including its own share. It is geometric area, not discharge: multiply by runoff for water volume.",
+			"A branching network that grows downstream: small at headwaters, large at the outlets. It is 0 under the sea."
+
+	case "subduction_uplift_budget_km":
+		return "Cumulative elevation change from subduction uplift over the run, in km; positive is up. It is the actual change, after the elevation cap.",
+			"Warm bands on the overriding side of subduction fronts, within the subduction distance."
+
+	case "collision_uplift_budget_km":
+		return "Cumulative elevation change from continental-collision surges, in km; positive is up.",
+			"Concentrated at collision sutures and their surviving footprints."
+
+	case "erosion_budget_km":
+		return "Cumulative elevation change from the tectonic stage's continental erosion, in km; negative is down.",
+			"Land, strongest where the tectonic stage left high ground. This is not the erosion module's erosion."
+
+	case "ocean_dampening_budget_km":
+		return "Cumulative elevation change from oceanic crust cooling and sinking, in km; usually negative.",
+			"Old ocean floor far from a ridge, where it has had time to sink."
+
+	case "trench_formation_budget_km":
+		return "Cumulative elevation change from trench formation, in km; negative is down. It excludes later sediment filling.",
+			"Narrow lows along subduction fronts."
+
+	case "sediment_accretion_budget_km":
+		return "Cumulative elevation change from filling existing trenches with sediment, in km; positive is up.",
+			"Inside trenches that are no longer actively forming, where the low has partly filled."
+	}
+	return "", ""
+}
+
 // attributesOf lists the world's single-component float64 attributes with
 // their finite range.
 func attributesOf(w *yaee.World) []attributeInfo {
@@ -68,6 +112,7 @@ func attributesOf(w *yaee.World) []attributeInfo {
 			continue
 		}
 		info := attributeInfo{Name: a.Name, Unit: a.Unit, Group: attributeGroup(a.Name), Min: math.Inf(1), Max: math.Inf(-1)}
+		info.Summary, info.LookFor = attributeText(a.Name)
 		sum, count := 0.0, 0
 		for _, v := range a.Float64s {
 			if math.IsNaN(v) || math.IsInf(v, 0) {

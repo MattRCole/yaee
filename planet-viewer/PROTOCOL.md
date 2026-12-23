@@ -101,9 +101,13 @@ returns JSON:
 height. It is `elevation` unless the server was started with `-height`.
 
 `attributes` lists every single-component float64 attribute of the world, with
-its unit, its finite minimum and maximum, and `log`, whether a logarithmic
+its unit, its finite minimum and maximum, `log`, whether a logarithmic
 scale is suggested for it (true when the values span orders of magnitude, as
 drainage area does). Any of them may be requested as a tile's `field`.
+
+`summary` and `look_for` are omitted when empty. When present they are
+one-line explanations of the attribute and of what to look for in an image of
+it, for a client to display.
 
 `group` is the attribute's domain, for subdividing a long list in a client. It
 is one of `Geology`, `Weather`, `Erosion`, or `Other`; a client shows the
