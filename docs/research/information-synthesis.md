@@ -1,6 +1,6 @@
 # Information in the simulation: synthesis
 
-Scope: what the four research notes say that matters for the simulation, and
+Scope: what the research notes say that matters for the simulation, and
 which mechanisms are worth implementing first. The notes are:
 
 | Note | Topic |
@@ -9,10 +9,11 @@ which mechanisms are worth implementing first. The notes are:
 | [information-records.md](information-records.md) | Memory, writing, archives, loss, myth |
 | [information-power.md](information-power.md) | How rulers and communities learn, decide, and respond |
 | [information-games.md](information-games.md) | How games and simulations model knowledge and history |
+| [information-religions.md](information-religions.md) | How grassroots belief movements form, spread, split, and get adopted |
 
 Each has a matching `-sources.md` file with numbered references.
 
-## Where all four agree
+## Where all five agree
 
 1. **Three layers, kept distinct.** Truth (what happened, the journal),
    record (documents, inscriptions, ledgers), and telling (what a group
@@ -55,6 +56,13 @@ Each has a matching `-sources.md` file with numbered references.
   bias, source basis, copies, provenance, integrity, access, survival.
 - `Institution`: seat, jurisdiction, officials, reporting filter, decision
   delay, standing orders, garrison, tax base.
+- `Group` / `Movement`: any non-territorial actor too - kind (polity,
+  congregation, movement, guild, faction), claims, practices, leaders,
+  per-place adherence, standing with each polity, parent movement. A
+  grassroots movement starts as one of these and becomes official when a
+  polity adopts it.
+- `Claim`: `{subject, predicate, value, confidence}`, shared by reports,
+  records, and beliefs so a true claim and a false one can be compared.
 
 ### Minimal rules (the caravan-robbery slice)
 
@@ -88,6 +96,48 @@ and how big is it?"*
   faster channels help rulers and challengers alike.
 - Tracking every rumor; track only beliefs that can change an action or
   answer a GM question.
+- Simulating individual believers or individual conversions; track local shares
+  and group-level events.
+
+## Misinformation
+
+Misinformation is not a special subsystem: it is a record or belief whose
+claim disagrees with the truth layer. The mechanisms the notes document:
+
+| Kind | Represented as | Source notes |
+|---|---|---|
+| Witness error, memory drift | `Report` / `Belief` confidence, mutation on retelling | records §1-2, §7 |
+| Deliberate lie, propaganda | `Record` with author, patron, audience, bias; state policy | records §7.3, power §5 |
+| Forgery | `Record` lifecycle event `forged`, `integrity = known_forgery` | records §5.3 |
+| Censorship / suppression | Channel or record `access` change; reduces volume, never perfect | records §5.4, power §5 |
+| Rumor / prophecy | Cheap, fast `Report` over market, road, and tavern channels | power §5.1 |
+| Mythification | Telling drift operations: condensation, inflation, moralization, attribution | records §7 |
+| Competing accounts | Multiple `Record`s about one event, queried side by side | records §7.3 |
+| Correction / debunking | `verified` / `exposed` record event, with its own travel delay | records §5.3, power §4 |
+
+## Emergent religions and movements
+
+From [information-religions.md](information-religions.md):
+
+- **Model movements, not believers.** A named `Movement` record with claims,
+  practices, leaders, per-place adherence, per-polity legal standing, a parent
+  movement, and canonical/lost texts. Most movements stay small; a few grow.
+- **Growth is a network process, not random recruitment.** Adherents spread
+  through contact along existing carriers (roads, trade, migration, armies,
+  diaspora letters, later print). Suggested prior: a few percent a year for a
+  growing movement; Stark's 40%/decade is a calibrator, not a measurement.
+- **Founders create the claim; organizers and successors create survival.**
+  A founder's death without a succession device is a risk of schism.
+- **Attractiveness follows a present injury plus a deliverable remedy**:
+  pestilence to healing, dispossession to prophecy, inequality to reform.
+- **Elite adoption is a political event.** Ruler motives: legitimacy, faction,
+  alliance, wealth, fear, personal belief. Official membership rises faster
+  than popular practice, and recorded adherence is not the same as surveyed.
+- **Persecution prunes and relocates more than it erases**, and creates martyr
+  narratives. Only a bureaucratic state with registries can close thousands of
+  institutions at once.
+- **Institutionalization produces canon, schism, and a gap between official
+  doctrine and popular practice.** Keep both layers of belief.
 
 ## Concrete defaults to start from
 
