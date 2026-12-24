@@ -425,7 +425,7 @@ The branch cut of `atan2` is on the far side of the sphere, where the belt mask 
 - Do not stack two layers with the same mask and the same sign: the uplift doubles. If two events overlap, combine masks with `max` or `1 - (1 - m1)(1 - m2)`.
 - Cross-fade at belt ends over 50-300 km; a hard mask edge leaves a wall.
 - A foreland basin is the negative counterpart just outside the thrust front: mirrors the belt, offset by about one belt half-width, and much shallower.
-- Erosion (for example Tzathas et al. 2024, DOI 10.1111/cgf.15033, local copy `docs/research/Analytical_Terrains_EG.pdf`) should run after folds; it changes amplitudes and can remove whole crests, so renormalize after baking it.
+- Erosion (for example Tzathas et al. 2024, DOI 10.1111/cgf.15033, local copy `docs/research/papers/Analytical_Terrains_EG.pdf`) should run after folds; it changes amplitudes and can remove whole crests, so renormalize after baking it.
 
 ### Determinism
 
@@ -594,5 +594,5 @@ Acceptance checks:
 - Oakley, D. O. S. LayeredFoldBEM. [https://github.com/dosoakley/LayeredFoldBEM](https://github.com/dosoakley/LayeredFoldBEM)
 - Oakley, D. O. S. EKIFaultFold. [https://github.com/dosoakley/EKIFaultFold](https://github.com/dosoakley/EKIFaultFold)
 - Wikipedia. Thrust fault (fault-bend folds, fault-propagation folds, duplexes). [https://en.wikipedia.org/wiki/Thrust_fault](https://en.wikipedia.org/wiki/Thrust_fault)
-- Cortial, Y., Peytavie, A., Galin, E., & Guérin, E. (2019). Procedural Tectonic Planets. *Computer Graphics Forum* 38(2). DOI 10.1111/cgf.13614. Local copy: `docs/research/2019-Procedural-Tectonic-Planets.pdf`.
-- Tzathas, P., Gailleton, B., Steer, P., & Cordonnier, G. (2024). Physically-based analytical erosion for fast terrain generation. *Computer Graphics Forum* 43(2). DOI 10.1111/cgf.15033. Local copy: `docs/research/Analytical_Terrains_EG.pdf`.
+- Cortial, Y., Peytavie, A., Galin, E., & Guérin, E. (2019). Procedural Tectonic Planets. *Computer Graphics Forum* 38(2). DOI 10.1111/cgf.13614. Local copy: `docs/research/papers/2019-Procedural-Tectonic-Planets.pdf`.
+- Tzathas, P., Gailleton, B., Steer, P., & Cordonnier, G. (2024). Physically-based analytical erosion for fast terrain generation. *Computer Graphics Forum* 43(2). DOI 10.1111/cgf.15033. Local copy: `docs/research/papers/Analytical_Terrains_EG.pdf`.

@@ -174,7 +174,7 @@ Not suitable for on-demand queries: bake the result as a residual layer.
 
 Pitfalls: the result depends on the uplift map's shape and on the drainage graph; a mask with a hard edge produces an abrupt mountain front. Erosion removes material, so amplitudes must be renormalized after baking.
 
-Links: [Cordonnier et al. 2016, DOI](https://doi.org/10.1111/cgf.12820), [Tzathas et al. 2024, DOI](https://doi.org/10.1111/cgf.15033). Local copies: `docs/research/2016_cordonnier.pdf`, `docs/research/Analytical_Terrains_EG.pdf`.
+Links: [Cordonnier et al. 2016, DOI](https://doi.org/10.1111/cgf.12820), [Tzathas et al. 2024, DOI](https://doi.org/10.1111/cgf.15033). Local copies: `docs/research/papers/2016_cordonnier.pdf`, `docs/research/papers/Analytical_Terrains_EG.pdf`.
 
 ### Gradient-aligned erosion filter
 
@@ -232,7 +232,7 @@ Cost: offline simulation over the sample graph, then per-sample primitive lookup
 
 Pitfalls: repetition of exemplars; seams where the fold direction flips; the classification threshold for "old mountains" is a tuning choice. The paper's collision fold formula is centroid-radial, not the convergence direction, so do not read it as a shortening direction.
 
-Links: [Cortial et al. 2019, DOI](https://doi.org/10.1111/cgf.13614). Local copy: `docs/research/2019-Procedural-Tectonic-Planets.pdf`.
+Links: [Cortial et al. 2019, DOI](https://doi.org/10.1111/cgf.13614). Local copy: `docs/research/papers/2019-Procedural-Tectonic-Planets.pdf`.
 
 ## Practical notes
 
@@ -395,9 +395,9 @@ Acceptance checks:
 ## References
 
 - Musgrave, F. K., Kolb, C. E., & Mace, R. S. (1989). The synthesis and rendering of eroded fractal terrains. *SIGGRAPH '89*, 41-50. [https://doi.org/10.1145/74333.74337](https://doi.org/10.1145/74333.74337)
-- Cordonnier, G., Braun, J., Cani, M.-P., Benes, B., Galin, E., Peytavie, A., & Guerin, E. (2016). Large Scale Terrain Generation from Tectonic Uplift and Fluvial Erosion. *Computer Graphics Forum* 35(2), 165-175. [https://doi.org/10.1111/cgf.12820](https://doi.org/10.1111/cgf.12820). Local copy: `docs/research/2016_cordonnier.pdf`.
-- Cortial, Y., Peytavie, A., Galin, E., & Guerin, E. (2019). Procedural Tectonic Planets. *Computer Graphics Forum* 38(2). DOI 10.1111/cgf.13614. Local copy: `docs/research/2019-Procedural-Tectonic-Planets.pdf`.
-- Tzathas, P., Gailleton, B., Steer, P., & Cordonnier, G. (2024). Physically-based analytical erosion for fast terrain generation. *Computer Graphics Forum* 43(2). [https://doi.org/10.1111/cgf.15033](https://doi.org/10.1111/cgf.15033). Local copy: `docs/research/Analytical_Terrains_EG.pdf`.
+- Cordonnier, G., Braun, J., Cani, M.-P., Benes, B., Galin, E., Peytavie, A., & Guerin, E. (2016). Large Scale Terrain Generation from Tectonic Uplift and Fluvial Erosion. *Computer Graphics Forum* 35(2), 165-175. [https://doi.org/10.1111/cgf.12820](https://doi.org/10.1111/cgf.12820). Local copy: `docs/research/papers/2016_cordonnier.pdf`.
+- Cortial, Y., Peytavie, A., Galin, E., & Guerin, E. (2019). Procedural Tectonic Planets. *Computer Graphics Forum* 38(2). DOI 10.1111/cgf.13614. Local copy: `docs/research/papers/2019-Procedural-Tectonic-Planets.pdf`.
+- Tzathas, P., Gailleton, B., Steer, P., & Cordonnier, G. (2024). Physically-based analytical erosion for fast terrain generation. *Computer Graphics Forum* 43(2). [https://doi.org/10.1111/cgf.15033](https://doi.org/10.1111/cgf.15033). Local copy: `docs/research/papers/Analytical_Terrains_EG.pdf`.
 - Lagae, A., Lefebvre, S., Drettakis, G., & Dutre, P. (2009). Procedural Noise using Sparse Gabor Convolution. *ACM Transactions on Graphics* 28(3). [Project page with paper and example code](https://www.cs.kuleuven.be/~graphics/publications/LLDD09PNSGC/).
 - Priyanshu, A. (2026). The Mountains of Madness: Interactive Terrain Generation. [https://amanpriyanshu.github.io/The-Mountains-of-Madness/](https://amanpriyanshu.github.io/The-Mountains-of-Madness/)
 - Patel, A. Making maps with noise functions. Red Blob Games. [https://www.redblobgames.com/maps/terrain-from-noise/](https://www.redblobgames.com/maps/terrain-from-noise/)

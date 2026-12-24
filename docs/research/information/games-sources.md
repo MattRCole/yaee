@@ -1,7 +1,7 @@
-# Sources for information-games.md
+# Sources for games.md
 
 Annotated works cited in
-[`information-games.md`](information-games.md). The main article already carries
+[`games.md`](games.md). The main article already carries
 inline links for each mechanism claim; this file lists them grouped by system with
 the URLs and a note on what each source supports.
 

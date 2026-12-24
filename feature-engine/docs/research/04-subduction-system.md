@@ -41,7 +41,7 @@ None of the components is mandatory except the trench and the overriding-side se
   `f` is a piecewise cubic in distance to the front, peaking at a control distance and zero at `rs`; `g(v) = v/v0`; `h(z̃) = exp(z̃²)` with `z̃ = (z_i - zt)/(zc - zt)`, so elevated subducting crust drives more uplift than abyssal crust.
   Elevation updates as `z(t + δt) = z(t) + ũ δt`. Slab pull turns the subducting plate's rotation axis toward the front.
 - **Cost and LOD suitability.** O(n) per step in samples. Reported cost per step for 60k–500k sample points (102–35 km resolution): subduction 0.08 s at 102 km, 0.14 s at 78 km, 0.26 s at 50 km, 0.65 s at 35 km (Table 2, planet radius 6370 km). It is a coarse-planet method: 35–500 km detail, not landform-scale relief.
-- **Paper and code.** Cortial, Peytavie, Galin, Guérin, *Procedural Tectonic Planets*, Computer Graphics Forum 38(2), 2019, [doi:10.1111/cgf.13614](https://doi.org/10.1111/cgf.13614); local copy `docs/research/2019-Procedural-Tectonic-Planets.pdf`. No public source code found (search, Dec 2026).
+- **Paper and code.** Cortial, Peytavie, Galin, Guérin, *Procedural Tectonic Planets*, Computer Graphics Forum 38(2), 2019, [doi:10.1111/cgf.13614](https://doi.org/10.1111/cgf.13614); local copy `docs/research/papers/2019-Procedural-Tectonic-Planets.pdf`. No public source code found (search, Dec 2026).
 
 ### M3. Soft-body plate simulation on one Delaunay mesh
 
@@ -81,7 +81,7 @@ None of the components is mandatory except the trench and the overriding-side se
 - **Inputs.** An uplift map (the subduction profile), an initial elevation, a drainage/stream graph, erosion coefficients, and a boundary mask.
 - **Key parameters and typical values.** Stream-power erosion with `m/n` constrained by slope and drainage area; Cordonnier et al. use a maximum tectonic uplift of `5×10⁻⁴ m/y` in their experiments. Tzathas et al. use `u = 10⁻³ m/y`, `k = 2×10⁻⁵ m^(1−2m)/y`, `m = 0.4`, and `p = 1 m/y` in their tests.
 - **Cost and LOD suitability.** Iterative and pack-time, not query-time; the analytical method is much faster than time stepping. Erosion detail is below the tectonic scale, so run it at the finest spacing the artifact will be queried at, and band-limit it afterwards.
-- **Paper and code.** Cordonnier et al., *Large Scale Terrain Generation from Tectonic Uplift and Fluvial Erosion*, CGF 35(2), 2016, [doi:10.1111/cgf.12820](https://doi.org/10.1111/cgf.12820); local copy `docs/research/2016_cordonnier.pdf`. Tzathas et al., *Physically-based analytical erosion for fast terrain generation*, CGF 43(2), 2024, [doi:10.1111/cgf.15033](https://doi.org/10.1111/cgf.15033); local copy `docs/research/Analytical_Terrains_EG.pdf`; code: [gitlab.inria.fr/landscapes/analytical-terrains](https://gitlab.inria.fr/landscapes/analytical-terrains) (page bot-protected when checked).
+- **Paper and code.** Cordonnier et al., *Large Scale Terrain Generation from Tectonic Uplift and Fluvial Erosion*, CGF 35(2), 2016, [doi:10.1111/cgf.12820](https://doi.org/10.1111/cgf.12820); local copy `docs/research/papers/2016_cordonnier.pdf`. Tzathas et al., *Physically-based analytical erosion for fast terrain generation*, CGF 43(2), 2024, [doi:10.1111/cgf.15033](https://doi.org/10.1111/cgf.15033); local copy `docs/research/papers/Analytical_Terrains_EG.pdf`; code: [gitlab.inria.fr/landscapes/analytical-terrains](https://gitlab.inria.fr/landscapes/analytical-terrains) (page bot-protected when checked).
 
 ## Practical notes
 
@@ -152,9 +152,9 @@ Build the system as a shared front context plus a small family of band-limited l
 
 ## References
 
-1. Y. Cortial, A. Peytavie, E. Galin, E. Guérin. *Procedural Tectonic Planets.* Computer Graphics Forum 38(2), 2019. [doi:10.1111/cgf.13614](https://doi.org/10.1111/cgf.13614). Local: `docs/research/2019-Procedural-Tectonic-Planets.pdf`. No public code found.
-2. G. Cordonnier, J. Braun, M.-P. Cani, B. Benes, E. Galin, A. Peytavie, E. Guérin. *Large Scale Terrain Generation from Tectonic Uplift and Fluvial Erosion.* Computer Graphics Forum 35(2), 2016. [doi:10.1111/cgf.12820](https://doi.org/10.1111/cgf.12820). Local: `docs/research/2016_cordonnier.pdf`.
-3. P. Tzathas, B. Gailleton, P. Steer, G. Cordonnier. *Physically-based analytical erosion for fast terrain generation.* Computer Graphics Forum 43(2), 2024. [doi:10.1111/cgf.15033](https://doi.org/10.1111/cgf.15033). Local: `docs/research/Analytical_Terrains_EG.pdf`. Code: [gitlab.inria.fr/landscapes/analytical-terrains](https://gitlab.inria.fr/landscapes/analytical-terrains) (bot-protected when checked).
+1. Y. Cortial, A. Peytavie, E. Galin, E. Guérin. *Procedural Tectonic Planets.* Computer Graphics Forum 38(2), 2019. [doi:10.1111/cgf.13614](https://doi.org/10.1111/cgf.13614). Local: `docs/research/papers/2019-Procedural-Tectonic-Planets.pdf`. No public code found.
+2. G. Cordonnier, J. Braun, M.-P. Cani, B. Benes, E. Galin, A. Peytavie, E. Guérin. *Large Scale Terrain Generation from Tectonic Uplift and Fluvial Erosion.* Computer Graphics Forum 35(2), 2016. [doi:10.1111/cgf.12820](https://doi.org/10.1111/cgf.12820). Local: `docs/research/papers/2016_cordonnier.pdf`.
+3. P. Tzathas, B. Gailleton, P. Steer, G. Cordonnier. *Physically-based analytical erosion for fast terrain generation.* Computer Graphics Forum 43(2), 2024. [doi:10.1111/cgf.15033](https://doi.org/10.1111/cgf.15033). Local: `docs/research/papers/Analytical_Terrains_EG.pdf`. Code: [gitlab.inria.fr/landscapes/analytical-terrains](https://gitlab.inria.fr/landscapes/analytical-terrains) (bot-protected when checked).
 4. Amit Patel. [Procedural map generation on a sphere.](https://www.redblobgames.com/x/1843-planet-generation/) Red Blob Games, 2018. Code: [redblobgames/1843-planet-generation](https://github.com/redblobgames/1843-planet-generation).
 5. Florian Oetke. [Plate Tectonics 1.](https://second-system.de/2022/03/01/tectonics_1) SecondSystem, 2022.
 6. FioDev. [Procedural-Tectonics.](https://github.com/FioDev/Procedural-Tectonics) Unity demonstration, public repository.

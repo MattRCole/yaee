@@ -68,7 +68,7 @@ The tectonic model follows:
 > *Procedural Tectonic Planets.*
 > Computer Graphics Forum, 2019, 38 (2). [doi:10.1111/cgf.13614](https://doi.org/10.1111/cgf.13614). [hal-02136820](https://hal.science/hal-02136820v1)
 
-[docs/research/papers.md](docs/research/papers.md) lists this and the other reference papers, with download links.
+[docs/research/papers/papers.md](docs/research/papers/papers.md) lists this and the other reference papers, with download links.
 The PDFs are not kept in the repository.
 
 ## Use

@@ -152,7 +152,7 @@ Combine overlapping bowls with a soft maximum rather than a sum; a sum doubles t
 **Three implementations.**
 
 1. **Closed-form attenuation** (query-time, O(1)): `z' = z_base + k·(z − z_base)`, with `k` from the mask and `z_base` a very-low-frequency trend. `k = 0.2–0.5` leaves 20–50 % of the short-wavelength relief. This is a low-pass operation and band-limits cleanly.
-2. **Exponential erosion decay** (closed form when integrated): Cortial et al. erode continental samples by `z(t + δt) = z(t) − (z(t)/z_c)·ε_c·δt`, which integrates to `z(t) = z(0)·exp(−ε_c·t/z_c)` (Procedural Tectonic Planets, §4.5; local copy `docs/research/2019-Procedural-Tectonic-Planets.pdf`). It removes high ground fastest and converges to a plain.
+2. **Exponential erosion decay** (closed form when integrated): Cortial et al. erode continental samples by `z(t + δt) = z(t) − (z(t)/z_c)·ε_c·δt`, which integrates to `z(t) = z(0)·exp(−ε_c·t/z_c)` (Procedural Tectonic Planets, §4.5; local copy `docs/research/papers/2019-Procedural-Tectonic-Planets.pdf`). It removes high ground fastest and converges to a plain.
 3. **Diffusion** (pack-time): `∂z/∂t = κ∇²z`, the hillslope-diffusion term of a landscape evolution model ([Fastscape models](https://fastscape.readthedocs.io/en/latest/models.html)). It is not a query-time operation unless precomputed.
 
 **Parameters.** Erosion/diffusion coefficient `κ = 1×10⁻⁶ m²/s` used in the intracratonic-basin geodynamic model ([Perron et al., 2021](https://hal.sorbonne-universite.fr/hal-03209152v1/preview/bsgf200024.pdf)). A Fastscape craton-margin setup uses `K_f = 1×10⁻⁵ m^0.2/yr`, an uplift wave of 20 km/Myr with a half-Gaussian width of 200 km, and a 500 m initial plateau ([Gernon et al., 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11306106/)). Long-term cratonic erosion is about 2.5 m/Myr; glacial erosion of shields is limited to tens of metres over the Quaternary ([Gernon et al., 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11306106/); [Peneplain](https://en.wikipedia.org/wiki/Peneplain)).
@@ -327,5 +327,5 @@ Opened and used in this document:
 
 Local copies, read from `docs/research/` (their HAL links are bot-protected and were not opened):
 
-- Cortial, Peytavie, Galin, Guérin. *Procedural Tectonic Planets.* Computer Graphics Forum 38(2), 2019. `docs/research/2019-Procedural-Tectonic-Planets.pdf`; §4.5 continental erosion used for the exponential decay form.
+- Cortial, Peytavie, Galin, Guérin. *Procedural Tectonic Planets.* Computer Graphics Forum 38(2), 2019. `docs/research/papers/2019-Procedural-Tectonic-Planets.pdf`; §4.5 continental erosion used for the exponential decay form.
 

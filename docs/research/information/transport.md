@@ -7,7 +7,7 @@
 
 Units: km/day, km/h; bandwidth as message kind and size; costs in the source's
 currency and year. Tags `[S1]`-`[S30]` refer to the annotated source list at the end
-of this file and in the companion `information-transport-sources.md`.
+of this file and in the companion `transport-sources.md`.
 
 ## The problem
 

@@ -5,11 +5,11 @@ which mechanisms are worth implementing first. The notes are:
 
 | Note | Topic |
 |---|---|
-| [information-transport.md](information-transport.md) | How information physically moves, through the ages |
-| [information-records.md](information-records.md) | Memory, writing, archives, loss, myth |
-| [information-power.md](information-power.md) | How rulers and communities learn, decide, and respond |
-| [information-games.md](information-games.md) | How games and simulations model knowledge and history |
-| [information-religions.md](information-religions.md) | How grassroots belief movements form, spread, split, and get adopted |
+| [transport.md](transport.md) | How information physically moves, through the ages |
+| [records.md](records.md) | Memory, writing, archives, loss, myth |
+| [power.md](power.md) | How rulers and communities learn, decide, and respond |
+| [games.md](games.md) | How games and simulations model knowledge and history |
+| [religions.md](religions.md) | How grassroots belief movements form, spread, split, and get adopted |
 
 Each has a matching `-sources.md` file with numbered references.
 
@@ -117,7 +117,7 @@ claim disagrees with the truth layer. The mechanisms the notes document:
 
 ## Emergent religions and movements
 
-From [information-religions.md](information-religions.md):
+From [religions.md](religions.md):
 
 - **Model movements, not believers.** A named `Movement` record with claims,
   practices, leaders, per-place adherence, per-polity legal standing, a parent

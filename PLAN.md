@@ -14,7 +14,7 @@ It covers the tectonic stage, from an empty repository to a tagged release, and 
 Erosion is a separate concern and is not this module's work.
 Issue links below point to the upstream repository and are kept as history.
 
-Section references (§) are to *Procedural Tectonic Planets*; see [docs/research/papers.md](docs/research/papers.md).
+Section references (§) are to *Procedural Tectonic Planets*; see [docs/research/papers/papers.md](docs/research/papers/papers.md).
 
 ## How to use this plan
 

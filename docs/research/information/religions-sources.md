@@ -1,6 +1,6 @@
 # Sources for "Emergent religions, cults, and ideological movements"
 
-Companion source list for `information-religions.md`. Numbers match the bracketed citations in the article (e.g. `claim[9]`).
+Companion source list for `religions.md`. Numbers match the bracketed citations in the article (e.g. `claim[9]`).
 Each entry states what it supports in the text and its limits.
 URLs were checked or retrieved in December 2026.
 Some publisher and encyclopedia sites return 403 to automated requests but open normally in a browser.

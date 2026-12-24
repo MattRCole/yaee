@@ -548,7 +548,7 @@ Opened for this document:
 1. Y. Cortial, A. Peytavie, E. Galin, E. Guérin. *Procedural Tectonic
    Planets.* Computer Graphics Forum 38(2), 2019.
    [hal-02136820](https://hal.science/hal-02136820v1). Read from the local PDF
-   `docs/research/2019-Procedural-Tectonic-Planets.pdf`.
+   `docs/research/papers/2019-Procedural-Tectonic-Planets.pdf`.
 2. K. S. Karlsen, M. Domeier, C. Gaina, C. P. Conrad. *A Tracer-Based
    Algorithm for Automatic Generation of Seafloor Age Grids from Plate
    Tectonic Reconstructions.* arXiv:1910.03351.

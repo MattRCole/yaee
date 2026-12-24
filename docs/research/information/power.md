@@ -7,7 +7,7 @@ decide what to do, and respond.
 > world-sim's `docs/vision.md`: **truth** (what happened), **record** (what was
 > written), **telling** (what is said now), and the loop
 > `observation -> belief -> decision -> action -> world -> record -> telling -> myth -> belief`.
-> Sources are keyed in §8 (also collected in `information-power-sources.md`);
+> Sources are keyed in §8 (also collected in `power-sources.md`);
 > `(estimate)` and `(contested)` mark uncertain figures; conversions are the
 > author's arithmetic.
 

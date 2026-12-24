@@ -1,6 +1,6 @@
 # Information transport — annotated sources
 
-Companion to `information-transport.md`. The numbered entries `[S1]`-`[S30]`
+Companion to `transport.md`. The numbered entries `[S1]`-`[S30]`
 match the tags used inline in the article. Each entry gives what the source
 supports, where it can be found, and any reliability caveat. Primary sources are
 marked; all other figures are secondary or modern estimates.

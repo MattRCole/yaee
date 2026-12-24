@@ -1,6 +1,6 @@
 # Information, records, and belief: from oral tradition to modern media
 
-> A resource for the world simulation, not a specification. Numbers in square brackets (e.g. `[1]`) refer to the numbered, annotated entries in [`information-records-sources.md`](information-records-sources.md).
+> A resource for the world simulation, not a specification. Numbers in square brackets (e.g. `[1]`) refer to the numbered, annotated entries in [`records-sources.md`](records-sources.md).
 >
 > The simulation separates **TRUTH** (what happened), **RECORD** (what was written, carved, printed, or formally memorized), and **TELLING** (what is asserted today); **BELIEF** is what an agent or community accepts and acts on.
 
@@ -406,4 +406,4 @@ Trouillot's *Silencing the Past* (1995) names four silencing moments: fact creat
 
 ## 9. Sources
 
-See [`information-records-sources.md`](information-records-sources.md) for the numbered, annotated list of every source cited above.
+See [`records-sources.md`](records-sources.md) for the numbered, annotated list of every source cited above.

@@ -1,6 +1,6 @@
 # Sources for "Information, records, and belief"
 
-Numbered references for `information-records.md`. Numbers in square brackets in the article refer to the entries below. Every entry names what it supports and where scholarship is uncertain.
+Numbered references for `records.md`. Numbers in square brackets in the article refer to the entries below. Every entry names what it supports and where scholarship is uncertain.
 
 ## 1. Oral tradition, memory, and cognition
 

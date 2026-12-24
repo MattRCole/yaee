@@ -25,9 +25,9 @@ When a choice trades data quality against picture quality, data wins.
 ## The model
 
 The basis is *Procedural Tectonic Planets* (Cortial, Peytavie, Galin, Guérin; Computer Graphics Forum 38(2), 2019; hal-02136820).
-A copy belongs at `docs/research/2019-Procedural-Tectonic-Planets.pdf`.
-`*.pdf` is git-ignored, so a fresh clone lacks it: `docs/research/papers.md` lists every reference paper with its citation and download link.
-If you need to retrieve a paper, save it into `docs/research/` under the file name at the end of its link; do not rename it.
+A copy belongs at `docs/research/papers/2019-Procedural-Tectonic-Planets.pdf`.
+`*.pdf` is git-ignored, so a fresh clone lacks it: `docs/research/papers/papers.md` lists every reference paper with its citation and download link.
+If you need to retrieve a paper, save it into `docs/research/papers/` under the file name at the end of its link; do not rename it.
 PDFs already in that directory may have been renamed by the user, so check for a paper by its year and title before downloading it again.
 
 Read the relevant section of the paper before implementing or changing an algorithm, and cite the section in the code comment.
@@ -56,7 +56,7 @@ We want the unattended path through it: seed and configuration in, world out.
 Tectonics and rock type are the stages built so far.
 Erosion is a separate module in this repository ([erosion/PLAN.md](erosion/PLAN.md)); it post-processes a datafile and is not a stage of `Generate`.
 Climate and biomes are not part of yaee: the client computes them (Hāmwold has its own temperature, moisture, and biomes). Decided 2026-11-12.
-`docs/research/papers.md` lists two erosion papers (Cordonnier et al. 2016; Tzathas et al. 2024) as references for that work.
+`docs/research/papers/papers.md` lists two erosion papers (Cordonnier et al. 2016; Tzathas et al. 2024) as references for that work.
 
 **Relief: the generator stops at the coarse crust. §5 is on hold.**
 The tectonic simulation yields a coarse crust; the paper's §5 amplifies it into detailed relief.
@@ -136,7 +136,7 @@ The command is used by agents too: it never prompts, it reports errors on standa
 | `cmd/yaee` | The development command: generate a world, write the datafile, render check images |
 | `internal/` | Everything else. `internal/cerrs` gives constant sentinel errors; `internal/dotenv` loads `.env` files for the command |
 | `docs/datafile.md` | The datafile specification. `testdata/example.yaee` is the example it lists byte by byte; a test keeps the two and the writer in step |
-| `docs/research/` | Reference papers. `papers.md` has the citations and links; the PDFs are not committed |
+| `docs/research/` | Research notes by category, plus `papers/`, which holds `papers.md` with the citations and links; the PDFs are not committed |
 | `feature-engine/` | A separate Go module: composes procedural geological feature layers over a yaee world into a queryable artifact. Not part of yaee's public API; it never changes yaee's datafile. Its `README.md` and `PLAN.md` are its documentation |
 | `erosion/` | A separate Go module: routes water over a yaee world, erodes its land with the stream-power law, and writes the result back as a datafile with added attributes. Its `README.md` and `PLAN.md` are its documentation |
 | `planet-viewer/` | A viewer for a packed artifact: a Go tile server and a WebGL2 front end. `PROTOCOL.md` is the contract between them; the tile format is specified there, and `PLAN.md` states what it is meant to show |

@@ -1,6 +1,6 @@
 # Sources for "Information, decision and power"
 
-Companion source list for `information-power.md`. The article cites works by author-year in the text (e.g. "Taagepera 1978") and numbers in the tables; the same annotated list appears at the end of the article.
+Companion source list for `power.md`. The article cites works by author-year in the text (e.g. "Taagepera 1978") and numbers in the tables; the same annotated list appears at the end of the article.
 
 ## Annotated source list
 

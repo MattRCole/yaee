@@ -227,8 +227,8 @@ iteration, not a per-query cost. Run it at the LOD you can afford; its result is
 data, not a closed-form function.
 
 **Links.** Local copies in `docs/research/`:
-[`2016_cordonnier.pdf`](../../../docs/research/2016_cordonnier.pdf),
-[`Analytical_Terrains_EG.pdf`](../../../docs/research/Analytical_Terrains_EG.pdf).
+[`2016_cordonnier.pdf`](../../../docs/research/papers/2016_cordonnier.pdf),
+[`Analytical_Terrains_EG.pdf`](../../../docs/research/papers/Analytical_Terrains_EG.pdf).
 
 ### 9. Event transfer functions from plate kinematics
 
@@ -250,7 +250,7 @@ compact kernels with a cap, and a cap scaled by event size and speed.
 LOD-friendly and lets a query skip distant events.
 
 **Links.** Local copy:
-[`2019-Procedural-Tectonic-Planets.pdf`](../../../docs/research/2019-Procedural-Tectonic-Planets.pdf).
+[`2019-Procedural-Tectonic-Planets.pdf`](../../../docs/research/papers/2019-Procedural-Tectonic-Planets.pdf).
 
 ### Method summary
 
@@ -433,9 +433,9 @@ explicitly marked paywalled. Local papers were read from `docs/research/`.
 
 **Local papers (read from `docs/research/`)**
 
-- G. Cordonnier et al. [*Large Scale Terrain Generation from Tectonic Uplift and Fluvial Erosion*](../../../docs/research/2016_cordonnier.pdf). *Computer Graphics Forum* 35(2), 2016. DOI 10.1111/cgf.12820.
-- Y. Cortial, A. Peytavie, E. Galin, E. Guérin. [*Procedural Tectonic Planets*](../../../docs/research/2019-Procedural-Tectonic-Planets.pdf). *Computer Graphics Forum* 38(2), 2019. DOI 10.1111/cgf.13614.
-- P. Tzathas, B. Gailleton, P. Steer, G. Cordonnier. [*Physically-based analytical erosion for fast terrain generation*](../../../docs/research/Analytical_Terrains_EG.pdf). *Computer Graphics Forum* 43(2), 2024. DOI 10.1111/cgf.15033.
+- G. Cordonnier et al. [*Large Scale Terrain Generation from Tectonic Uplift and Fluvial Erosion*](../../../docs/research/papers/2016_cordonnier.pdf). *Computer Graphics Forum* 35(2), 2016. DOI 10.1111/cgf.12820.
+- Y. Cortial, A. Peytavie, E. Galin, E. Guérin. [*Procedural Tectonic Planets*](../../../docs/research/papers/2019-Procedural-Tectonic-Planets.pdf). *Computer Graphics Forum* 38(2), 2019. DOI 10.1111/cgf.13614.
+- P. Tzathas, B. Gailleton, P. Steer, G. Cordonnier. [*Physically-based analytical erosion for fast terrain generation*](../../../docs/research/papers/Analytical_Terrains_EG.pdf). *Computer Graphics Forum* 43(2), 2024. DOI 10.1111/cgf.15033.
 
 **yaee documentation**
 

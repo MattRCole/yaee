@@ -5,9 +5,9 @@ How small grassroots movements of belief form, spread, split, are persecuted, an
 > A resource for world-sim's history level, not a specification.
 > Terms follow world-sim's `docs/vision.md`: **truth** (what happened), **record** (what was written), **telling** (what is said now), and the loop
 > `observation -> belief -> decision -> action -> world -> record -> telling -> myth -> belief`.
-> Bracketed numbers like `[9]` are keyed to `information-religions-sources.md`, which gives the full citation, URL, what each source supports, and its limits.
+> Bracketed numbers like `[9]` are keyed to `religions-sources.md`, which gives the full citation, URL, what each source supports, and its limits.
 > `(estimate)` and `(contested)` mark figures that are modeled, inferred, or disputed.
-> Companion notes: `information-records.md` (writing, loss, canon, myth), `information-transport.md` (how fast news and people move), `information-power.md` (rulers, bureaucracies, and religious hierarchies), `information-games.md` (how games model belief and history).
+> Companion notes: `records.md` (writing, loss, canon, myth), `transport.md` (how fast news and people move), `power.md` (rulers, bureaucracies, and religious hierarchies), `games.md` (how games model belief and history).
 
 ## 0. Summary
 
@@ -99,7 +99,7 @@ The historical cases show repeated combinations.
 
 ### 2.3 Channels of transmission
 
-The mechanisms come from `information-transport.md`; what matters here is which channels carry a **movement's** message.
+The mechanisms come from `transport.md`; what matters here is which channels carry a **movement's** message.
 
 | Channel | Evidence | Typical speed / limits |
 |---|---|---|

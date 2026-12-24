@@ -12,7 +12,7 @@ now that erosion is its own module.
 
 - `~/repos/erosion-and-weather-sim/docs/research/landlab-*.md`: what Landlab 2.12
   does, component by component, with LOD and tiling notes.
-- [../docs/research/papers.md](../docs/research/papers.md): Cordonnier et al.
+- [../docs/research/papers/papers.md](../docs/research/papers/papers.md): Cordonnier et al.
   2016 and Tzathas et al. 2024 on stream-power erosion.
 
 ## Decisions

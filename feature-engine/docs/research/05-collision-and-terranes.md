@@ -272,7 +272,7 @@ What not to do:
 
 Opened while writing this document.
 
-1. Y. Cortial, A. Peytavie, E. Galin, E. Guérin. "Procedural Tectonic Planets." *Computer Graphics Forum* 38(2), 2019. [PDF](https://perso.liris.cnrs.fr/eric.galin/Articles/2019-planets.pdf). Local copy: `docs/research/2019-Procedural-Tectonic-Planets.pdf`. §4.2 collision, Table 3 constants.
+1. Y. Cortial, A. Peytavie, E. Galin, E. Guérin. "Procedural Tectonic Planets." *Computer Graphics Forum* 38(2), 2019. [PDF](https://perso.liris.cnrs.fr/eric.galin/Articles/2019-planets.pdf). Local copy: `docs/research/papers/2019-Procedural-Tectonic-Planets.pdf`. §4.2 collision, Table 3 constants.
 2. F. A. Dahlen. "Critical Taper Model of Fold-And-Thrust Belts and Accretionary Wedges." *Annual Review of Earth and Planetary Sciences* 18, 1990. [PDF](https://geosci.uchicago.edu/~kite/doc/Dahlen_Annual_Reviews.pdf).
 3. M. K. Clark, L. H. Royden. "Topographic ooze: Building the eastern margin of Tibet by lower crustal flow." *Geology* 28, 2000. [PDF](https://basin.earth.ncu.edu.tw/Course/SeminarII/abstract2014_1/2014.10.02_Sun,%20Yuan-Cheng/Topographic%20ooze%20building%20the%20eastern%20margin%20fo%20Tibet%20by%20low%20crustal%20flow.pdf).
 4. F. K. Musgrave. "Procedural Fractal Terrains." In *Texturing and Modeling: A Procedural Approach*. [PDF](https://blenderartists.org/uploads/short-url/z1tZXakC8HSoHjytpwiCvqKejSU.pdf). Ridged multifractal code and parameters.
