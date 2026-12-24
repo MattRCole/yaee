@@ -136,7 +136,7 @@ The command is used by agents too: it never prompts, it reports errors on standa
 | `cmd/yaee` | The development command: generate a world, write the datafile, render check images |
 | `internal/` | Everything else. `internal/cerrs` gives constant sentinel errors; `internal/dotenv` loads `.env` files for the command |
 | `docs/datafile.md` | The datafile specification. `testdata/example.yaee` is the example it lists byte by byte; a test keeps the two and the writer in step |
-| `docs/research/` | Research notes by category, plus `papers/`, which holds `papers.md` with the citations and links; the PDFs are not committed |
+| `docs/research/` | Research notes by category, indexed in `docs/research/README.md`, plus `papers/`, which holds `papers.md` with the citations and links; the PDFs are not committed |
 | `feature-engine/` | A separate Go module: composes procedural geological feature layers over a yaee world into a queryable artifact. Not part of yaee's public API; it never changes yaee's datafile. Its `README.md` and `PLAN.md` are its documentation |
 | `erosion/` | A separate Go module: routes water over a yaee world, erodes its land with the stream-power law, and writes the result back as a datafile with added attributes. Its `README.md` and `PLAN.md` are its documentation |
 | `planet-viewer/` | A viewer for a packed artifact: a Go tile server and a WebGL2 front end. `PROTOCOL.md` is the contract between them; the tile format is specified there, and `PLAN.md` states what it is meant to show |
