@@ -3,7 +3,7 @@
 Reference notes for the procedural world simulation: mechanisms, numbers with
 sources, and what they imply for a simulation. These are resources, not
 specifications. The product direction is in
-[`../world-sim/docs/vision.md`](../../../world-sim/docs/vision.md); the
+[`docs/vision.md`](../vision.md); the
 generator's design rules are in [`../../CLAUDE.md`](../../CLAUDE.md).
 
 ## How to read this tree
