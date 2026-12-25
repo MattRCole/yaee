@@ -2,10 +2,10 @@
 
 > This is a resource, not a specification. It surveys how existing games and
 > simulations represent what happened, what was written down, who knows it, and
-> what each agent believes, so that world-sim can borrow mechanisms and avoid
-> known traps. It does not set world-sim's schema.
+> what each agent believes, so that the simulation can borrow mechanisms and avoid
+> known traps. It does not set the simulation's schema.
 
-World-sim (`world-sim/docs/vision.md`) needs truth, record and telling to be
+The simulation (`docs/vision.md`) needs truth, record and telling to be
 distinct and inspectable by the GM; agents that act on beliefs rather than on the
 truth; decision records that cite the knowledge they used; facts carrying a
 knower (truth, record or belief), a confidence and provenance; and history as
@@ -54,7 +54,7 @@ citations are expanded with URLs in the
   and the XML dump of a long history is unreadable without Legends mode.
 - Caves of Qud is the opposite: history is richly materialised as relics and sites,
   but its causal statements are post-hoc rationalisation.
-- Microscope's non-contradiction invariant mirrors world-sim's record/override
+- Microscope's non-contradiction invariant mirrors the simulation's record/override
   journal: new facts must be inserted without invalidating past observations, or
   the branch must be explicit.
 
@@ -140,17 +140,17 @@ memory when they meet, refreshing timestamps
 
 ## Mechanisms to borrow or avoid (catalogue)
 
-| Mechanism | Seen in | How it works | Fit for world-sim |
+| Mechanism | Seen in | How it works | Fit for the simulation |
 |-----------|----------|--------------|--------------------|
 | Truth vs record vs telling | DF (events vs art/books vs rumors), Suzerain (hidden stats vs reports/news), KoDP (state vs saga) | Event log is authoritative; records are partial artifacts; tellings are per-agent and lossy | Direct match for vision §6 and the GM Facts view |
 | Per-agent knowledge store | DF `Knowledge`; Talk of the Town belief facets | Entity + fact + known/unknown (+ evidence, strength, timestamps) | Core need; aggregate the unnamed |
-| Evidence / provenance | Talk of the Town; world-sim journal requirement | Belief keeps evidence with source, time, strength | Answers "why did they believe that"; cap or summarise |
+| Evidence / provenance | Talk of the Town; the simulation journal requirement | Belief keeps evidence with source, time, strength | Answers "why did they believe that"; cap or summarise |
 | Secrets with knowers | CK3 secrets/hooks | Secret object, severity by doctrine, discovery via spymaster/events, expose or blackmail | Useful for courts; keep a knowers set, not a full web |
 | Graduated intel per entity | Stellaris; Civ VI; Shadow Empire; Terra Invicta; Aurora ELINT | Numeric level -> set of revealed fields; sources and decay rules | Good GM UI and AI-belief granularity |
 | Discovery-gated actions | Terra Invicta; Stellaris; EU4 institutions | You cannot act on what you have not learned | Matches "agents act on beliefs" |
 | Diffusion over a graph | EU4 institutions; Total War corruption; DF rumors; Civ gossip | Neighbour-to-neighbour spread by a scalar | Cheap and emergent for culture, technology, news |
 | Memory decay / salience | CK3 memory fade; DF rumor fade; Talk of the Town forgetting; Generative Agents recency | Scores decay and low ones drop; player-relevant characters kept longer | Required by the storage budget |
-| History as event log | DF `historical_events`; URR histories; Qud gospels | Typed events with time, place, participants, collection | Directly matches world-sim's journal |
+| History as event log | DF `historical_events`; URR histories; Qud gospels | Typed events with time, place, participants, collection | Directly matches the simulation's journal |
 | Physical records in the world | DF engravings/books; Qud shrines/relics/sites; URR NPCs and books | History materialised as discoverable objects | Records are partial and discoverable |
 | Revelation / debug UI | DF Legends + Reveal All; CK3 Memory Viewer; Old World Event Browser; console commands | Categorised browsers over events/entities | GM needs truth/record/belief filters and provenance |
 | Belief with predecessor | Talk of the Town | A replaced belief points to its predecessor | Explains why an agent changed its mind |
@@ -163,7 +163,7 @@ memory when they meet, refreshing timestamps
 
 1. **Unbounded event logs.** DF's Legends XML dump can exceed 1 GB. Mitigations
    seen: culling unimportant dead figures, memory fading in CK3 and Old World,
-   categorised browsers. World-sim must answer with aggregation, checkpoints and
+   categorised browsers. The simulation must answer with aggregation, checkpoints and
    journal replay, not storing every step.
 2. **Opaque AI and hidden asymmetries.** EU4's AI "can see through fog of war, but
    pretends it can't in most cases", and only patch 1.18 gave it a shared FoW
@@ -191,7 +191,7 @@ memory when they meet, refreshing timestamps
    subject) ready even if higher-order beliefs come later.
 8. **Content-authoring edge cases.** URR forbids incoherent combinations (a
    theocracy adopting religious freedom); Qud adds guaranteed events so historic
-   regions are reachable. World-sim's journal requirement will produce the same
+   regions are reachable. The simulation's journal requirement will produce the same
    edge-case load; write consistency rules explicitly.
 9. **Determinism vs save-scumming.** None of the surveyed games offers byte-identical
    replay from a seed; CK3's console exposes information controls like `know_schemes`
@@ -269,14 +269,14 @@ memory when they meet, refreshing timestamps
 8. **A non-contradiction invariant for edits.** Microscope's only hard rule,
    "don't contradict what's already been said", is the natural constraint for GM
    overrides and for inserting detail into generated history; when a retcon does
-   contradict an observed fact, world-sim branches (vision §5).
+   contradict an observed fact, the simulation branches (vision §5).
 9. **Revelation and debug tooling as part of the model.** DF's Reveal All, CK3's
    Memory Viewer, Old World's Event Browser and console commands show how
    developers inspect their own world state. Build the truth/record/telling
    inspector early.
 10. **Culling and aggregation policies.** DF culls unimportant dead figures (and
     calls them "an unknown creature"); CK3 keeps memories longer for player-relevant
-    characters; EU4's AI shares a FoW simulation among enemies. World-sim's storage
+    characters; EU4's AI shares a FoW simulation among enemies. The simulation's storage
     budget needs the same explicit "what we forget" policy, recorded as such (a fact
     can be true but unrecorded).
 
@@ -301,9 +301,9 @@ memory when they meet, refreshing timestamps
   works because its reports are rich; a GM must be able to inspect hidden values
   directly.
 
-### Where world-sim differs from these games
+### Where the simulation differs from these games
 
-| Dimension | These games | world-sim |
+| Dimension | These games | the simulation |
 |-----------|--------------|-----------|
 | Primary viewer | One player with fog of war or full view | A GM who can inspect truth, record and telling for any fact and ask "who knows?" |
 | Goal of history | Flavour, campaign dynamism, narrative | Causal answers: who lives there, what they depend on, what they know, what happens if we change something |

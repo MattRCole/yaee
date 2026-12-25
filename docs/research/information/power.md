@@ -3,8 +3,8 @@
 How rulers, communities, institutions, and ordinary people learn what happened,
 decide what to do, and respond.
 
-> A resource for world-sim's history level, not a specification. Terms follow
-> world-sim's `docs/vision.md`: **truth** (what happened), **record** (what was
+> A resource for the simulation's history level, not a specification. Terms follow
+> the project vision (`docs/vision.md`): **truth** (what happened), **record** (what was
 > written), **telling** (what is said now), and the loop
 > `observation -> belief -> decision -> action -> world -> record -> telling -> myth -> belief`.
 > Sources are keyed in §8 (also collected in `power-sources.md`);

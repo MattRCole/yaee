@@ -118,7 +118,7 @@ As built:
 - The physics that produces ore or cave potential: that is each layer's.
 - Storing records in the artifact: computed by the query for now.
 - Caching, ranking, presentation: the client's.
-- Erosion, exposure, and groundwater: `world-sim`'s.
+- Erosion, exposure, and groundwater: the separate `erosion` module and the future `simulation` module.
 
 ## Decided
 

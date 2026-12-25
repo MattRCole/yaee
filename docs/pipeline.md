@@ -2,15 +2,16 @@
 
 Written for coding agents.
 It maps how a world travels from the tectonic simulation to the viewer and
-out to the downstream simulation: which tool makes what, from which input, at
+out to the planned simulation: which tool makes what, from which input, at
 which resolution, and where the files land.
 It is a map, not a manual: for a stage's algorithm read its code and plan; for
 a file format read its specification.
 
-Scope is `yaee`, `feature-engine`, and `planet-viewer` in this repository, plus
-the seam to the sibling `world-sim` repository.
-**world-sim is in flux.** This document does not prescribe its commands, flags,
-or outputs; `world-sim`'s own documentation is the authority.
+Scope is `yaee`, `feature-engine`, `erosion`, and `planet-viewer` in this
+repository, plus the planned `simulation` module.
+ExoPlaSim is an optional external climate provider, not part of the default
+path.
+The project vision is in [docs/vision.md](vision.md).
 
 ## Stages
 
@@ -20,35 +21,40 @@ In this repository:
 |-------|------|-------|--------|------------------------|
 | Tectonic base world | `yaee generate` (`cmd/yaee`) | a `Config`: seed, radius, sample spacing, duration, time step, model parameters | a yaee datafile, such as `tmp/world-25km-v4.yaee` | one sample per 25 km by default (942,059 samples at Earth radius); the finest base spacing is about 1.28 km, set by `MaxSamples` |
 | Pre-erosion features | `fengine pack` (`feature-engine/cmd/fengine`) | a yaee datafile and a layer stack (the default stack, or a `-stack` JSON) | a feature artifact, such as `tmp/artifact.yaee` | queried at any spacing; a query at spacing Δ includes only features whose shortest wavelength is above 2Δ |
-| Erosion (YAEE model) | `erode` (`erosion/cmd/erode`) | a yaee datafile | the same world with `eroded_elevation`, `drainage_area`, and `receiver` added | the base world's sample spacing |
-| Display and query | `server` (`planet-viewer/server`) | a feature artifact | `PTIL` tiles, `/meta`, `/facts`, `/stack`, and the web front end | tile ground spacing from level and `n`: about 313 km at level 0 with `n=64`, down to about 0.15 km at level 9 with `n=256` |
+| Baked features | `fengine bake` (`feature-engine/cmd/fengine`) | a yaee datafile and a layer stack | the same world with the composed surface as `baked_elevation` | one value per sample, at the base world's sample spacing |
+| Climate means | `erode -climate` (`erosion/cmd/erode`) | a yaee datafile | `temperature_c`, `precipitation`, `rain_shadow`, and `runoff` attributes | the base world's sample spacing |
+| Erosion and hydrology | `erode` (`erosion/cmd/erode`) | a yaee datafile, optionally a baked height attribute and climate fields | the same world with `eroded_elevation`, `drainage_area`, `receiver`, per-process fields, and optional `soil_depth`, `sediment_depth`, `erosion_power` | the base world's sample spacing |
+| Display and query | `server` (`planet-viewer/server`) | a feature artifact or a plain yaee datafile | `PTIL` tiles, `/meta`, `/facts`, `/stack`, and the web front end | tile ground spacing from level and `n`: about 313 km at level 0 with `n=64`, down to about 0.15 km at level 9 with `n=256` |
 
 The commands run from different directories because they are different Go
 modules: the root module, `erosion`, `feature-engine`, and `planet-viewer/server`.
+`simulation/` is planned as another module in this repository.
 
-The erosion module is a YAEE-side stream-power model. It is separate from the
-climate-driven erosion and hydrology that `world-sim` runs with Landlab.
+The erosion module is a YAEE-side stream-power model.
+A climate field (precipitation, temperature, runoff) is an input to erosion, not
+a replacement for it.
+The analytic climate writes per-sample attributes, and `erode` reads runoff from
+them.
+An external GCM can replace the analytic climate behind the same attributes.
 
-Erosion output is still a yaee datafile, so it composes with the feature stack:
-`yaee generate` → `erode` → `fengine pack` → `server`. The viewer's `-height`
-chooses the base attribute (such as `eroded_elevation`) and the feature stack
-adds its modifiers on top.
+Erosion output is still a yaee datafile, so it composes with the feature stack.
+Two orders are supported:
+- erosion after features: `yaee generate` → `fengine bake` → `erode` → `server`;
+- features after erosion (live composition): `yaee generate` → `erode` → `fengine pack` → `server`.
 
-A climate field (precipitation, temperature) is an input to erosion, not a
-replacement for it. When `world-sim` produces one, store it as per-sample
-attributes and let erosion read runoff from them.
+The viewer's `-height` chooses the base attribute (such as `eroded_elevation`),
+and the feature stack adds its modifiers on top.
 
-The seam to `world-sim`:
+## Optional external climate
 
-| Stage | Project | Takes | Gives | Resolution it works at |
-|-------|---------|-------|-------|------------------------|
-| Climate | `world-sim`, ExoPlaSim | a yaee datafile (elevation, land mask) | monthly temperature, precipitation, and other climate fields | T21 is about 600 km, T42 about 300 km |
-| Erosion and hydrology | `world-sim`, Landlab | terrain and climate | drainage, eroded relief, runoff estimates | the raster it is asked for; finer than the base world where wanted |
-| Settlement and history | `world-sim` | terrain, climate, erosion | populations, resources, events, narrative facts | see `world-sim`'s documentation |
+ExoPlaSim can supply monthly temperature, precipitation, and winds at T21
+(about 600 km) or T42 (about 300 km) for a yaee datafile's elevation and land
+mask.
+Its output belongs behind the same per-sample attributes the analytic climate
+writes, so erosion and the simulation do not care which produced them.
 
 The seam today is **the yaee datafile**, whose format `docs/datafile.md`
 specifies.
-`world-sim` reads it directly; it does not consume feature-engine artifacts.
 
 ## What feature-engine provides
 
@@ -99,10 +105,16 @@ cd feature-engine
 go run ./cmd/fengine pack -in ../tmp/world-25km-v4.yaee -out ../tmp/artifact.yaee
 go run ./cmd/fengine stats -in ../tmp/world-25km-v4.yaee
 go run ./cmd/fengine review -in ../tmp/world-25km-v4.yaee -out ../tmp/review.html
+go run ./cmd/fengine bake -in ../tmp/world-25km-v4.yaee -out ../tmp/baked.yaee
 
-# 3. The viewer.
+# 3. Erode the world, with or without the baked features.
+cd ../erosion
+go run ./cmd/erode -in ../tmp/baked.yaee -height-attribute baked_elevation \
+  -out ../tmp/eroded.yaee -steps 40 -dt 5 -k 0.001 -climate -diffusion 10
+
+# 4. The viewer.
 cd ../planet-viewer/server
-go run . -in ../../tmp/artifact.yaee -addr :8080
+go run . -in ../../tmp/artifact.yaee -height eroded_elevation -addr :8080
 ```
 
 Each of these replaces its output file.
@@ -132,15 +144,14 @@ The review page is optional: generate it only when asked, since
   orogen; `PATH` is not a suture. `tectonic-feature-generation-readiness.md`
   is the full account.
 - An artifact is a stylized stack of functions, not measured geology.
+- An erosion run is a stream-power and transport model on a sample mesh, not a
+  hydrological measurement.
 - The viewer draws a function; it does not measure the world.
-- `world-sim` states its own caveats; it treats yaee output as a scenario
-  proxy, not verified terrain.
 
 ## Keeping this doc true
 
 - Each project updates its own rows in the same commit that changes a
   command, path, or format.
-- `world-sim` rows are pointers only; `world-sim` owns them.
 - One convention per thing: if a path drifts, fix it here rather than adding
   a second name.
 - If this is copied to another repository, this copy is the authority.

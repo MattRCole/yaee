@@ -2,8 +2,8 @@
 
 How small grassroots movements of belief form, spread, split, are persecuted, and later get adopted by states or become institutions.
 
-> A resource for world-sim's history level, not a specification.
-> Terms follow world-sim's `docs/vision.md`: **truth** (what happened), **record** (what was written), **telling** (what is said now), and the loop
+> A resource for the simulation's history level, not a specification.
+> Terms follow the project vision (`docs/vision.md`): **truth** (what happened), **record** (what was written), **telling** (what is said now), and the loop
 > `observation -> belief -> decision -> action -> world -> record -> telling -> myth -> belief`.
 > Bracketed numbers like `[9]` are keyed to `religions-sources.md`, which gives the full citation, URL, what each source supports, and its limits.
 > `(estimate)` and `(contested)` mark figures that are modeled, inferred, or disputed.

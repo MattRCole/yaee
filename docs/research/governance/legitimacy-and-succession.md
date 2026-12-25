@@ -3,8 +3,8 @@
 How rule becomes accepted, how rulers are chosen and replaced, and what
 happens when the choice is contested.
 
-> A resource for world-sim's history level, not a specification. Terms follow
-> world-sim's `docs/vision.md`: **truth** (what happened), **record** (what was
+> A resource for the simulation's history level, not a specification. Terms follow
+> the project vision (`docs/vision.md`): **truth** (what happened), **record** (what was
 > written), **telling** (what is said now), and the loop
 > `observation -> belief -> decision -> action -> world -> record -> telling -> myth -> belief`.
 > Bracketed numbers like `[1]` are keyed to `legitimacy-and-succession-sources.md`,

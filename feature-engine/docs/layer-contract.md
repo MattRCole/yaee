@@ -102,7 +102,8 @@ A `Layer` is plain data:
 ## 8. Erosion boundary
 
 - A layer shapes terrain; it never simulates erosion. No fluvial erosion, no
-  sediment transport, no drainage networks: those belong to `world-sim`.
+  sediment transport, no drainage networks: those belong to the separate
+  `erosion` module (see `erosion/PLAN.md`).
 - Aged or degraded shapes are allowed only in the most general sense, and only
   when the user asks for them.
 

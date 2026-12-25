@@ -3,8 +3,9 @@
 Written 2026-12-17 from a conversation with the user.
 It records durable direction, not current code state; each project's
 `README.md` and `PLAN.md` say what exists today.
-It spans `yaee`, `feature-engine`, `planet-viewer`, and the sibling
-`world-sim` repository.
+It spans `yaee`, `feature-engine`, `erosion`, `planet-viewer`, and the planned
+`simulation` module, all in this repository. The project vision is copied at
+[docs/vision.md](vision.md).
 
 ## Vocabulary (2026-12-17)
 
@@ -35,22 +36,21 @@ it looks and behaves right, not by whether a geologist would defend it.
 | Stage | Owner | Role |
 |-------|-------|------|
 | Tectonic base state | `yaee` | Plates, crust, events, kinematics; the datafile is the contract |
-| Pre-erosion features | `feature-engine` | Believable geological shapes over the base world. **Hard stop at erosion**, except the most general sense (aged or degraded features) if ever |
-| Climate | ExoPlaSim, via `world-sim` | Global temperature, precipitation, winds at T21/T42 (roughly 600/300 km) |
-| Erosion and hydrology | Landlab, via `world-sim` | Carves drainage and relief from terrain plus climate |
-| Settlement, economy, history | `world-sim` | Populations, resources, institutions, events, narrative facts |
+| Pre-erosion features | `feature-engine` | Believable geological shapes over the base world |
+| Climate means | `erosion` (`AnalyticClimate`) | Deterministic temperature, precipitation, rain shadow, and runoff fields. ExoPlaSim is an optional external upgrade behind the same attributes |
+| Erosion and hydrology | `erosion` | Routing, drainage, stream-power incision, transport, deposition, and soil |
+| Simulation and history | `simulation` (planned module in this repository) | Populations, resources, institutions, events, records, and narrative facts |
 | Display and query | `planet-viewer` | Serves a packed artifact as tiles and facts. **It generates nothing** |
 
 The causal order matters: pre-erosion relief feeds climate, climate feeds
 erosion, and erosion plus terrain feed settlement and history.
-Erosion belongs downstream because it is climate-dependent; fengine must not
-fake it.
+feature-engine shapes pre-erosion relief and does not simulate erosion; the
+`erosion` module is a separate stage that acts on a datafile.
 
-> 2026-12-20: an erosion module now exists in this repository
-> ([erosion/PLAN.md](erosion/PLAN.md)), as a post-process over a yaee
-> datafile. Whether feature-engine also generates pre-erosion erosion shapes
-> is still open. This paragraph records the 2026-12-17 direction, not a
-> settled decision.
+> 2026-12-24: this repository owns the generator, the features, erosion and
+> hydrology, climate means, and the simulation/history layer to be built as
+> the `simulation` module. `world-sim` is a reference only; ExoPlaSim remains
+> an optional external climate provider.
 
 ## Principles
 
@@ -71,8 +71,9 @@ fake it.
   consume. ExoPlaSim sees only broad relief; the erosion grid sets the useful
   detail floor; the DM interacts at human scale.
 - **Facts are layered.** fengine emits mechanical feature facts (region,
-  influence, height range); `world-sim` derives narrative facts (dependencies,
-  who knows what, what changed and why). The DM queries the union.
+  influence, height range); the `simulation` module derives narrative facts
+  (dependencies, who knows what, what changed and why). The DM queries the
+  union.
 - **Mythos is a belief layer over the simulation, partly false.** Keep
   observation, belief, and knowledge distinct from world truth; the DM can
   play truth against belief.
@@ -172,13 +173,13 @@ stays a height field; neither is ever a height modifier.
   no underground geometry.
 - **Both are pre-erosion controls.** feature-engine can say what the rock,
   structure, and magmatic setting allow; it cannot say what groundwater
-  dissolved or what erosion exposed. `world-sim` refines them after climate
-  and erosion, and the DM-facing facts come from the final stage.
+  dissolved or what erosion exposed. The `simulation` module refines them after
+  climate and erosion, and the DM-facing facts come from the final stage.
 - **A likelihood is a product of factors with partial weights.** When a cave
   type's likelihood is a product of terms, feature-engine reports only the
   factors it can know (host rock, structure, magmatic context, coast) and
-  names them as evidence; world-sim multiplies in the rest (climate,
-  groundwater, erosion, entrances).
+  names them as evidence; the `simulation` module multiplies in the rest
+  (climate, groundwater, erosion, entrances).
 
 Two output channels of one stack, proposed:
 
@@ -234,7 +235,8 @@ A continuous query-time erosion prior - a slope-aligned gully filter, after
 Rune Skovbo Johansen's erosion filter - is researched in
 `feature-engine/docs/research/erosion.md`. It would be an optional layer, not
 erosion simulation, and never in the default stack. Deferred 2026-12-18 until
-world-sim's Landlab erosion has been reviewed; if that looks wonky, revisit.
+erosion has been reviewed; revisit if the erosion module's fine detail looks
+wonky.
 
 ## Climate and weather (2026-12-21)
 

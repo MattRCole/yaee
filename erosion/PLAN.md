@@ -99,10 +99,10 @@ Done when:
 ### 6. Climate forcing
 
 Precipitation and temperature are per-sample inputs, not a climate model
-dependency. A climate field from `world-sim` (ExoPlaSim, PLASIM, or an analytic
-model) is stored as attributes; erosion uses runoff as discharge and
-temperature where a process needs it. One-way coupling only: climate changes
-erosion, not the reverse within a run.
+dependency. A climate field (from the analytic model in this module, or later
+from a GCM such as ExoPlaSim or PLASIM) is stored as attributes; erosion uses
+runoff as discharge and temperature where a process needs it. One-way coupling
+only: climate changes erosion, not the reverse within a run.
 
 Done when:
 
@@ -116,8 +116,8 @@ The first analytic climate is built: `AnalyticClimate` with `ClimateParams`
 writes `temperature_c`, `precipitation`, `runoff`, and `rain_shadow`, and
 `erode -climate` feeds the runoff to erosion. It is a deliberately simple model
 - latitude bands, coastal moisture, orographic rain and rain shadow - tunable
-and deterministic. A GCM from `world-sim` can replace it later behind the same
-attributes.
+and deterministic. An external GCM such as ExoPlaSim can replace it later
+behind the same attributes.
 
 ### 7. Process attribution
 
@@ -135,7 +135,8 @@ Done when:
   show it.
 
 This is the erosion-side seam only. The climate model and its weather
-variability belong to `world-sim`; erosion reads the fields it stores.
+variability are owned by this repository: the analytic climate here, and the
+future `simulation` module for weather events.
 
 ## Tuning notes (2026-12-21)
 

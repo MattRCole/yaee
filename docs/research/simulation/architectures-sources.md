@@ -111,7 +111,7 @@ Citation tags in the note (`claim[1]`, `claim[2]`, ...) refer to entries here.
     reduced to 2 coarse-grained degrees of freedom (jailed + active); ~20x
     speedup. https://pubmed.ncbi.nlm.nih.gov/23005161
 
-21. **World-sim project vision (`world-sim/docs/vision.md`, §3-§4).**
+21. **The project vision (`docs/vision.md`, §3-§4).**
     Refinement contract: coarse is a record of decisions and aggregates, not a
     prediction of fine state; refinement is forward continuation from a
     checkpoint; coarse quantities are Record/Estimate/Event requirements;

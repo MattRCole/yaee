@@ -15,9 +15,9 @@ against this table.
 |------|-------|------------|------------|
 | Mechanical fact | feature-engine and planet-viewer | fengine evaluation; planet-viewer region extraction | `Record` with `kind: "fact"`; the `/facts` array |
 | Potential record | feature-engine | the oracle classes of `ore_system` and `cave_system` | `Record` with `kind: "potential"`; the mask byte; the potentials report |
-| Narrative fact | world-sim | world-sim only | world-sim's own output; not defined in this repository |
+| Narrative fact | the future `simulation` module | the simulation only | the simulation's own output; not defined by feature-engine |
 
-Only the first two cross this repository's boundary. The third is named here
+Only the first two cross feature-engine's boundary. The third is named here
 so the boundary is explicit: feature-engine never emits it and never reads it.
 
 ## 2. Mechanical facts
@@ -352,10 +352,10 @@ behavior to rely on.
 ## 7. Narrative facts
 
 A narrative fact is a proposition about inhabitants and history: what a
-settlement depends on, what happened, and what someone believes. world-sim
-derives them from terrain, climate, erosion, and its own history, and owns
-their schema; feature-engine neither emits nor reads them. No JSON shape is
-fixed here.
+settlement depends on, what happened, and what someone believes. The
+`simulation` module derives them from terrain, climate, erosion, and its own
+history, and owns their schema; feature-engine neither emits nor reads them.
+No JSON shape is fixed here.
 
 Every narrative fact carries a **knower**, and the kind of knower is part of
 its meaning:
