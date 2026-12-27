@@ -16,8 +16,9 @@ alluvium, deposition - should be viewable here too, by generalizing what the ser
 reads rather than by teaching the viewer to simulate anything.
 
 The composed view is the goal: the eroded base surface with the feature stack on top,
-not each stage alone. Climate fields, whether from the analytic climate or an
-external model such as ExoPlaSim, are displayable channels like any other.
+not each stage alone. Climate fields, whether from `weather/` (PlaSiC), the
+analytic climate, or an external model such as ExoPlaSim, are displayable
+channels like any other.
 
 The tile and query contract is [PROTOCOL.md](PROTOCOL.md); a change to what the server
 accepts is a protocol change and is specified there when it happens.

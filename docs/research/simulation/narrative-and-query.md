@@ -597,7 +597,7 @@ Key lessons:
   `claim[6] claim[7]`
 - **Export.** XML export lets external tools (TTRPG prep, viewers) consume
   the history. A datafile is the product; images and UI are aids. (yaee
-  CLAUDE.md: "the product is a datafile")
+  CLAUDE.md: the root package's product is a datafile)
 
 ### 7.3 Memory and chronicle (Crusader Kings)
 

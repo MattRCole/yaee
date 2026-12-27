@@ -18,7 +18,7 @@ import (
 // structure, host - with a noisy OR over a documented floor, so a host rock
 // alone cannot make a class. Depth envelopes taper to exactly zero at their
 // edges. Secondary (weathering, detrital, groundwater) classes are marked
-// downstream and stop there: world-sim refines them after climate and erosion.
+// downstream and stop there: the simulation module refines them after climate and erosion.
 //
 // It is a regional favourability envelope from cues, not a deposit: YAEE
 // records no intrusion, fluid, metal, or grade.

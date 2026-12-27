@@ -2,8 +2,9 @@
 
 Guidance for agents when working in this repository.
 
-This repository is `yaee`: a Go package, with a small command around it, that simulates plate tectonics on a sphere.
-What we are building, and its scope, are in [CLAUDE.md](CLAUDE.md). Read it before writing code.
+This repository implements the world simulation described in [docs/vision.md](docs/vision.md).
+The root module is `yaee`: a Go package, with a small command around it, that simulates plate tectonics on a sphere; the repository also contains the erosion, weather, feature-engine, and planet-viewer modules, with the simulation/history module planned.
+What we are building, and its scope, are in [CLAUDE.md](CLAUDE.md) and [docs/vision.md](docs/vision.md). Read them before writing code.
 
 ## Priorities
 

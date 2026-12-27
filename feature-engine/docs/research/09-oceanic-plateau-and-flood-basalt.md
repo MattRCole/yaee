@@ -40,8 +40,8 @@ Anatomy, each item an independently toggleable sub-feature:
 
 ## 2. Cues in a yaee world
 
-The base world exposes per-sample attributes (`Attr*` constants in
-`/home/brabant/repos/yaee/world.go`). Useful ones:
+The base world exposes per-sample attributes (`Attr*` constants in the root
+`yaee` package). Useful ones:
 
 | Attribute | Use here |
 |---|---|

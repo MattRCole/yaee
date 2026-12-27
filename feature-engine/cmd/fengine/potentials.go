@@ -30,7 +30,7 @@ type report struct {
 }
 
 // potentialsCommand writes the oracle's potential regions, per class and
-// depth, as JSON: the downstream handoff to world-sim.
+// depth, as JSON: the downstream handoff to the simulation module.
 func potentialsCommand(args []string) {
 	fs := flag.NewFlagSet("potentials", flag.ExitOnError)
 	in := fs.String("in", "", "world datafile to read (required)")

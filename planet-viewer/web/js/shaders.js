@@ -1,5 +1,5 @@
 // WebGL2 shaders for the tile mesh. This is the mesh-viewing core of the
-// world-sim viewer's shaders with the multi-layer attribute machinery removed:
+// viewer's shaders with the multi-layer attribute machinery removed:
 // each vertex carries one unit direction and one height.
 import { elevationColorGLSL } from "./color.js";
 

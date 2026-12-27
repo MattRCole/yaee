@@ -3,8 +3,8 @@
 Written 2026-12-17 from a conversation with the user.
 It records durable direction, not current code state; each project's
 `README.md` and `PLAN.md` say what exists today.
-It spans `yaee`, `feature-engine`, `erosion`, `planet-viewer`, and the planned
-`simulation` module, all in this repository. The project vision is copied at
+It spans `yaee`, `feature-engine`, `erosion`, `weather`, `planet-viewer`, and the planned
+`simulation` module, all in this repository. The project vision is in
 [docs/vision.md](vision.md).
 
 ## Vocabulary (2026-12-17)
@@ -37,7 +37,7 @@ it looks and behaves right, not by whether a geologist would defend it.
 |-------|-------|------|
 | Tectonic base state | `yaee` | Plates, crust, events, kinematics; the datafile is the contract |
 | Pre-erosion features | `feature-engine` | Believable geological shapes over the base world |
-| Climate means | `erosion` (`AnalyticClimate`) | Deterministic temperature, precipitation, rain shadow, and runoff fields. ExoPlaSim is an optional external upgrade behind the same attributes |
+| Climate means | `weather` (PlaSiC) with `erosion` (`AnalyticClimate`) fallback | Temperature, precipitation, winds, and runoff as per-sample attributes. ExoPlaSim remains an optional external climate provider behind the same attributes |
 | Erosion and hydrology | `erosion` | Routing, drainage, stream-power incision, transport, deposition, and soil |
 | Simulation and history | `simulation` (planned module in this repository) | Populations, resources, institutions, events, records, and narrative facts |
 | Display and query | `planet-viewer` | Serves a packed artifact as tiles and facts. **It generates nothing** |
@@ -48,9 +48,9 @@ feature-engine shapes pre-erosion relief and does not simulate erosion; the
 `erosion` module is a separate stage that acts on a datafile.
 
 > 2026-12-24: this repository owns the generator, the features, erosion and
-> hydrology, climate means, and the simulation/history layer to be built as
-> the `simulation` module. `world-sim` is a reference only; ExoPlaSim remains
-> an optional external climate provider.
+> hydrology, climate and weather, and the simulation/history layer to be built
+> as the `simulation` module. ExoPlaSim remains an optional external climate
+> provider; the built GCM adapter is `weather/` driving PlaSiC.
 
 ## Principles
 
@@ -68,7 +68,7 @@ feature-engine shapes pre-erosion relief and does not simulate erosion; the
   materialized lazily around the party, a settlement, a road, a water source,
   then cached. Fine erosion locally, rough erosion elsewhere.
 - **Each stage is a band filter.** Don't generate detail the next stage cannot
-  consume. ExoPlaSim sees only broad relief; the erosion grid sets the useful
+  consume. The GCM (PlaSiC via `weather/`, or ExoPlaSim) sees only broad relief; the erosion grid sets the useful
   detail floor; the DM interacts at human scale.
 - **Facts are layered.** fengine emits mechanical feature facts (region,
   influence, height range); the `simulation` module derives narrative facts
@@ -242,10 +242,11 @@ wonky.
 
 Weather is a first-class input, not decoration. It drives erosion now, and later it drives societies: fauna density, harvests, famine, and the loss of staple crops.
 
-- Start with a simple, deterministic climate model: temperature and precipitation from latitude, elevation, prevailing winds, and distance to the coast. It is fast, tunable, and enough to make erosion and history vary across a world. The first one is `erosion/climate.go` in this repository.
-- Keep the interface a stored per-sample field, such as runoff and temperature. A GCM such as ExoPlaSim or PLASIM can replace the simple model later without changing what consumes it.
+- Start with a simple, deterministic climate model: temperature and precipitation from latitude, elevation, prevailing winds, and distance to the coast. It is fast, tunable, and enough to make erosion and history vary across a world. The first one is `erosion/climate.go` in this repository, used as the `erosion -climate` fallback.
+- Keep the interface a stored per-sample field, such as runoff and temperature. The built GCM adapter is `weather/`, which drives PlaSiC; ExoPlaSim or PLASIM can also replace the simple model behind the same attributes without changing what consumes it.
+- Target climate pipeline (still being completed): run a rough/quick PlaSiC configuration (slab ocean) through `weather/` to get a GCM artifact, run erosion with its runoff, then re-run PlaSiC with 3D oceans and warm-start it from the first run's final year.
 - Separate climate from weather. Climate is the mean fields and their seasonality; weather is the events. A seeded weather generator draws droughts, storms, and good years from the climate state, so a society experiences them reproducibly.
-- A GCM run after erosion sees the final surface, which is the right order for the society layer. If erosion should see the GCM climate instead, iterate once: climate, erosion, climate.
+- A GCM run after erosion sees the final surface, which is the right order for the society layer. The target two-pass pipeline lets the pre-erosion GCM provide runoff for erosion and the post-erosion 3D-ocean GCM provide the final climate for society.
 
 ## Housekeeping done (2026-12-17)
 

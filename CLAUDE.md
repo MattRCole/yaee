@@ -1,16 +1,16 @@
 # CLAUDE.md
 
-`yaee` is a Go library that generates worlds by simulating plate tectonics on a sphere.
+This repository builds the world simulation described in [docs/vision.md](docs/vision.md): a TTRPG sandbox in which a game master generates a world, runs its history, and queries the result.
+`docs/vision.md` is the product vision and is not edited without permission.
 Process rules (checks, versioning, commits, where scratch files go) are in @WORKFLOW.md.
-This file says what we are building; WORKFLOW.md says how we work.
-The order in which it gets built, and what "done" means for each step, are in [PLAN.md](PLAN.md), the generator's plan; each subproject has its own.
-If the two disagree about what the product is, this file wins.
+The order in which things get built, and what "done" means for each step, is in [PLAN.md](PLAN.md), the repository plan; each subproject also has its own plan.
 
 ## What we are building
 
-A world **generator**, not a visualizer.
+The repository owns the generator, geological features, erosion and hydrology, climate and weather, and the planned simulation/history layer.
+The root `yaee` package is a Go library that generates worlds by simulating plate tectonics on a sphere.
 
-- **The product is a datafile.** Other applications read it to build their own world maps.
+- **The root package's product is a datafile.** Other applications read it to build their own world maps or as input to later stages.
   Its format is a public contract, as much as the Go API is.
   It holds the generator's native samples; it is not resampled to any client's grid.
 - **The users are coding agents.** They call the library, run the command, and write datafile readers for programs not written in Go.
@@ -51,12 +51,21 @@ Its units are mixed, so use kilometres and millions of years (My) internally: 1 
 The paper describes an interactive authoring tool.
 We want the unattended path through it: seed and configuration in, world out.
 
-## Where the generator is going
+## Where the project is going
 
-Tectonics and rock type are the stages built so far.
-Erosion is a separate module in this repository ([erosion/PLAN.md](erosion/PLAN.md)); it post-processes a datafile and is not a stage of `Generate`.
-Climate and biomes are not part of yaee: the client computes them (Hāmwold has its own temperature, moisture, and biomes). Decided 2026-11-12.
-`docs/research/papers/papers.md` lists two erosion papers (Cordonnier et al. 2016; Tzathas et al. 2024) as references for that work.
+[docs/vision.md](docs/vision.md) is the long-term direction: a playable world with history, beliefs, technology, myth, and a GM interface.
+This repository implements the pipeline:
+
+- `yaee`: tectonics and rock type; `Generate` stops at the coarse crust.
+- [`feature-engine/`](feature-engine/README.md): procedural geological feature layers and the oracle/potentials channel over a yaee world.
+- [`erosion/`](erosion/README.md): routing, stream-power erosion, transport, deposition, and soil; its `-climate` analytic climate is the fallback.
+- [`weather/`](weather/README.md): drives PlaSiC over a yaee world and attaches monthly/annual climate attributes.
+  The target flow is a quick/slab PlaSiC run to get a GCM artifact, eroding with that output, then a 3D-ocean PlaSiC run warm-started from the previous run's final year; that flow is still being completed.
+- [`planet-viewer/`](planet-viewer/README.md): displays a packed artifact as tiles and facts.
+- `simulation/` (planned): populations, resources, institutions, events, records, beliefs, and narrative facts.
+
+Biomes are in scope for the simulation layer, not a client responsibility.
+`docs/research/papers/papers.md` lists the erosion papers (Cordonnier et al. 2016; Tzathas et al. 2024) as references.
 
 **Relief: the generator stops at the coarse crust. §5 is on hold.**
 The tectonic simulation yields a coarse crust; the paper's §5 amplifies it into detailed relief.
@@ -135,11 +144,16 @@ The command is used by agents too: it never prompts, it reports errors on standa
 | `/` (package `yaee`) | The public API: `Config`, `Generate`, the world data, reading and writing the datafile |
 | `cmd/yaee` | The development command: generate a world, write the datafile, render check images |
 | `internal/` | Everything else. `internal/cerrs` gives constant sentinel errors; `internal/dotenv` loads `.env` files for the command |
+| `docs/vision.md` | The product vision. Do not edit without permission |
 | `docs/datafile.md` | The datafile specification. `testdata/example.yaee` is the example it lists byte by byte; a test keeps the two and the writer in step |
+| `docs/project-direction.md` | Cross-module direction and scope decisions |
+| `docs/pipeline.md` | How a world flows between the modules and commands |
 | `docs/research/` | Research notes by category, indexed in `docs/research/README.md`, plus `papers/`, which holds `papers.md` with the citations and links; the PDFs are not committed |
 | `feature-engine/` | A separate Go module: composes procedural geological feature layers over a yaee world into a queryable artifact. Not part of yaee's public API; it never changes yaee's datafile. Its `README.md` and `PLAN.md` are its documentation |
 | `erosion/` | A separate Go module: routes water over a yaee world, erodes its land with the stream-power law, and writes the result back as a datafile with added attributes. Its `README.md` and `PLAN.md` are its documentation |
+| `weather/` | A separate Go module: drives PlaSiC over a yaee world and attaches climate attributes. Its `README.md` is its documentation |
 | `planet-viewer/` | A viewer for a packed artifact: a Go tile server and a WebGL2 front end. `PROTOCOL.md` is the contract between them; the tile format is specified there, and `PLAN.md` states what it is meant to show |
+| `simulation/` | Planned module for the history and society layer described in `docs/vision.md` |
 | `tmp/` | All scratch output: binaries, generated worlds, images. Git-ignored, and excluded from `./...` by the `ignore` directive in `go.mod` |
 
 ## Conventions

@@ -11,8 +11,8 @@ then a Go port into fengine. Nothing here has been implemented yet.
 
 ## The question
 
-fengine sits upstream of world-sim. Can it provide a **baseline erosion**
-that is:
+fengine sits upstream of the erosion and simulation modules. Can it provide a
+**baseline erosion** that is:
 
 1. cheap enough to be a first approximation of much more expensive erosion
    simulation,
@@ -20,10 +20,10 @@ that is:
 3. queryable data at any resolution, ideally including gully paths?
 
 The user's framing: "we can get real erosion but there are serious up-sides
-to having function-based erosion." The goal is not to replace world-sim's
-erosion. It is to give world-sim a starting surface that is continuous
-everywhere, so that higher-detail erosion can be built on top of a
-less-detailed but consistent prior.
+to having function-based erosion." The goal is not to replace the erosion
+module's erosion. It is to give the erosion and simulation modules a starting
+surface that is continuous everywhere, so that higher-detail erosion can be
+built on top of a less-detailed but consistent prior.
 
 Erosion is normally out of scope for fengine (see the boundary in
 [the layer contract](../layer-contract.md) §8). This document treats it as
@@ -36,20 +36,21 @@ in scope for the purposes of the evaluation only.
 | yaee | Tectonic simulation, world datafile | none; produces crust, plates, elevation |
 | fengine | Composed surface features over a yaee world | this proposal: a continuous erosion prior |
 | planet-viewer | Displays a packed fengine artifact | none; shows final tile heights |
-| world-sim | Drainage, erosion, history, agents | pack-time stream-power erosion and a raster progressive-erosion experiment |
+| erosion / simulation | Drainage, erosion, history, agents | `erosion/` has pack-time stream-power erosion; `simulation/` is planned for history and agents |
 
 The distinction that matters:
 
 - **Erosion prior vs erosion product.** A prior is an approximate starting
   surface, cheap and continuous. A product is the result of water doing work:
   catchment area, incision, sediment. This proposal is a prior.
-- **Telling vs record.** world-sim's vision distinguishes what happened,
-  what was written down, and what is told. A slope-aligned gully filter is a
-  telling: it makes a surface read as eroded without simulating why. That is
-  acceptable as detail, but it must not be mistaken for a mechanism.
+- **Telling vs record.** The [project vision](../../../docs/vision.md)
+  distinguishes what happened, what was written down, and what is told. A
+  slope-aligned gully filter is a telling: it makes a surface read as eroded
+  without simulating why. That is acceptable as detail, but it must not be
+  mistaken for a mechanism.
 
-world-sim's own erosion code is context, not foundation; this document does
-not derive from it. Its [vision](../../../../world-sim/docs/vision.md) still
+The erosion module's own code is context, not foundation; this document does
+not derive from it. The [project vision](../../../docs/vision.md) still
 supplies the constraints worth respecting: fine levels materialize around
 agents, storage is the eventual budget, and the same resource field at both
 levels should be the coarse field plus higher bands.
@@ -299,8 +300,8 @@ future home. Until then, `Influence` can carry the gully mask for display.
 (`sideDir`); a path set is a derived, discrete, LOD-dependent product.
 Extracted paths can stop halfway down a slope, as the blog itself notes. The
 recommended contract is the implicit field (gully mask, ridge map, phase),
-with path extraction as a separate consumer. world-sim may use or ignore the
-paths without the field lying.
+with path extraction as a separate consumer. The erosion and simulation
+modules may use or ignore the paths without the field lying.
 
 ### planet-viewer prototype
 
@@ -336,13 +337,13 @@ final composed surface, so it is literally the "filter the real stack"
 configuration that is awkward in fengine today. It tunes the parameters and
 the look before the composer plumbing exists.
 
-### world-sim
+### erosion and simulation
 
-world-sim consumes the prior as a starting surface for its drainage and
-erosion stages, or ignores it. The prior is upstream: it cannot use the
-drainage network, only precondition it. Boundary conditions between regions
-simulated at different resolutions come for free from the continuous
-function.
+The erosion and simulation modules consume the prior as a starting surface for
+their drainage and erosion stages, or ignore it. The prior is upstream: it
+cannot use the drainage network, only precondition it. Boundary conditions
+between regions simulated at different resolutions come for free from the
+continuous function.
 
 ## Cost envelope
 
@@ -359,7 +360,7 @@ Rough estimates, to be measured:
 
 | Decision | State |
 |----------|-------|
-| Function-based erosion in fengine, upstream of world-sim | Decided |
+| Function-based erosion in fengine, upstream of the erosion and simulation modules | Decided |
 | Erosion prior, not a replacement for simulation | Decided |
 | Prototype in the planet-viewer shader first, tune, then port to Go | Decided |
 | Tile-level LOD gate for the prototype | Decided; revisit if it pops |
@@ -396,9 +397,8 @@ AGPL-3.0-or-later.
   <https://www.shadertoy.com/view/33cXW8>
 - R. S. Johansen, *Mouse-Paint Eroded Mountains*.
   <https://www.shadertoy.com/view/sf23W1>
-- world-sim, [project vision](../../../../world-sim/docs/vision.md),
-  [global drainage](../../../../world-sim/docs/global-drainage.md),
-  [progressive erosion](../../../../world-sim/docs/progressive-erosion.md).
+- [project vision](../../../docs/vision.md),
+  [erosion plan](../../../erosion/PLAN.md).
 - In this directory: [01-mountain-belt.md](01-mountain-belt.md) covers the
   same filter as a belt-scale gully texture; this document covers it as a
   global prior.

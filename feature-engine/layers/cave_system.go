@@ -17,8 +17,8 @@ import (
 // two and only guesses at the third, so each class is a hard-ish gate (host,
 // volcanic setting, coast and sea-level datum, fracture fabric) times a noisy
 // OR of the supporting evidence, and the record says what is still missing
-// downstream. It is an inference, not a cave, and not an entrance: world-sim
-// supplies climate, groundwater, erosion, and entrances.
+// downstream. It is an inference, not a cave, and not an entrance: the
+// simulation module supplies climate, groundwater, erosion, and entrances.
 //
 // Parameters: sedimentary_host (0.6), metamorphic_host (0.3),
 // boundary_reach_km (250), arc_band_km (300), shelf_band_km (300), and one
@@ -84,7 +84,7 @@ func init() {
 	}
 	fengine.Describe(CaveSystem, fengine.FeatureInfo{
 		Group:   fengine.GroupSubsurface,
-		Summary: "Reports cave system potentials as oracle information from host, structural, and volcanic cues. It is an inference, not a cave or an entrance: climate, groundwater, erosion, and entrances come from world-sim.",
+		Summary: "Reports cave system potentials as oracle information from host, structural, and volcanic cues. It is an inference, not a cave or an entrance: climate, groundwater, erosion, and entrances come from the simulation module.",
 		LookFor: "In the oracle output, not the map: this layer never changes the surface. Each class should respect its host or setting gate, and its record should name what downstream still has to supply.",
 		Term:    "Cave",
 		Link:    "https://en.wikipedia.org/wiki/Cave",

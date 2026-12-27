@@ -10,8 +10,9 @@ now that erosion is its own module.
 
 ## Research
 
-- `~/repos/erosion-and-weather-sim/docs/research/landlab-*.md`: what Landlab 2.12
-  does, component by component, with LOD and tiling notes.
+- Landlab 2.12 documentation: what Landlab does, component by component, with
+  LOD and tiling notes; it is the main reference for our erosion techniques, not
+  a runtime dependency.
 - [../docs/research/papers/papers.md](../docs/research/papers/papers.md): Cordonnier et al.
   2016 and Tzathas et al. 2024 on stream-power erosion.
 
@@ -99,10 +100,10 @@ Done when:
 ### 6. Climate forcing
 
 Precipitation and temperature are per-sample inputs, not a climate model
-dependency. A climate field (from the analytic model in this module, or later
-from a GCM such as ExoPlaSim or PLASIM) is stored as attributes; erosion uses
-runoff as discharge and temperature where a process needs it. One-way coupling
-only: climate changes erosion, not the reverse within a run.
+dependency. A climate field (from the analytic model in this module, or from a
+GCM such as PlaSiC in `weather/`, ExoPlaSim, or PLASIM) is stored as attributes;
+erosion uses runoff as discharge and temperature where a process needs it.
+One-way coupling only: climate changes erosion, not the reverse within a run.
 
 Done when:
 
@@ -112,12 +113,15 @@ Done when:
   and slope (about 1.41 at m = 0.5), not that it doubles it. **Done**: `TestStreamPowerRunoff` and `TestRunRunoffAllOne`.
 - The datafile documents the attribute, and the viewer can display it. **Open.**
 
-The first analytic climate is built: `AnalyticClimate` with `ClimateParams`
+The analytic fallback is built: `AnalyticClimate` with `ClimateParams`
 writes `temperature_c`, `precipitation`, `runoff`, and `rain_shadow`, and
 `erode -climate` feeds the runoff to erosion. It is a deliberately simple model
 - latitude bands, coastal moisture, orographic rain and rain shadow - tunable
-and deterministic. An external GCM such as ExoPlaSim can replace it later
-behind the same attributes.
+and deterministic. The built GCM adapter is `weather/`, which drives PlaSiC;
+the target flow is a quick/slab PlaSiC run, erosion with its runoff, then a
+3D-ocean PlaSiC run warm-started from the first run's final year (still being
+completed). ExoPlaSim or PLASIM can also replace the climate behind the same
+attributes.
 
 ### 7. Process attribution
 
@@ -134,9 +138,9 @@ Done when:
 - Every field is a single-component float64, so the viewer's field channel can
   show it.
 
-This is the erosion-side seam only. The climate model and its weather
-variability are owned by this repository: the analytic climate here, and the
-future `simulation` module for weather events.
+This is the erosion-side seam only. Climate is owned by this repository too:
+`weather/` for PlaSiC GCM output, the analytic climate here as fallback, and
+the planned `simulation` module for history and weather events.
 
 ## Tuning notes (2026-12-21)
 

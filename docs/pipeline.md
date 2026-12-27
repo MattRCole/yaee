@@ -7,10 +7,9 @@ which resolution, and where the files land.
 It is a map, not a manual: for a stage's algorithm read its code and plan; for
 a file format read its specification.
 
-Scope is `yaee`, `feature-engine`, `erosion`, and `planet-viewer` in this
+Scope is `yaee`, `feature-engine`, `erosion`, `weather`, and `planet-viewer` in this
 repository, plus the planned `simulation` module.
-ExoPlaSim is an optional external climate provider, not part of the default
-path.
+The built GCM adapter is `weather/` driving PlaSiC; ExoPlaSim is an optional external climate provider.
 The project vision is in [docs/vision.md](vision.md).
 
 ## Stages
@@ -22,20 +21,21 @@ In this repository:
 | Tectonic base world | `yaee generate` (`cmd/yaee`) | a `Config`: seed, radius, sample spacing, duration, time step, model parameters | a yaee datafile, such as `tmp/world-25km-v4.yaee` | one sample per 25 km by default (942,059 samples at Earth radius); the finest base spacing is about 1.28 km, set by `MaxSamples` |
 | Pre-erosion features | `fengine pack` (`feature-engine/cmd/fengine`) | a yaee datafile and a layer stack (the default stack, or a `-stack` JSON) | a feature artifact, such as `tmp/artifact.yaee` | queried at any spacing; a query at spacing Δ includes only features whose shortest wavelength is above 2Δ |
 | Baked features | `fengine bake` (`feature-engine/cmd/fengine`) | a yaee datafile and a layer stack | the same world with the composed surface as `baked_elevation` | one value per sample, at the base world's sample spacing |
-| Climate means | `erode -climate` (`erosion/cmd/erode`) | a yaee datafile | `temperature_c`, `precipitation`, `rain_shadow`, and `runoff` attributes | the base world's sample spacing |
+| Climate means (GCM) | `weather surface`, `weather run`, `weather attach` (`weather/cmd/weather`) | an eroded or pre-erosion yaee datafile | PlaSiC monthly/annual fields plus compatibility `temperature_c`, `precipitation`, `precipitation_mm_per_year`, and `runoff` attributes | the base world's sample spacing; PlaSiC grid T21/T42/T85/T170 |
+| Climate means (fallback) | `erode -climate` (`erosion/cmd/erode`) | a yaee datafile | `temperature_c`, `precipitation`, `rain_shadow`, and `runoff` attributes | the base world's sample spacing |
 | Erosion and hydrology | `erode` (`erosion/cmd/erode`) | a yaee datafile, optionally a baked height attribute and climate fields | the same world with `eroded_elevation`, `drainage_area`, `receiver`, per-process fields, and optional `soil_depth`, `sediment_depth`, `erosion_power` | the base world's sample spacing |
 | Display and query | `server` (`planet-viewer/server`) | a feature artifact or a plain yaee datafile | `PTIL` tiles, `/meta`, `/facts`, `/stack`, and the web front end | tile ground spacing from level and `n`: about 313 km at level 0 with `n=64`, down to about 0.15 km at level 9 with `n=256` |
 
 The commands run from different directories because they are different Go
-modules: the root module, `erosion`, `feature-engine`, and `planet-viewer/server`.
+modules: the root module, `erosion`, `weather`, `feature-engine`, and `planet-viewer/server`.
 `simulation/` is planned as another module in this repository.
 
 The erosion module is a YAEE-side stream-power model.
 A climate field (precipitation, temperature, runoff) is an input to erosion, not
 a replacement for it.
-The analytic climate writes per-sample attributes, and `erode` reads runoff from
-them.
-An external GCM can replace the analytic climate behind the same attributes.
+`weather/` writes PlaSiC fields as per-sample attributes; the analytic
+`erode -climate` model is the fallback; `erode` reads runoff from either.
+An external GCM can replace them behind the same attributes.
 
 Erosion output is still a yaee datafile, so it composes with the feature stack.
 Two orders are supported:
@@ -45,13 +45,24 @@ Two orders are supported:
 The viewer's `-height` chooses the base attribute (such as `eroded_elevation`),
 and the feature stack adds its modifiers on top.
 
-## Optional external climate
+## Climate and weather
 
-ExoPlaSim can supply monthly temperature, precipitation, and winds at T21
+`weather/` is the built PlaSiC adapter: `weather surface` writes PlaSiC cold-start
+surface files, `weather run` runs PlaSiC, and `weather attach` attaches the final
+complete calendar year of PlaSiC output to a yaee world as attributes.
+See [weather/README.md](../weather/README.md) for the commands and the attribute list.
+
+The target climate flow is a quick/slab-ocean PlaSiC run to get a GCM artifact,
+erosion with that runoff, then a 3D-ocean PlaSiC run warm-started from the first
+run's final year.
+That two-pass flow is still being completed.
+`erosion -climate` is the deterministic analytic fallback.
+
+ExoPlaSim can also supply monthly temperature, precipitation, and winds at T21
 (about 600 km) or T42 (about 300 km) for a yaee datafile's elevation and land
 mask.
-Its output belongs behind the same per-sample attributes the analytic climate
-writes, so erosion and the simulation do not care which produced them.
+Its output belongs behind the same per-sample attributes, so erosion and the
+simulation do not care which produced them.
 
 The seam today is **the yaee datafile**, whose format `docs/datafile.md`
 specifies.
@@ -66,13 +77,16 @@ specifies.
   them through `planet-viewer`.
 - **Mechanical facts**: feature regions with their extent, height range, and
   influence (`/facts` in `planet-viewer`).
+- **Oracle and potentials**: point, depth-series, and region queries for facts
+  and potentials such as ore and cave favourability (`fengine oracle`,
+  `fengine regions`, `fengine potentials`; the contract is in
+  `feature-engine/docs/oracle-contract.md`).
 
 Intended, not built yet: named contexts and material fields (shoreline,
-shelf, rock type, and the like) exposed for downstream erosion to consume, and
-subsurface information (ore distribution, cave presence) as records rather
-than height. feature-engine never performs erosion itself; it can only hand
-erosion better inputs. See `docs/project-direction.md`. When that interface
-exists, it is specified here.
+shelf, rock type, and the like) exposed for downstream erosion to consume.
+feature-engine never performs erosion itself; it can only hand erosion better
+inputs. See `docs/project-direction.md`. When that interface exists, it is
+specified here.
 
 ## Canonical paths
 

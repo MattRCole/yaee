@@ -1,6 +1,6 @@
-// Camera pose and the orbit/local projection pair, ported from the world-sim
-// planet viewer. One geographic pose (focus, altitude, heading, pitch) drives
-// both renderers; a blend factor morphs between them.
+// Camera pose and the orbit/local projection pair. One geographic pose
+// (focus, altitude, heading, pitch) drives both renderers; a blend factor
+// morphs between them.
 import {
   clamp, radians, normalizedLongitude, unitAt, focusFrame, dot, length3,
   normalize, multiply, perspective, lookAt, invertMatrix4, transformPoint,

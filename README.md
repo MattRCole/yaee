@@ -32,14 +32,14 @@ What it does not have:
 
 - Relief finer than the sample spacing. The world is the coarse crust; a client adds detail.
 - Erosion by water, or rivers. `Generate` does not erode; the separate [`erosion/`](erosion/README.md) module post-processes a datafile.
-- Climate or biomes. A client computes them.
+- Climate or biomes. The root generator does not compute them. Climate fields come from [`weather/`](weather/README.md) (PlaSiC) or `erosion -climate` (analytic fallback); biomes belong to the planned simulation layer.
 - Clean coasts. Continents contain channels of oceanic crust 1 to 6 samples wide, which the generator leaves in place; [docs/datafile.md](docs/datafile.md) gives their extent under `crust_type`.
 - Geological feature histories and authoritative feature geometry. `SFRN` and `TEVT` are independent YAEE-model snapshots at native sample scale, not episodes or geological observations. Collision points are not connected suture geometry; rift traces are not faults or grabens. They add no sub-grid detail.
 - Physical strain, continuous collision/rift deformation histories, or material/rheology response. Y4 horizontal outputs are documented proxies: subduction attributes use step-end front rates, collision closure is pair-level, and rift opening projects split-time rates over one following step. Their limitations and equations are in [docs/datafile.md](docs/datafile.md).
 - Geological provenance, cratons, basement age, lithology, strength, layering, or temperature. Y5 cohort IDs record only YAEE-defined crust-material origins; their final map is sample-indexed and is not geological topology.
 - The same bytes on every CPU architecture. A configuration gives the same datafile on machines of one architecture; ARM and AMD may differ.
 
-[PLAN.md](PLAN.md) is the generator's plan; the subprojects have their own.
+[PLAN.md](PLAN.md) is the repository plan; the subprojects have their own.
 
 ## What it does, and will do
 
@@ -49,16 +49,18 @@ What it does not have:
 - Writes a datafile specified in [docs/datafile.md](docs/datafile.md), completely enough to write a reader in another language.
 - Provides a command, `cmd/yaee`, for developing and testing the generator, which also renders images so a person can check the look of a world.
 
-Tectonics and rock type are the stages built so far. Erosion is a separate module in this repository, run over a datafile after generation. Climate and biomes are left to the client.
+The root `yaee` package builds tectonics and rock type. Erosion, climate/weather, features, and viewing are separate modules in this repository; the `simulation/` module for history and society is planned.
 
 ## Projects in this repository
 
 - The root package, `yaee`: the generator described here.
-- [`erosion/`](erosion/README.md): a separate Go module that routes water over a generated world, erodes its land, and writes the result back as a datafile with added attributes.
+- [`erosion/`](erosion/README.md): a separate Go module that routes water over a generated world, erodes its land, and writes the result back as a datafile with added attributes. Its `-climate` analytic model is the climate fallback.
+- [`weather/`](weather/README.md): a separate Go module that drives PlaSiC over a yaee world and attaches monthly and annual climate attributes.
 - [`feature-engine/`](feature-engine/README.md): a separate Go module that composes procedural geological feature layers over a generated world into a queryable artifact. It never changes the yaee datafile.
 - [`planet-viewer/`](planet-viewer/README.md): a Go tile server and a WebGL2 front end that view a packed artifact.
+- `simulation/` (planned): the history and society layer described in [docs/vision.md](docs/vision.md).
 
-[docs/pipeline.md](docs/pipeline.md) maps how a world flows between them, and [docs/project-direction.md](docs/project-direction.md) records where they are going.
+[docs/vision.md](docs/vision.md) is the product vision, [docs/pipeline.md](docs/pipeline.md) maps how a world flows between the modules, and [docs/project-direction.md](docs/project-direction.md) records cross-module direction.
 
 ## The model
 
@@ -132,6 +134,7 @@ The subprojects are separate modules:
 ```sh
 go run ./cmd/yaee help
 (cd erosion && go vet ./... && go test ./...)
+(cd weather && go vet ./... && go test ./...)
 (cd feature-engine && go vet ./... && go test ./...)
 (cd planet-viewer/server && go vet ./... && go test ./...)
 node --test planet-viewer/web/test/

@@ -86,7 +86,7 @@ It is what `zlib.crc32` returns in Python, `crc32.ChecksumIEEE` in Go, and `java
 
 ### Section kinds and their order
 
-A version 1.12.0 file written by `Generate` has these sections, in this order:
+A file written by `Generate` has these sections, in this order (unchanged since version 1.12.0):
 
 | Order | Kind | Hexadecimal | Count | Payload |
 |-------|------|-------------|-------|---------|
@@ -780,7 +780,7 @@ A later version of the library may add attributes, and may add element type code
 
 #### Attributes written
 
-Library version 1.11.0 writes these attributes, in this order.
+Library version 1.17.1 writes these attributes, in this order (unchanged since 1.11.0).
 Library version 1.0.0 wrote the same attributes, with the same values for the same `config`, except `rock_type`, which it did not write.
 Library version 1.2.0 adds the `PLAT` section; it does not change these attributes.
 Library version 1.3.0 adds the optional `COLL` section; it does not change these attributes.

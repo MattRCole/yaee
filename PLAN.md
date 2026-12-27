@@ -1,18 +1,18 @@
-# yaee generator plan
+# Repository plan
 
-Scope: the root Go module, `github.com/mattrcole/yaee` - the tectonic and rock-type
-stages, the public API, the datafile, and the development command.
+This is the repository-wide plan for the project described in [docs/vision.md](docs/vision.md) and [CLAUDE.md](CLAUDE.md).
+Cross-module direction is in [docs/project-direction.md](docs/project-direction.md), and the stage map is in [docs/pipeline.md](docs/pipeline.md).
 
-Each module has its own plan: this one for the generator,
-[erosion/PLAN.md](erosion/PLAN.md) for erosion,
-[feature-engine/PLAN.md](feature-engine/PLAN.md) for the feature engine, and
-[planet-viewer/PLAN.md](planet-viewer/PLAN.md) for the viewer. Cross-module direction
-is in [docs/project-direction.md](docs/project-direction.md).
+The generator sections below cover the root Go module, `github.com/mattrcole/yaee` - the tectonic and rock-type stages, the public API, the datafile, and the development command - from an empty repository to a tagged release and the stages added since.
+Each other module has its own plan or documentation:
 
-This is the plan for building the generator described in [CLAUDE.md](CLAUDE.md).
-It covers the tectonic stage, from an empty repository to a tagged release, and the stages added since.
-Erosion is a separate concern and is not this module's work.
-Issue links below point to the upstream repository and are kept as history.
+- [erosion/PLAN.md](erosion/PLAN.md) for erosion and hydrology;
+- [feature-engine/PLAN.md](feature-engine/PLAN.md) for the feature engine;
+- [weather/README.md](weather/README.md) for the PlaSiC climate adapter;
+- [planet-viewer/PLAN.md](planet-viewer/PLAN.md) for the viewer;
+- `simulation/` (planned) for the history and society layer.
+
+Issue links below point to the repository's issue tracker and are kept as history.
 
 Section references (§) are to *Procedural Tectonic Planets*; see [docs/research/papers/papers.md](docs/research/papers/papers.md).
 
@@ -58,8 +58,8 @@ Settled:
 | Who the documentation is for | Coding agents. They are the users of this library, command, and datafile. See "Documentation" under Design. |
 
 | How much relief the generator produces | Decided 2026-11-11: the generator stops at the coarse crust. The paper's §5 amplification is on hold, not ruled out: it is not implemented unless the user asks, and the per-sample data it would need (Table 1) stays in the datafile. |
-| Thin seas through continents ([#32](https://github.com/maloquacious/yaee/issues/32)) | Decided 2026-11-11: accepted, and left in the output. The generator does not close them; `docs/datafile.md` tells clients they are there. The measurements and causes are in the issue. |
-| Climate and biomes | Decided 2026-11-12: not part of yaee. The client computes them; Hāmwold already has its own temperature, moisture, and biomes. |
+| Thin seas through continents ([#32](https://github.com/mattrcole/yaee/issues/32)) | Decided 2026-11-11: accepted, and left in the output. The generator does not close them; `docs/datafile.md` tells clients they are there. The measurements and causes are in the issue. |
+| Climate, weather, and biomes | The root generator does not compute them. `weather/` drives PlaSiC for GCM climate; `erosion -climate` is the analytic fallback; biomes belong to the planned simulation layer. The target climate flow is a quick/slab PlaSiC run, erosion with that output, then a 3D-ocean PlaSiC run warm-started from the previous run's final year (still being completed). |
 | Erosion | Its own module: [erosion/PLAN.md](erosion/PLAN.md). It is a post-process over a datafile, not a stage of `Generate`. |
 | `rock_type` is alpha | Decided 2026-11-12: until its tuning is settled, a change to `rock_type` values or to the `Rock*` `Config` fields is a minor version, not a major one. `docs/datafile.md` and the `AttrRockType` doc comment say so. Every other attribute keeps the rule below. |
 | Version bump for a new attribute | Decided 2026-11-12: minor. The datafile's format version stays 1, because the specification lets a later version add attributes. Every value already written for a given seed must stay the same; changing one is a major change. WORKFLOW.md states the rule. |
@@ -93,7 +93,7 @@ Each is decided in the milestone shown, written up in the code comment, and adde
 
 These choices apply to every milestone.
 
-**Stages.** `Generate` runs a list of stages over the world data. Tectonics is the first and rock type the second. Erosion is a separate concern whose home is still being decided; see [project-direction.md](docs/project-direction.md).
+**Stages.** `Generate` runs a list of stages over the world data. Tectonics is the first and rock type the second. Erosion is a separate module in this repository; see [erosion/PLAN.md](erosion/PLAN.md) and [project-direction.md](docs/project-direction.md).
 
 **Samples are fixed; plates move.** The Fibonacci samples and their triangulation are computed once (§6). Each plate keeps a rotation. Between resamplings, a plate's samples stay where they were at the last resampling, and their true position is that position turned by the plate's rotation. Nothing is re-triangulated during a run.
 
@@ -134,7 +134,7 @@ Milestone records below may name packages as they were at the time; the table ab
 
 ### 1. The sphere
 
-Tracked by [#1](https://github.com/maloquacious/yaee/issues/1), with sub-issues #11 to #14.
+Tracked by [#1](https://github.com/mattrcole/yaee/issues/1), with sub-issues #11 to #14.
 
 **Done** in version 0.5.0-alpha. The code is `internal/sphere`.
 
@@ -170,7 +170,7 @@ Done when:
 
 ### 2. A working skeleton
 
-Tracked by [#2](https://github.com/maloquacious/yaee/issues/2), with sub-issues #15 to #17.
+Tracked by [#2](https://github.com/mattrcole/yaee/issues/2), with sub-issues #15 to #17.
 
 **Done** in version 0.8.0-alpha. The code is the root package, `internal/model`, `internal/render`, and `cmd/yaee`; the datafile is specified in [docs/datafile.md](docs/datafile.md).
 
@@ -210,7 +210,7 @@ Measured at full scale (942,059 samples) on the development machine:
 
 ### 3. Initial plates and crust
 
-Tracked by [#3](https://github.com/maloquacious/yaee/issues/3), with sub-issues #18 to #20.
+Tracked by [#3](https://github.com/mattrcole/yaee/issues/3), with sub-issues #18 to #20.
 
 **Done** in version 0.11.0-alpha. The reviewer accepted the full-scale plate and crust images of seeds 1, 2, and 3 on 2026-11-11. The code is `internal/noise` and `internal/tectonics` (`Plates`, `Crust`), with `sphere.Mesh.PointAreas` and `sphere.Mesh.Distances`.
 
@@ -243,7 +243,7 @@ Measured at full scale (942,059 samples) on the development machine:
 
 ### 4. Motion and resampling
 
-Tracked by [#4](https://github.com/maloquacious/yaee/issues/4), with sub-issues #21 and #22.
+Tracked by [#4](https://github.com/mattrcole/yaee/issues/4), with sub-issues #21 and #22.
 
 **Done** in version 0.13.0-alpha. The code is `internal/tectonics`: `Motion`, `Advance`, `Velocity`, `Query`, `Resample`, and the `Simulation` stage.
 
@@ -280,7 +280,7 @@ Measured at full scale (942,059 samples, 250 My, 125 steps) on the development m
 
 ### 5. Oceanic crust
 
-Tracked by [#5](https://github.com/maloquacious/yaee/issues/5).
+Tracked by [#5](https://github.com/mattrcole/yaee/issues/5).
 
 **Done** in version 0.14.0-alpha. The code is `internal/tectonics/ocean.go` (`AgeOcean`, `RidgeProfile`, and the gap filling of `Resample`) and `render.OceanicAge`.
 
@@ -315,11 +315,11 @@ Measured at full scale (942,059 samples, 250 My, 125 steps, 42 resamplings) on t
 | Datafile | 126,236,629 bytes |
 | Runs with `GOMAXPROCS=1` and with the default | Identical datafile bytes |
 
-Seen in the age image of seed 1: bands parallel to the ridges, youngest on the ridge. Also the footprints recorded in [#6](https://github.com/maloquacious/yaee/issues/6), which come from the overlap placeholder, and rows of teeth along some plate boundaries, whose cause has not been traced; check both again after milestone 6.
+Seen in the age image of seed 1: bands parallel to the ridges, youngest on the ridge. Also the footprints recorded in [#6](https://github.com/mattrcole/yaee/issues/6), which come from the overlap placeholder, and rows of teeth along some plate boundaries, whose cause has not been traced; check both again after milestone 6.
 
 ### 6. Subduction
 
-Tracked by [#6](https://github.com/maloquacious/yaee/issues/6), with sub-issues #23 to #26.
+Tracked by [#6](https://github.com/mattrcole/yaee/issues/6), with sub-issues #23 to #26.
 
 Detecting convergence along plate boundaries. Choosing the subducting plate (§4.1). Distance from each sample to the subduction front. Uplift from the three transfer functions. Fold direction, orogeny age, and orogeny type. Slab pull. Continental erosion and sediment accretion in trenches (§4.5). Removing subducted crust at resampling. Images of orogeny.
 
@@ -368,7 +368,7 @@ For milestone 9: with the paper's constants the default world's land is far too 
 
 ### 7. Continental collision
 
-Tracked by [#7](https://github.com/maloquacious/yaee/issues/7), with sub-issues #27 and #28.
+Tracked by [#7](https://github.com/mattrcole/yaee/issues/7), with sub-issues #27 and #28.
 
 Terranes as connected regions of continental crust (§3). Detecting collision by interpenetration distance (§6; 300 km in the paper). Detaching a terrane from its plate and attaching it to the other (§4.2). The radius of influence, the elevation surge, and the new fold direction.
 
@@ -419,7 +419,7 @@ Seen in the images:
 
 ### 8. Rifting
 
-Tracked by [#8](https://github.com/maloquacious/yaee/issues/8).
+Tracked by [#8](https://github.com/mattrcole/yaee/issues/8).
 
 Rifting events drawn from the Poisson law (§4.4). Splitting a plate into two to four plates along warped Voronoi boundaries. Diverging motions for the fragments. Removing plates that have been entirely consumed.
 
@@ -431,7 +431,7 @@ Done when:
 - Larger continental plates rift more often than smaller ones.
 - A 250 My full-scale run neither collapses into one continent nor shatters into fragments, and the reviewer accepts the images.
 
-**Done** in version 0.18.0-alpha. The reviewer accepted the images on 2026-11-11, with the too-high land below left for milestone 9 and the thin seas for [#32](https://github.com/maloquacious/yaee/issues/32). The code is `internal/tectonics/rift.go` (`DrawRifts`, `Rift`, `RemoveEmptyPlates`, `Subduction.Renumber`) and the resampling rule of `simulate`.
+**Done** in version 0.18.0-alpha. The reviewer accepted the images on 2026-11-11, with the too-high land below left for milestone 9 and the thin seas for [#32](https://github.com/mattrcole/yaee/issues/32). The code is `internal/tectonics/rift.go` (`DrawRifts`, `Rift`, `RemoveEmptyPlates`, `Subduction.Renumber`) and the resampling rule of `simulate`.
 
 What was built, where the paper and the plan left a choice:
 
@@ -464,22 +464,22 @@ Seen in the images:
 - Land is in several continents instead of one mass, and the number of plates holds.
 - For milestone 9: the land is higher again. Fragments set off at up to v_0 and run into their neighbours, so a run has two to three times the collisions, and each raises its suture toward z_c. The median continental elevation of seed 1 went from 4.8 km to 7.4 km.
 - For milestone 9: oceanic crust above sea level went from 0.9% to 3 to 6% of the samples, along subduction fronts.
-- Thin seas one or two samples wide run through some continents. The one traced (seed 2) lies inside a single plate: a rift that opened a narrow sea, after which the two fragments collided and joined with the sea still between them. A collision moves the terranes and what they enclose; it does not close the ocean between them. To be investigated after milestone 9: [#32](https://github.com/maloquacious/yaee/issues/32).
+- Thin seas one or two samples wide run through some continents. The one traced (seed 2) lies inside a single plate: a rift that opened a narrow sea, after which the two fragments collided and joined with the sea still between them. A collision moves the terranes and what they enclose; it does not close the ocean between them. To be investigated after milestone 9: [#32](https://github.com/mattrcole/yaee/issues/32).
 - At `RiftingRate` 0.006 and above the land breaks into many small pieces and the number of plates grows through the run (51 to 62 at 250 My for seeds 1 to 3).
 
 ### 9. An Earth-like default
 
-Tracked by [#9](https://github.com/maloquacious/yaee/issues/9), with sub-issues #29 to #31.
+Tracked by [#9](https://github.com/mattrcole/yaee/issues/9), with sub-issues #29 to #31.
 
-**Done** in version 0.20.0-alpha. The reviewer accepted the full-scale images of seeds 1 to 5 on 2026-11-11; the thin seas through continents were the only distraction, and are [#32](https://github.com/maloquacious/yaee/issues/32). The code is `tectonics.AgeOcean`, `tectonics.ElevationNoise`, the defaults in `config.go`, and `internal/stats`.
+**Done** in version 0.20.0-alpha. The reviewer accepted the full-scale images of seeds 1 to 5 on 2026-11-11; the thin seas through continents were the only distraction, and are [#32](https://github.com/mattrcole/yaee/issues/32). The code is `tectonics.AgeOcean`, `tectonics.ElevationNoise`, the defaults in `config.go`, and `internal/stats`.
 
 Low-frequency noise (§4.5). Tuning `DefaultConfig` so that a default run looks like an Earth-like world. Profiling and speeding up the full-scale run. A summary command that reports statistics for a datafile.
 
 The decision on relief was settled on 2026-11-11: see Decisions.
 
-9.3 ([#31](https://github.com/maloquacious/yaee/issues/31)) is **done** in version 0.19.0-alpha: `yaee stats -in file` prints measurements of a datafile as JSON, and `yaee help stats` gives every member with its unit. The code is `internal/stats`. Beyond the issue's list it reports land that is oceanic crust, elevation by crust type with quantiles, continents and landmasses (connected regions whatever their plates), and the share of each orogeny type; tuning needs them. Fractions are of the sphere's area, not of the sample count.
+9.3 ([#31](https://github.com/mattrcole/yaee/issues/31)) is **done** in version 0.19.0-alpha: `yaee stats -in file` prints measurements of a datafile as JSON, and `yaee help stats` gives every member with its unit. The code is `internal/stats`. Beyond the issue's list it reports land that is oceanic crust, elevation by crust type with quantiles, continents and landmasses (connected regions whatever their plates), and the share of each orogeny type; tuning needs them. Fractions are of the sphere's area, not of the sample count.
 
-9.1 ([#29](https://github.com/maloquacious/yaee/issues/29)) is **done** in version 0.20.0-alpha. The paper's constants gave a world whose continental crust had a median elevation of 7.4 km and whose ocean floor had a median of −1.4 km. What changed:
+9.1 ([#29](https://github.com/mattrcole/yaee/issues/29)) is **done** in version 0.20.0-alpha. The paper's constants gave a world whose continental crust had a median elevation of 7.4 km and whose ocean floor had a median of −1.4 km. What changed:
 
 - **Oceanic dampening sinks crust toward `AbyssalElevation`, not `TrenchElevation`** (a departure from §4.5, documented on `tectonics.AgeOcean`). Only a trench is below the abyssal plain. The initial ocean is 3 × |z_a| / ε_o old (105.9 My by default), which only sets which plate subducts.
 - **Six defaults differ from the paper's Table 3**: `RidgeElevation` −2.5 (paper −1), `OceanicDampening` 0.17 (0.04), `SubductionDistance` 600 (1800), `ContinentalErosion` 0.1 (0.03), `CollisionDistance` 1000 (4200), `CollisionCoefficient` 5e-7 (1.3e-5). Each field's doc comment gives the reason. The formulas of §4.1, §4.2, and the erosion of §4.5 are unchanged.
@@ -505,7 +505,7 @@ For comparison, Earth's land is 0.29 of its surface, with a median elevation nea
 The histogram of elevation has two peaks, the ocean floor from −6 to −4 km and the land from 0 to 0.5 km, with nearly nothing from −2 to −0.5 km.
 `TestDefaultIsEarthLike` checks wider ranges at 100 km per sample for the same five seeds; it is skipped under `-short`.
 
-9.2 ([#30](https://github.com/maloquacious/yaee/issues/30)) is **done**: the tuned default run takes 36 s and 807 MB of peak resident memory on the development machine, within the budget, so nothing was changed for speed. Per step: moving the plates and finding who overrides whom 50 ms, subduction fronts 41 ms, everything else 12 ms. Per resampling (71 in the run): resampling 145 ms, rebuilding the subduction state 123 ms, collisions 28 ms. `yaee generate` has `-cpuprofile` and `-memprofile`.
+9.2 ([#30](https://github.com/mattrcole/yaee/issues/30)) is **done**: the tuned default run takes 36 s and 807 MB of peak resident memory on the development machine, within the budget, so nothing was changed for speed. Per step: moving the plates and finding who overrides whom 50 ms, subduction fronts 41 ms, everything else 12 ms. Per resampling (71 in the run): resampling 145 ms, rebuilding the subduction state 123 ms, collisions 28 ms. `yaee generate` has `-cpuprofile` and `-memprofile`.
 
 Done when:
 
@@ -517,7 +517,7 @@ Done when:
 
 ### 10. Release
 
-Tracked by [#10](https://github.com/maloquacious/yaee/issues/10).
+Tracked by [#10](https://github.com/mattrcole/yaee/issues/10).
 
 **Done** in version 1.0.0, tagged `v1.0.0`. The user confirmed the API as stable on 2026-11-11. A fresh agent given only `docs/datafile.md` and a generated file wrote a reader in Python whose output matched the Go reader's byte for byte; what it had to guess was fixed in the specification in version 0.21.1-alpha.
 
@@ -533,9 +533,9 @@ Done when:
 
 ### 11. Rock type
 
-Tracked by [#33](https://github.com/maloquacious/yaee/issues/33).
+Tracked by [#33](https://github.com/mattrcole/yaee/issues/33).
 
-A stage after `tectonics.ElevationNoise` gives every sample a rock type, written as a new attribute `rock_type`. The client is Hāmwold, which places ore by rock type; which ores exist is the client's business, not the generator's.
+A stage after `tectonics.ElevationNoise` gives every sample a rock type, written as a new attribute `rock_type`. Downstream feature and simulation layers use rock type as a cue; which ores exist is not the generator's business.
 
 The stage reads only what the tectonic stages already write: `crust_type`, `orogeny_type`, `orogeny_age`, `uplift`, `oceanic_age`, and, if needed, a distance to a plate boundary or subduction front found by a multi-source breadth-first pass over sample neighbours (O(n)). It adds no plate velocities or boundary stress to the datafile.
 
@@ -549,7 +549,7 @@ The starting classification, to be tuned:
 | Continental | 0, none | sedimentary |
 
 A seeded noise field, with its size in km, roughens the edges between classes and puts patches of each class inside the others, so that `rock_type` is not a copy of `orogeny_type`.
-For comparison, ProcGenesis WorldGen measured 42% metamorphic, 37% igneous, and 21% sedimentary on land (`~/Software/maloquacious/grift/ALGORITHMS.md` §7.2). It is a reference for the look, not a target, and it is not ported: do not port its §7.1 boundary classification, and do not copy code from that repository's `upstream/` directory, which has no licence grant.
+For comparison, ProcGenesis WorldGen measured 42% metamorphic, 37% igneous, and 21% sedimentary on land (§7.2 of its algorithms notes). It is a reference for the look, not a target, and it is not ported: do not port its §7.1 boundary classification, and do not copy code from that repository's `upstream/` directory, which has no licence grant.
 
 Done when:
 
@@ -586,7 +586,11 @@ A default run takes 36 to 45 s, as before. Every attribute of library version 1.
 
 ## After this plan
 
-Not planned in detail. Each needs its own plan when its turn comes.
+The generator's remaining item is relief; the rest of the project is in the other modules and the product vision.
 
 - **Relief.** The paper's §5 amplification is on hold; see Decisions. Do not start it without being asked.
-- **Erosion.** Its own module and plan: [erosion/PLAN.md](erosion/PLAN.md).
+- **Erosion and hydrology.** [erosion/PLAN.md](erosion/PLAN.md).
+- **Feature engine.** [feature-engine/PLAN.md](feature-engine/PLAN.md).
+- **Climate and weather.** [weather/README.md](weather/README.md); `erosion -climate` is the analytic fallback.
+- **Viewer.** [planet-viewer/PLAN.md](planet-viewer/PLAN.md).
+- **History and society.** The planned `simulation/` module; the direction is in [docs/vision.md](docs/vision.md).

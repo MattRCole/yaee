@@ -1,6 +1,6 @@
 // Hypsometric height ramp, in km above sea level.
 //
-// The shader ramp is the one the world-sim viewer used, kept exactly:
+// The shader ramp, kept exactly:
 //   ocean  below 0 km: from deep navy at -6 km to a sea-level blue at 0 km
 //   coast  0 km:       green
 //   lowland 0.8 km:    olive

@@ -54,7 +54,7 @@ as in the oracle contract. It is never derived from surface elevation.
 | Type | Formed by | Examples | Owner |
 |------|-----------|----------|-------|
 | Primary | Magmatism, hydrothermal circulation, sedimentation, diagenesis, metamorphism | Porphyry, epithermal vein, VMS, SEDEX, magmatic sulphide, chromite, skarn, banded iron, phosphorite, evaporite | feature-engine |
-| Secondary | Weathering, erosion, transport, groundwater, exposure | Laterite/bauxite, placer, supergene enrichment | Downstream: world-sim |
+| Secondary | Weathering, erosion, transport, groundwater, exposure | Laterite/bauxite, placer, supergene enrichment | Downstream: simulation |
 
 Secondary systems are marked **downstream** below. They inherit a parent
 deposit or source rock and add climate, groundwater, erosion, and transport
@@ -194,7 +194,7 @@ These share a sedimentary host but differ in source, setting, and trap. Treat th
 - **Structural controls.** Plateau surfaces, gentle slopes, the water table, and an unconformity or weathering front. Not faults in the primary sense.
 - **Depth range.** A profile 0–30 m thick; bauxite 2–10 m; nickel laterite 10–50 m.
 - **Rough size, grade, geometry.** Bauxite 10–1,000 Mt at 40–60% Al₂O₃, as blankets; nickel laterite 1–3% Ni over large areas.
-- **Engine reading.** A craton proxy, low relief, and an aluminosilicate host are the pre-climate part. It needs humidity, temperature, groundwater, and time, then exposure by erosion, all from world-sim. feature-engine can only mark it downstream and report the parent context.
+- **Engine reading.** A craton proxy, low relief, and an aluminosilicate host are the pre-climate part. It needs humidity, temperature, groundwater, and time, then exposure by erosion, all from the climate, erosion, and simulation stages. feature-engine can only mark it downstream and report the parent context.
 
 ### 2.9 Placer (downstream)
 
@@ -205,7 +205,7 @@ These share a sedimentary host but differ in source, setting, and trap. Treat th
 - **Structural controls.** Channel lags, point bars, terraces, strandlines, bedrock traps, and unconformities; hydraulic sorting is the trap.
 - **Depth range.** 0–50 m, with some buried "deep leads".
 - **Rough size, grade, geometry.** Highly variable: channel and beach lenses, grades in g/m³ or carats/m³. Typical associations (descriptive): Au, Sn, diamond, rutile, zircon, monazite.
-- **Engine reading.** Coast distance, low relief, a sedimentary host, and a source-rock context are the pre-erosion part. It needs erosion, transport, and hydraulic sorting, and feature-engine has no rivers: world-sim does.
+- **Engine reading.** Coast distance, low relief, a sedimentary host, and a source-rock context are the pre-erosion part. It needs erosion, transport, and hydraulic sorting, and feature-engine has no rivers: the erosion module does.
 
 ### 2.10 Supergene enrichment (downstream)
 
@@ -302,7 +302,7 @@ These are generic ways to build an ore-potential layer, not a stack to copy.
 
 **Parameters.** Climate factor 0–1; water-table depth; transport distance; erosion age.
 
-**Cost and LOD.** O(1) per query once the downstream fields exist, but those fields belong to world-sim (ExoPlaSim, Landlab), not feature-engine.
+**Cost and LOD.** O(1) per query once the downstream fields exist, but those fields belong to the weather and erosion modules (PlaSiC, with Landlab as a reference), not feature-engine.
 
 **Links.** [Supergene (geology)](https://en.wikipedia.org/wiki/Supergene_(geology)); [Gossan](https://en.wikipedia.org/wiki/Gossan); [Placer deposit](https://en.wikipedia.org/wiki/Placer_deposit); [Laterite](https://en.wikipedia.org/wiki/Laterite).
 
@@ -333,9 +333,9 @@ These are generic ways to build an ore-potential layer, not a stack to copy.
 
 | Need | What it unlocks | Owner | What feature-engine may still do |
 |------|-----------------|-------|----------------------------------|
-| Climate: temperature, precipitation, wind, seasonality | Evaporite (aridity), laterite (humidity), phosphorite (upwelling), placer (runoff), supergene (rainfall) | world-sim (ExoPlaSim) | Report the pre-climate favourability and mark `needs_climate`; do not fake a climate. |
-| Groundwater: recharge, water table, oxidation | Supergene enrichment, gossan, cave-related oxidation | world-sim | Report the parent class and fracture context only. |
-| Erosion, transport, exposure | Placer, laterite exposure, supergene exposure, BIF enrichment | world-sim (Landlab) | Report the parent and source context only. |
+| Climate: temperature, precipitation, wind, seasonality | Evaporite (aridity), laterite (humidity), phosphorite (upwelling), placer (runoff), supergene (rainfall) | weather/ (PlaSiC) | Report the pre-climate favourability and mark `needs_climate`; do not fake a climate. |
+| Groundwater: recharge, water table, oxidation | Supergene enrichment, gossan, cave-related oxidation | simulation | Report the parent class and fracture context only. |
+| Erosion, transport, exposure | Placer, laterite exposure, supergene exposure, BIF enrichment | erosion/ (stream power; Landlab-informed) | Report the parent and source context only. |
 | Human decision | Commodity mapping, thresholds, deposit names, economy, resource policy | client or DM | Nothing: keep classes commodity-neutral and let the client decide. |
 
 A pre-erosion engine can honestly say: "this point is in an arc at mid-depth with an igneous surface host and a fault nearby, so a magmatic-hydrothermal system is plausible." It cannot say "there is copper here", and it should not say "there is a mine here".
@@ -413,7 +413,7 @@ Classes are deposit systems, not commodities: `porphyry` may feed several commod
 | Evidence | Meaning and use |
 |----------|-----------------|
 | `depth_band=shallow`, `depth_band=mid`, `depth_band=deep` | Which depth envelope the record was evaluated in; documented in km. |
-| `downstream` | The class is secondary and belongs to world-sim's climate/erosion/groundwater stage. |
+| `downstream` | The class is secondary and belongs to the weather, erosion, and simulation stages. |
 | `weathering` | Residual or supergene process. |
 | `groundwater` | The class depends on a water table or descending meteoric water. |
 | `needs_climate` | A climate term is missing and would change the potential. |
@@ -436,7 +436,7 @@ Three rules make the vocabulary usable:
 - **Depth is queried, not measured from the surface.** Do not compute depth from elevation, and do not assume the surface is the paleosurface. A deposit formed at 3 km can be exposed today or buried deeper.
 - **A fault is plumbing, not ore.** Fault proximity raises the chance of a pathway; it says nothing about fluids, metals, or a trap. Never make a fault the only evidence.
 - **Do not double-count one system.** A porphyry, its skarn, and its epithermal veins can be one telescoped magmatic-hydrothermal system. Report one class with overprint evidence, or document explicitly that they are depth-separated expressions, rather than three independent deposits.
-- **Downstream is a different owner.** Laterite, placer, and supergene depend on climate, groundwater, erosion, and transport. feature-engine must mark them downstream and stop; world-sim refines them after climate and erosion.
+- **Downstream is a different owner.** Laterite, placer, and supergene depend on climate, groundwater, erosion, and transport. feature-engine must mark them downstream and stop; the simulation module refines them after climate and erosion.
 - **Do not dress a proxy as a fact.** Say `craton_proxy`, `arc_proximity`, `basin_context`, not `craton`, `arc`, `basin`. yaee has no craton, arc, or basin record.
 - **One-step records have no history.** `SFRN` and `COLL` are snapshots with interval-local IDs; do not animate one record across steps or treat it as an episode.
 - **Band-limit the footprint.** A porphyry or VMS footprint is 1–10 km, below the 25 km base spacing. The potential is a regional envelope; a region query at 25 km cannot resolve individual deposits, and should not report one region per conceptual deposit.

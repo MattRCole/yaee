@@ -1,5 +1,5 @@
 // Small 3D vector and column-major 4x4 matrix helpers, laid out as WebGL
-// expects them (the same conventions as the world-sim planet viewer).
+// expects them.
 
 export const radians = degrees => degrees * Math.PI / 180;
 export const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -95,7 +95,7 @@ export function lookAt(eye, target, up) {
 }
 
 // Invert a column-major 4x4 matrix by Gauss-Jordan elimination, or null when
-// it is singular. The same routine as the world-sim viewer's.
+// it is singular.
 export function invertMatrix4(matrix) {
   const rows = Array.from({ length: 4 }, (_, r) => [
     matrix[r], matrix[4 + r], matrix[8 + r], matrix[12 + r],
