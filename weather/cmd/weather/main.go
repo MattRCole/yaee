@@ -71,6 +71,7 @@ func runSurface(args []string) int {
 	out := fs.String("out", "", "PlaSiC --data-dir root (required); files go under <out>/<resolution>/")
 	res := fs.String("resolution", "T21", "PlaSiC resolution: T21, T31, T42, T85, or T170")
 	heightAttr := fs.String("height-attribute", "eroded_elevation", "float64 per-sample elevation attribute in km")
+	seedMonthly := fs.String("seed-monthly", "", "PlaSiC monthly output directory whose final year seeds surface_temperature and sea_ice_cover")
 	neighbours := fs.Int("neighbours", 256, "nearest yaee samples averaged per Gaussian grid cell")
 	sigmaKm := fs.Float64("sigma-km", 180, "Gaussian smoothing scale in km")
 	if err := fs.Parse(args); err != nil {
@@ -103,14 +104,16 @@ func runSurface(args []string) int {
 		Neighbours:      *neighbours,
 		SigmaKm:         *sigmaKm,
 		SourceSHA256:    srcHash,
+		SeedMonthlyDir:  *seedMonthly,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	fmt.Printf("surface written: resolution=%s nlat=%d nlon=%d dir=%s source_land_fraction=%.9f grid_land_mean=%.9f grid_land_cells=%d max_orography_km=%.6f source_sha256=%s\n",
+	fmt.Printf("surface written: resolution=%s nlat=%d nlon=%d dir=%s source_land_fraction=%.9f grid_land_mean=%.9f grid_land_cells=%d max_orography_km=%.6f seeded_from=%q source_sha256=%s\n",
 		sum.Resolution.Name, sum.Resolution.NLAT, sum.Resolution.NLON, sum.OutputDir,
-		sum.SourceLandFraction, sum.GridLandMean, sum.GridLandCells, sum.MaxOrographyKm, sum.SourceSHA256)
+		sum.SourceLandFraction, sum.GridLandMean, sum.GridLandCells, sum.MaxOrographyKm,
+		sum.SeededFrom, sum.SourceSHA256)
 	return 0
 }
 
@@ -177,14 +180,16 @@ type manifest struct {
 	Input           string   `json:"input"`
 	MonthlyDir      string   `json:"monthly_dir"`
 	Output          string   `json:"output"`
+	LandAttribute   string   `json:"land_attribute"`
 	AddedAttributes []string `json:"added_attributes"`
 }
 
 func runAttach(args []string) int {
 	fs := flag.NewFlagSet("weather attach", flag.ContinueOnError)
-	in := fs.String("in", "", "input eroded yaee datafile (required)")
+	in := fs.String("in", "", "input yaee datafile (required)")
 	monthlyDir := fs.String("monthly", "", "PlaSiC monthly NetCDF output directory (required)")
 	out := fs.String("out", "", "output yaee datafile with climate attributes (required)")
+	landAttr := fs.String("land-attribute", "eroded_elevation", "float64 per-sample elevation attribute in km whose values > 0 define land for runoff normalization")
 	manifestPath := fs.String("manifest", "", "optional JSON manifest of what was attached")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -204,7 +209,7 @@ func runAttach(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	added, err := weather.AttachClimate(w, *monthlyDir)
+	added, err := weather.AttachClimateWithOptions(w, *monthlyDir, weather.AttachOptions{LandAttribute: *landAttr})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -228,7 +233,7 @@ func runAttach(args []string) int {
 		return 1
 	}
 	if *manifestPath != "" {
-		b, _ := json.MarshalIndent(manifest{Input: *in, MonthlyDir: *monthlyDir, Output: *out, AddedAttributes: added}, "", "  ")
+		b, _ := json.MarshalIndent(manifest{Input: *in, MonthlyDir: *monthlyDir, Output: *out, LandAttribute: *landAttr, AddedAttributes: added}, "", "  ")
 		b = append(b, '\n')
 		if err := os.WriteFile(*manifestPath, b, 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)

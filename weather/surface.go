@@ -100,6 +100,12 @@ type SurfaceOptions struct {
 	// SourceSHA256 is written to each file's source_sha256 global attribute.
 	// If empty, a hash of the input positions and elevation is used.
 	SourceSHA256 string
+	// SeedMonthlyDir, when non-empty, is a PlaSiC monthly NetCDF output
+	// directory (for example a slab-ocean pre-run). Its final 12 monthly
+	// records seed surface_temperature (tos over ocean, tas over land) and
+	// sea_ice_cover (siconc), regridded to the target resolution. Empty uses
+	// the synthetic zonal temperature and zero sea ice.
+	SeedMonthlyDir string
 }
 
 // SurfaceSummary reports what WriteSurface produced.
@@ -111,17 +117,21 @@ type SurfaceSummary struct {
 	GridLandCells      int
 	MaxOrographyKm     float64
 	SourceSHA256       string
+	SeededFrom         string
 }
 
 // WriteSurface writes the eight NetCDF cold-start surface files PlaSiC reads
 // from <--data-dir>/<T21|T42|...>/Nsomething_surf_<field>.nc.
 //
 // Orography is max(elevation, 0) in km converted to geopotential
-// (m² s⁻² = elevation_m * 9.80665). Land is elevation > 0. The remaining
-// fields are the documented initial guesses used for the first yaee weather
-// artifact: zonal surface temperature 300 - 45*sin²(lat) K, zero sea ice and
-// glacier fraction, roughness 0.2 m, background albedo 0.2, and soil water
-// capacity 0.25 m.
+// (m² s⁻² = elevation_m * 9.80665). Land is elevation > 0. Without
+// SeedMonthlyDir the remaining fields are the documented initial guesses used
+// for the first yaee weather artifact: zonal surface temperature
+// 300 - 45*sin²(lat) K, zero sea ice and glacier fraction, roughness 0.2 m,
+// background albedo 0.2, and soil water capacity 0.25 m. With SeedMonthlyDir,
+// the final 12 monthly records of that PlaSiC output seed surface_temperature
+// (tos over ocean, tas over land) and sea_ice_cover (siconc), regridded to the
+// target grid.
 func WriteSurface(w *yaee.World, opts SurfaceOptions) (*SurfaceSummary, error) {
 	if w == nil {
 		return nil, fmt.Errorf("weather: nil world")
@@ -321,13 +331,23 @@ func WriteSurface(w *yaee.World, opts SurfaceOptions) (*SurfaceSummary, error) {
 			T[i*len(lon)+j] = val
 		}
 	}
+	surfaceTemp, surfaceTempMonths := T, 1
+	seaIce, seaIceMonths := make([]float64, len(T)), 1
+	seededFrom := ""
+	if opts.SeedMonthlyDir != "" {
+		seededTemp, seededIce, err := seedSurfaceFromMonthly(opts.SeedMonthlyDir, gridPos)
+		if err != nil {
+			return nil, err
+		}
+		surfaceTemp = seededTemp
+		seaIce = seededIce
+		surfaceTempMonths = 12
+		seaIceMonths = 12
+		seededFrom = opts.SeedMonthlyDir
+	}
 	orog := make([]float64, len(orogGrid))
 	for i, v := range orogGrid {
 		orog[i] = v * 1000.0 * 9.80665
-	}
-	zeros := make([]float64, len(orogGrid))
-	for i := range zeros {
-		zeros[i] = 0
 	}
 	roughness := make([]float64, len(orogGrid))
 	albedo := make([]float64, len(orogGrid))
@@ -341,20 +361,21 @@ func WriteSurface(w *yaee.World, opts SurfaceOptions) (*SurfaceSummary, error) {
 	files := []struct {
 		field    string
 		longName string
+		months   int
 		data     []float64
 	}{
-		{"orography", "surface geopotential orography", orog},
-		{"land_sea_mask", "land sea mask fraction", landGrid},
-		{"surface_temperature", "surface temperature", T},
-		{"sea_ice_cover", "sea ice cover", zeros},
-		{"roughness_length", "surface roughness length", roughness},
-		{"background_albedo", "background albedo", albedo},
-		{"glacier_fraction", "glacier fraction", zeros},
-		{"soil_water_capacity", "soil water capacity", soil},
+		{"orography", "surface geopotential orography", 1, orog},
+		{"land_sea_mask", "land sea mask fraction", 1, landGrid},
+		{"surface_temperature", "surface temperature", surfaceTempMonths, surfaceTemp},
+		{"sea_ice_cover", "sea ice cover", seaIceMonths, seaIce},
+		{"roughness_length", "surface roughness length", 1, roughness},
+		{"background_albedo", "background albedo", 1, albedo},
+		{"glacier_fraction", "glacier fraction", 1, make([]float64, len(orogGrid))},
+		{"soil_water_capacity", "soil water capacity", 1, soil},
 	}
 	for _, f := range files {
 		path := filepath.Join(outDir, fmt.Sprintf("N%03d_surf_%s.nc", res.NLAT, f.field))
-		if err := writeSurfaceFile(path, f.field, f.longName, res, lat, lon, f.data, sourceHash, opts.SigmaKm, opts.Neighbours); err != nil {
+		if err := writeSurfaceFile(path, f.field, f.longName, res, lat, lon, f.months, f.data, sourceHash, opts.SigmaKm, opts.Neighbours); err != nil {
 			return nil, err
 		}
 	}
@@ -366,7 +387,73 @@ func WriteSurface(w *yaee.World, opts SurfaceOptions) (*SurfaceSummary, error) {
 		GridLandCells:      gridLandCells,
 		MaxOrographyKm:     maxOrog,
 		SourceSHA256:       sourceHash,
+		SeededFrom:         seededFrom,
 	}, nil
+}
+
+// seedSurfaceFromMonthly reads the final year of a PlaSiC monthly output
+// directory and regrids it to targetPos: tos over ocean and tas over land
+// become surface_temperature, siconc becomes sea_ice_cover. Both outputs are
+// month-major with 12 records.
+func seedSurfaceFromMonthly(monthlyDir string, targetPos [][3]float64) ([]float64, []float64, error) {
+	tasFile, err := ncOpen(filepath.Join(monthlyDir, "tas.nc"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("weather: seed: %w", err)
+	}
+	lat, _, err := tasFile.readVarDouble("lat")
+	if err != nil {
+		tasFile.close()
+		return nil, nil, fmt.Errorf("weather: seed: read lat: %w", err)
+	}
+	lon, _, err := tasFile.readVarDouble("lon")
+	if err != nil {
+		tasFile.close()
+		return nil, nil, fmt.Errorf("weather: seed: read lon: %w", err)
+	}
+	tasFile.close()
+	if len(lat) < 2 || len(lon) < 2 {
+		return nil, nil, fmt.Errorf("weather: seed: invalid grid %dx%d", len(lat), len(lon))
+	}
+	slabs := make(map[string][]float64)
+	for _, name := range []string{"tas", "tos", "siconc"} {
+		slab, err := readPlaSiCMonthly(monthlyDir, name, len(lat), len(lon), false)
+		if err != nil {
+			return nil, nil, err
+		}
+		slabs[name] = slab
+	}
+	bil := makeBilinearWeights(targetPos, lat, lon)
+	n := len(targetPos)
+	temp := make([]float64, 12*n)
+	ice := make([]float64, 12*n)
+	tasBuf := make([]float64, n)
+	tosBuf := make([]float64, n)
+	iceBuf := make([]float64, n)
+	for m := 0; m < 12; m++ {
+		bil.sample(slabs["tas"], m, tasBuf)
+		bil.sample(slabs["tos"], m, tosBuf)
+		bil.sample(slabs["siconc"], m, iceBuf)
+		for s := 0; s < n; s++ {
+			t := tosBuf[s]
+			if math.IsNaN(t) || math.IsInf(t, 0) {
+				t = tasBuf[s]
+			}
+			if math.IsNaN(t) || math.IsInf(t, 0) {
+				z := targetPos[s][2]
+				t = 300.0 - 45.0*z*z
+			}
+			temp[m*n+s] = t
+			c := iceBuf[s]
+			if math.IsNaN(c) || math.IsInf(c, 0) || c < 0 {
+				c = 0
+			}
+			if c > 1 {
+				c = 1
+			}
+			ice[m*n+s] = c
+		}
+	}
+	return temp, ice, nil
 }
 
 func hashWorldData(pos [][3]float64, values []float64) string {
@@ -385,7 +472,13 @@ func hashWorldData(pos [][3]float64, values []float64) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
-func writeSurfaceFile(path, fieldName, longName string, res Resolution, lat, lon, data []float64, sourceSHA256 string, sigmaKm float64, neighbours int) error {
+func writeSurfaceFile(path, fieldName, longName string, res Resolution, lat, lon []float64, months int, data []float64, sourceSHA256 string, sigmaKm float64, neighbours int) error {
+	if months < 1 {
+		return fmt.Errorf("weather: %s: months must be positive, got %d", fieldName, months)
+	}
+	if len(data) != months*len(lat)*len(lon) {
+		return fmt.Errorf("weather: %s: %d values, want %d months * %d x %d", fieldName, len(data), months, len(lat), len(lon))
+	}
 	f, err := ncCreate(path)
 	if err != nil {
 		return fmt.Errorf("weather: %w", err)
@@ -406,13 +499,13 @@ func writeSurfaceFile(path, fieldName, longName string, res Resolution, lat, lon
 	if err := f.putGlobalInt("longitude_count", res.NLON); err != nil {
 		return err
 	}
-	if err := f.putGlobalInt("source_record_count", 1); err != nil {
+	if err := f.putGlobalInt("source_record_count", months); err != nil {
 		return err
 	}
 	if err := f.putGlobalText("source_sha256", sourceSHA256); err != nil {
 		return err
 	}
-	if err := f.putGlobalText("source_format", fmt.Sprintf("yaee surface generated by yaee/weather: %d nearest samples, Gaussian sigma %g km; orography = max(eroded_elevation_km,0)*1000*9.80665", neighbours, sigmaKm)); err != nil {
+	if err := f.putGlobalText("source_format", fmt.Sprintf("yaee surface generated by yaee/weather: %d nearest samples, Gaussian sigma %g km; orography = max(height_km,0)*1000*9.80665", neighbours, sigmaKm)); err != nil {
 		return err
 	}
 	if err := f.putGlobalText("source_numeric_storage", "IEEE-754 float64"); err != nil {
@@ -427,7 +520,7 @@ func writeSurfaceFile(path, fieldName, longName string, res Resolution, lat, lon
 	if err := f.putGlobalInt("surface_format_version", 2); err != nil {
 		return err
 	}
-	timeDim, err := f.defDim("time", 1)
+	timeDim, err := f.defDim("time", months)
 	if err != nil {
 		return err
 	}
@@ -494,7 +587,11 @@ func writeSurfaceFile(path, fieldName, longName string, res Resolution, lat, lon
 	if err := f.putVarText(surfVar, "field_name", fieldName); err != nil {
 		return err
 	}
-	if err := f.putVarInt(timeVar, []int32{0}); err != nil {
+	timeValues := make([]int32, months)
+	for i := range timeValues {
+		timeValues[i] = int32(i)
+	}
+	if err := f.putVarInt(timeVar, timeValues); err != nil {
 		return err
 	}
 	if err := f.putVarDouble(latVar, lat); err != nil {

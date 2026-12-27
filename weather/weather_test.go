@@ -39,10 +39,14 @@ func makeTestWorld() *yaee.World {
 		{0, 0, -1},
 	}
 	elev := []float64{0.5, -1.0, 2.0, -2.0, 1.5, -0.5}
+	baseElev := []float64{-0.5, 1.0, -1.0, 2.0, -2.0, 0.3}
 	return &yaee.World{
-		Config:     yaee.DefaultConfig(),
-		Positions:  pos,
-		Attributes: []yaee.Attribute{{Name: "eroded_elevation", Unit: "km", Type: yaee.Float64, Components: 1, Float64s: elev}},
+		Config:    yaee.DefaultConfig(),
+		Positions: pos,
+		Attributes: []yaee.Attribute{
+			{Name: "eroded_elevation", Unit: "km", Type: yaee.Float64, Components: 1, Float64s: elev},
+			{Name: "elevation", Unit: "km", Type: yaee.Float64, Components: 1, Float64s: baseElev},
+		},
 	}
 }
 
@@ -145,6 +149,10 @@ func writeTestMonthly(t *testing.T, dir string) {
 						switch name {
 						case "tas":
 							vals[idx] = 270.0 + 5.0*float64(i) + 0.1*float64(m)
+						case "tos":
+							vals[idx] = 280.0 + 4.0*float64(i) + 0.1*float64(m)
+						case "siconc":
+							vals[idx] = 0.1*float64(i) + 0.01*float64(m)
 						case "pr":
 							vals[idx] = 1e-5*(1.0+0.5*float64(i)) + 1e-7*float64(m)
 						default:
@@ -183,6 +191,85 @@ func writeTestMonthly(t *testing.T, dir string) {
 	}
 	for _, name := range threeDLowVariables {
 		write(name, true, false)
+	}
+}
+
+func TestWriteSurfaceSeededFromMonthly(t *testing.T) {
+	dir := t.TempDir()
+	monthlyDir := filepath.Join(dir, "monthly")
+	writeTestMonthly(t, monthlyDir)
+	w := makeTestWorld()
+	sum, err := WriteSurface(w, SurfaceOptions{
+		OutputDir:      filepath.Join(dir, "surface"),
+		Resolution:     "T21",
+		Neighbours:     3,
+		SigmaKm:        500,
+		SeedMonthlyDir: monthlyDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.SeededFrom != monthlyDir {
+		t.Errorf("SeededFrom = %q, want %q", sum.SeededFrom, monthlyDir)
+	}
+	for _, field := range []string{"surface_temperature", "sea_ice_cover"} {
+		path := filepath.Join(dir, "surface", "T21", "N032_surf_"+field+".nc")
+		f, err := ncOpen(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vals, dims, err := f.readVarDouble("surface")
+		f.close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(dims) != 3 || dims[0] != 12 || dims[1] != 32 || dims[2] != 64 {
+			t.Errorf("%s dims = %v, want [12 32 64]", field, dims)
+		}
+		minV, maxV := math.Inf(1), math.Inf(-1)
+		for _, v := range vals {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				t.Errorf("%s has non-finite value", field)
+				break
+			}
+			if v < minV {
+				minV = v
+			}
+			if v > maxV {
+				maxV = v
+			}
+		}
+		if field == "surface_temperature" && (minV < 270 || maxV > 300) {
+			t.Errorf("seeded surface_temperature range %g .. %g K", minV, maxV)
+		}
+		if field == "sea_ice_cover" && (minV < 0 || maxV > 1) {
+			t.Errorf("seeded sea_ice_cover range %g .. %g, want 0..1", minV, maxV)
+		}
+	}
+}
+
+func TestAttachClimateWithLandAttribute(t *testing.T) {
+	dir := t.TempDir()
+	monthlyDir := filepath.Join(dir, "monthly")
+	writeTestMonthly(t, monthlyDir)
+	w := makeTestWorld()
+	if _, err := AttachClimateWithOptions(w, monthlyDir, AttachOptions{LandAttribute: "elevation"}); err != nil {
+		t.Fatal(err)
+	}
+	runoff := w.Attribute("runoff")
+	elev := w.Attribute("elevation")
+	sum, count := 0.0, 0
+	for i, v := range elev.Float64s {
+		if v > 0 {
+			sum += runoff.Float64s[i]
+			count++
+		}
+	}
+	if count == 0 || math.Abs(sum/float64(count)-1.0) > 1e-12 {
+		t.Errorf("elevation land runoff mean = %g, want 1", sum/float64(count))
+	}
+	if _, err := AttachClimateWithOptions(w, monthlyDir, AttachOptions{LandAttribute: "missing"}); err == nil {
+		t.Error("missing land attribute was accepted")
 	}
 }
 

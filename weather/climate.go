@@ -159,8 +159,24 @@ func setFloat64Attribute(w *yaee.World, name, unit string, components int, value
 	})
 }
 
+// AttachOptions configures AttachClimateWithOptions.
+type AttachOptions struct {
+	// LandAttribute is the per-sample float64 elevation attribute (in km)
+	// whose positive values define land for the land-mean runoff
+	// normalization. The default is "eroded_elevation".
+	LandAttribute string
+}
+
 // AttachClimate reads PlaSiC's monthly NetCDF output directory and attaches
 // the final year's monthly means (12 components per field, January to
+// December), annual means, and the erosion compatibility fields to w, using
+// "eroded_elevation" as the land mask.
+func AttachClimate(w *yaee.World, monthlyDir string) ([]string, error) {
+	return AttachClimateWithOptions(w, monthlyDir, AttachOptions{})
+}
+
+// AttachClimateWithOptions reads PlaSiC's monthly NetCDF output directory and
+// attaches the final year's monthly means (12 components per field, January to
 // December), annual means, and the erosion compatibility fields to w.
 //
 // The 27 PlaSiC fields read are all 22 single-level fields plus the lowest
@@ -169,17 +185,21 @@ func setFloat64Attribute(w *yaee.World, name, unit string, components int, value
 //   - temperature_c: tas annual mean - 273.15, °C
 //   - precipitation_mm_per_year: pr annual mean * 86400 * 360, mm/year
 //   - precipitation: pr annual mean / global mean, dimensionless (global mean 1)
-//   - runoff: pr annual mean / mean over eroded_elevation > 0, dimensionless
+//   - runoff: pr annual mean / mean over the land attribute > 0, dimensionless
 //     (land mean 1)
 //
 // Every existing attribute with one of the new names is replaced; all other
 // attributes are unchanged.
-func AttachClimate(w *yaee.World, monthlyDir string) ([]string, error) {
+func AttachClimateWithOptions(w *yaee.World, monthlyDir string, opts AttachOptions) ([]string, error) {
 	if w == nil {
 		return nil, fmt.Errorf("weather: nil world")
 	}
 	if monthlyDir == "" {
 		return nil, fmt.Errorf("weather: monthly output directory is required")
+	}
+	landAttrName := opts.LandAttribute
+	if landAttrName == "" {
+		landAttrName = "eroded_elevation"
 	}
 	n := w.NumSamples()
 
@@ -265,10 +285,11 @@ func AttachClimate(w *yaee.World, monthlyDir string) ([]string, error) {
 		added = append(added, attrName)
 	}
 
-	if w.Attribute("eroded_elevation") == nil {
-		return nil, fmt.Errorf("weather: world has no eroded_elevation attribute for land-mean runoff normalization")
+	landAttr := w.Attribute(landAttrName)
+	if landAttr == nil || landAttr.Type != yaee.Float64 || landAttr.Components != 1 || len(landAttr.Float64s) != n {
+		return nil, fmt.Errorf("weather: world has no usable per-sample float64 scalar %q attribute for land-mean runoff normalization", landAttrName)
 	}
-	land := w.Attribute("eroded_elevation").Float64s
+	land := landAttr.Float64s
 	tasAnn := annual["tas"]
 	prAnn := annual["pr"]
 	tempC := make([]float64, n)

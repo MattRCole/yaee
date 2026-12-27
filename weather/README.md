@@ -18,12 +18,25 @@ behind the same per-sample seam described in `docs/pipeline.md` and
   MPI ranks passed to `weather run`). PlaSiC also needs SHTns, FFTW3, LAPACK,
   and an MPI compiler; see PlaSiC's `INSTALL.md`.
 
+A slab-ocean build for the cheap pre-run is:
+
+```sh
+make -C src all NLAT=32 NLEV=10 NPRO=16 MPI=1 \
+  OCEAN_MODEL=slab \
+  SHTNS_PREFIX="$HOME/.local/shtns-3.7.5"
+```
+
+It produces `build/T21_L10_MPI_P16/plasic.x` (no `_O16` suffix). The 3-D
+ocean build produces `build/T21_L10_MPI_P16_O16/plasic.x`.
+
 ## Commands
 
 Run from this directory (`weather/`):
 
 ```sh
 # 1. Write PlaSiC cold-start NetCDF surface files from an eroded yaee world.
+# Add -seed-monthly DIR to seed surface_temperature/sea_ice_cover from the
+# final year of an earlier PlaSiC monthly output directory.
 go run ./cmd/weather surface \
   -in ../tmp/tune25-baked-eroded.yaee \
   -out ../tmp/plasic-climate/surface \
@@ -43,15 +56,46 @@ go run ./cmd/weather run \
   -calendar 360day
 
 # 3. Attach the final year of PlaSiC monthly output to the eroded world.
+# -land-attribute defines land for runoff normalization (default eroded_elevation).
 go run ./cmd/weather attach \
   -in ../tmp/tune25-baked-eroded.yaee \
   -monthly ../tmp/plasic-climate/monthly \
   -out ../tmp/tune25-baked-eroded-climate.yaee \
+  -land-attribute eroded_elevation \
   -manifest ../tmp/plasic-climate/artifact-manifest.json
 ```
 
 If `mpirun` is not on `PATH`, pass `-mpirun /usr/lib64/openmpi/bin/mpirun`
-(Fedora) or `/usr/bin/mpirun` (Arch).
+(Fedora) or `/usr/bin/mpirun` (Arch). On Fedora, also put
+`/usr/lib64/openmpi/bin` on `PATH` so `mpirun` can find `prterun`.
+
+## Clean pipeline example
+
+[`example/pipeline.sh`](example/pipeline.sh) runs the full two-stage pipeline:
+
+1. pre-erosion surface from a pre-erosion world (`-height-attribute baked_elevation`);
+2. slab-ocean PlaSiC pre-run (cheap; no 16-level deep ocean);
+3. attach the slab climate to the pre-erosion world;
+4. erode using that PlaSiC `runoff` (`erode -runoff-attribute runoff`);
+5. eroded surface from the eroded world, with `surface_temperature` and
+   `sea_ice_cover` seeded from the slab run’s final year;
+6. cold-start 3-D-ocean PlaSiC run on the eroded surface;
+7. attach the final climate to the eroded world.
+
+Run from the repository root:
+
+```sh
+PATH=/usr/lib64/openmpi/bin:$PATH \
+PLASIC_ROOT=/path/to/PlaSiC \
+./weather/example/pipeline.sh
+```
+
+The script defaults to a one-simulated-year demo in each PlaSiC stage and five
+erosion steps; override with `SLAB_YEARS`, `FINAL_YEARS`, `EROSION_STEPS`,
+`WORK`, `WORLD`, `HEIGHT_PRE`, `HEIGHT_ERODED`, `PLASIC_SLAB`, `PLASIC_3D`,
+`MPIRUN`, and `RANKS`. The script does not try to reuse a warm start across a
+changed surface: PlaSiC’s warm start ignores `--data-dir` and restores orography
+and land mask from the restart, and a restart cannot change resolution.
 
 ## Surface inputs
 
@@ -100,8 +144,8 @@ single-level variables plus the lowest atmospheric level, sigma 0.9833, of
   - `temperature_c`, °C: `tas_annual - 273.15`
   - `precipitation_mm_per_year`, mm/year: `pr_annual * 86400 * 360`
   - `precipitation`, dimensionless: `pr_annual / global mean of pr_annual`
-  - `runoff`, dimensionless: `pr_annual / mean of pr_annual over eroded_elevation > 0`
-    (land mean 1)
+  - `runoff`, dimensionless: `pr_annual / mean of pr_annual over the -land-attribute > 0`
+    (default `eroded_elevation`; land mean 1)
 
 PlaSiC’s land/ocean-masked fields (`tos`, `siconc`, `sithick`, `mlotst`,
 `mrso`) are NaN where the mask applies. Existing attributes of the input world
