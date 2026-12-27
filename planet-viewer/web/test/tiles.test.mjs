@@ -3,7 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  TileManager, canRefreshMask, parseMaskBuffer, parseTileBuffer
+  TileManager, canRefreshMask, fetchMask, fetchTile,
+  parseMaskBuffer, parseTileBuffer
 } from "../js/tiles.js";
 
 // stubGL stands in for WebGL2 and counts VAOs, one per loaded tile, the VAOs
@@ -206,6 +207,116 @@ test("only a stale tile with a mask buffer refreshes just the mask", () => {
     canRefreshMask({ stale: true, mesh }, { mock: false, layer: "" }), false,
     "the mask endpoint requires a layer"
   );
+});
+
+test("field requests include component; layer requests omit it", async () => {
+  const urls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    urls.push(String(url));
+    const path = String(url).split("?")[0];
+    const body = path.startsWith("/mask/") ? maskBuffer(1, 5) : tileBuffer(2, 1, 5);
+    return { ok: true, arrayBuffer: async () => body };
+  };
+  try {
+    await fetchMask("/mask", 1, 0, 0, 1, "", "", 0, "tas_monthly", 3);
+    await fetchMask("/mask", 1, 0, 0, 1, "", "", 0, "tas_monthly");
+    await fetchMask("/mask", 1, 0, 0, 1, "ore_system");
+    await fetchTile("/tile", 1, 0, 0, 1, "", "", 0, "tas_monthly", 6);
+    await fetchTile("/tile", 1, 0, 0, 1, "", "", 0, "elevation", 0);
+    await fetchTile("/tile", 1, 0, 0, 1, "ore_system");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const params = urls.map(url => new URL(url, "http://example.test").searchParams);
+  assert.equal(params[0].get("field"), "tas_monthly");
+  assert.equal(params[0].get("component"), "3");
+  assert.equal(params[0].get("layer"), null);
+  assert.equal(params[1].get("field"), "tas_monthly");
+  assert.equal(params[1].get("component"), "0");
+  assert.equal(params[2].get("layer"), "ore_system");
+  assert.equal(params[2].get("field"), null);
+  assert.equal(params[2].get("component"), null);
+  assert.equal(params[3].get("field"), "tas_monthly");
+  assert.equal(params[3].get("component"), "6");
+  assert.equal(params[4].get("field"), "elevation");
+  assert.equal(params[4].get("component"), "0");
+  assert.equal(params[5].get("layer"), "ore_system");
+  assert.equal(params[5].get("component"), null);
+});
+
+test("setField resets the component and setComponent invalidates on change", () => {
+  const { gl } = stubGL();
+  const manager = new TileManager(gl, {}, { meta, mock: true, n: 4 });
+  assert.equal(manager.component, 0);
+  manager.setField("tas_monthly");
+  manager.setComponent(7);
+  assert.equal(manager.component, 7);
+  manager.setField("tas_monthly");
+  assert.equal(manager.component, 0);
+  manager.setComponent(4);
+  const generation = manager.generation;
+  manager.setComponent(4);
+  assert.equal(manager.generation, generation, "setting the same component must not invalidate");
+  manager.setComponent(5);
+  assert.equal(manager.generation, generation + 1);
+  manager.setField("ps");
+  assert.equal(manager.component, 0);
+  assert.equal(manager.field, "ps");
+});
+
+test("changing the month refreshes only the mask", async () => {
+  const { gl, counters } = stubGL();
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    const text = String(url);
+    requests.push(text);
+    const [path, query] = text.split("?");
+    const params = new URLSearchParams(query);
+    const n = Number(params.get("n"));
+    const [z, x, y] = path.split("/").slice(2).map(Number);
+    const body = path.startsWith("/mask/")
+      ? maskBuffer(n, 9, { z, x, y })
+      : tileBuffer(2, n, 7);
+    return { ok: true, arrayBuffer: async () => body };
+  };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  try {
+    const manager = new TileManager(gl, {}, {
+      meta: { ...meta, max_level: 3 }, mock: false, n: 4, maxCachedMeshes: 400,
+      field: "tas_monthly"
+    });
+    for (let frame = 0; frame < 50; frame++) {
+      manager.update(orbit);
+      await tick();
+    }
+    const loaded = counters.meshes;
+    const tilesBefore = requests.filter(url => url.includes("/tile/")).length;
+    assert.ok(tilesBefore > 0, "no initial tiles were requested");
+    assert.ok(
+      requests.every(url => !url.includes("/mask/")),
+      "initial load should fetch full tiles"
+    );
+    const before = requests.length;
+    manager.setComponent(6);
+    for (let frame = 0; frame < 50; frame++) {
+      manager.update(orbit);
+      await tick();
+    }
+    const after = requests.slice(before);
+    assert.ok(after.length > 0, "no requests after changing month");
+    assert.ok(after.every(url => url.includes("/mask/")), "month change refetched a full tile");
+    assert.ok(
+      after.every(url => new URLSearchParams(url.split("?")[1]).get("component") === "6"),
+      "mask request did not carry the new component"
+    );
+    assert.equal(counters.meshes, loaded, "changing month created a mesh");
+    assert.equal(counters.deleted, 0, "changing month deleted a mesh");
+    assert.ok(!manager.busy(), "the refresh never finished");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test("a colour change updates the mask buffer instead of the mesh", async () => {

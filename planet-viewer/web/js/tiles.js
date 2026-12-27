@@ -69,11 +69,15 @@ export function parseTileBuffer(buffer) {
   };
 }
 
-export async function fetchTile(baseUrl, z, x, y, n, layer, featureClass = "", depth = 0, field = "") {
+export async function fetchTile(
+  baseUrl, z, x, y, n, layer, featureClass = "", depth = 0, field = "", component = 0
+) {
   const mask = layer ? `&layer=${encodeURIComponent(layer)}` : "";
   const classes = featureClass ? `&class=${encodeURIComponent(featureClass)}` : "";
   const deep = depth ? `&depth=${encodeURIComponent(depth)}` : "";
-  const drawn = field ? `&field=${encodeURIComponent(field)}` : "";
+  const drawn = field
+    ? `&field=${encodeURIComponent(field)}&component=${encodeURIComponent(component)}`
+    : "";
   const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}${mask}${classes}${deep}${drawn}`);
   if (!response.ok) throw new Error(`tile ${z}/${x}/${y}: HTTP ${response.status}`);
   return parseTileBuffer(await response.arrayBuffer());
@@ -107,13 +111,15 @@ export function parseMaskBuffer(buffer) {
   };
 }
 
-// Fetch only the mask block: what a colour-layer, class, or depth change
-// needs, without the server resampling the surface.
-export async function fetchMask(baseUrl, z, x, y, n, layer, featureClass = "", depth = 0, field = "") {
+// Fetch only the mask block: what a colour-layer, class, depth, field, or
+// component change needs, without the server resampling the surface.
+export async function fetchMask(
+  baseUrl, z, x, y, n, layer, featureClass = "", depth = 0, field = "", component = 0
+) {
   const classes = featureClass ? `&class=${encodeURIComponent(featureClass)}` : "";
   const deep = depth ? `&depth=${encodeURIComponent(depth)}` : "";
   const drawn = field
-    ? `&field=${encodeURIComponent(field)}`
+    ? `&field=${encodeURIComponent(field)}&component=${encodeURIComponent(component)}`
     : `&layer=${encodeURIComponent(layer)}`;
   const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}${drawn}${classes}${deep}`);
   if (!response.ok) throw new Error(`mask ${z}/${x}/${y}: HTTP ${response.status}`);
@@ -170,7 +176,7 @@ export function mockTile(z, x, y, n) {
 export class TileManager {
   constructor(gl, program, {
     meta, mock = false, baseUrl = TILE_BASE_URL, maskBaseUrl = MASK_BASE_URL,
-    n, layer = "", featureClass = "", featureDepth = 0, field = "",
+    n, layer = "", featureClass = "", featureDepth = 0, field = "", component = 0,
     maxCachedMeshes = MAX_CACHED_MESHES, onUpdate = () => {}
   }) {
     this.gl = gl;
@@ -184,6 +190,7 @@ export class TileManager {
     this.featureClass = featureClass;
     this.featureDepth = featureDepth;
     this.field = field;
+    this.component = component;
     this.maxCachedMeshes = maxCachedMeshes;
     this.onUpdate = onUpdate;
     this.nodes = new Map();
@@ -244,12 +251,14 @@ export class TileManager {
       } else if (canRefreshMask(node, this)) {
         load = fetchMask(
           this.maskBaseUrl, node.z, node.x, node.y, this.n,
-          this.layer, this.featureClass, this.featureDepth, this.field
+          this.layer, this.featureClass, this.featureDepth, this.field,
+          this.component
         ).then(mask => ({ mask }));
       } else {
         load = fetchTile(
           this.baseUrl, node.z, node.x, node.y, this.n,
-          this.layer, this.featureClass, this.featureDepth, this.field
+          this.layer, this.featureClass, this.featureDepth, this.field,
+          this.component
         ).then(tile => ({ tile }));
       }
       load
@@ -327,11 +336,21 @@ export class TileManager {
   }
 
   // setField changes which attribute's mask the tiles carry, refreshing the
-  // cached masks in place when it changes.
+  // cached masks in place when it changes. Changing the field resets the
+  // selected component to the first one.
   setField(field) {
-    if (field === this.field) return;
+    if (field === this.field && this.component === 0) return;
     this.field = field;
+    this.component = 0;
     if (field) this.layer = "";
+    this.invalidate();
+  }
+
+  // setComponent changes which component of a multi-component field the mask
+  // carries, refreshing the cached masks in place when it changes.
+  setComponent(component) {
+    if (component === this.component) return;
+    this.component = component;
     this.invalidate();
   }
 

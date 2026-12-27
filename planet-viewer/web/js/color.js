@@ -88,18 +88,41 @@ export const FIELD_RAMPS = Object.freeze({
   shadow: [[0.95, 0.95, 0.95], [0.73, 0.65, 0.79], [0.48, 0.37, 0.65], [0.24, 0.16, 0.36], [0.08, 0.05, 0.14]],
   earth: [[0.94, 0.90, 0.82], [0.80, 0.73, 0.54], [0.66, 0.53, 0.35], [0.42, 0.31, 0.20], [0.18, 0.13, 0.09]],
   diverging: [[0.13, 0.40, 0.67], [0.57, 0.77, 0.87], [0.94, 0.94, 0.94], [0.96, 0.65, 0.51], [0.70, 0.09, 0.17]],
-  erosion: [[0.97, 0.97, 0.97], [1.00, 0.88, 0.55], [0.99, 0.68, 0.38], [0.89, 0.29, 0.20], [0.50, 0.00, 0.00]]
+  erosion: [[0.97, 0.97, 0.97], [1.00, 0.88, 0.55], [0.99, 0.68, 0.38], [0.89, 0.29, 0.20], [0.50, 0.00, 0.00]],
+  pressure: [[0.18, 0.13, 0.45], [0.32, 0.42, 0.72], [0.85, 0.87, 0.80], [0.80, 0.55, 0.32], [0.55, 0.12, 0.10]],
+  solar: [[0.10, 0.08, 0.22], [0.42, 0.16, 0.38], [0.86, 0.38, 0.24], [0.98, 0.72, 0.24], [1.00, 0.96, 0.70]],
+  longwave: [[0.12, 0.10, 0.26], [0.38, 0.22, 0.48], [0.72, 0.42, 0.40], [0.94, 0.68, 0.36], [1.00, 0.93, 0.72]],
+  cloud: [[0.05, 0.11, 0.26], [0.25, 0.42, 0.58], [0.62, 0.74, 0.80], [0.88, 0.92, 0.94], [1.00, 1.00, 1.00]]
 });
+
+// Weather field names may carry a temporal aggregation suffix, so the ramp
+// is chosen for the base name.
+const FIELD_SUFFIXES = ["_lowest_monthly", "_monthly", "_lowest_annual", "_annual"];
+
+function fieldBaseName(name) {
+  for (const suffix of FIELD_SUFFIXES) {
+    if (name.endsWith(suffix)) return name.slice(0, -suffix.length);
+  }
+  return name;
+}
 
 // fieldRamp returns the ramp name for a field attribute. The rules are by
 // name, so a new field gets a sensible ramp until it is listed.
 export function fieldRamp(name) {
-  if (name === "temperature_c") return "thermal";
-  if (name === "rain_shadow") return "shadow";
-  if (name === "precipitation" || name === "runoff" || name === "drainage_area") return "water";
-  if (name === "soil_depth" || name === "sediment_depth" || name === "thickness") return "earth";
-  if (name === "hillslope_change_km" || name === "soil_change_km") return "diverging";
-  if (name === "fluvial_erosion_km") return "erosion";
+  const base = fieldBaseName(name);
+  if (["temperature_c", "tas", "ts", "ta"].includes(base)) return "thermal";
+  if (["precipitation", "precipitation_mm_per_year", "pr", "runoff",
+       "evspsbl", "mrso", "snd"].includes(base)) return "water";
+  if (base === "rain_shadow") return "shadow";
+  if (["ua", "va", "hfss", "hfls"].includes(base)) return "diverging";
+  if (base === "ps") return "pressure";
+  if (["rsds", "rsdt", "rsus", "rsut"].includes(base)) return "solar";
+  if (["rlut", "rlds", "rlus"].includes(base)) return "longwave";
+  if (["hus", "cl", "siconc", "albedo"].includes(base)) return "cloud";
+  if (base === "drainage_area") return "water";
+  if (base === "soil_depth" || base === "sediment_depth" || base === "thickness") return "earth";
+  if (base === "hillslope_change_km" || base === "soil_change_km") return "diverging";
+  if (base === "fluvial_erosion_km") return "erosion";
   return "terrain";
 }
 

@@ -4,7 +4,7 @@ import { Camera, pickPosition } from "./camera.js";
 import { VERTEX_SHADER, FRAGMENT_SHADER } from "./shaders.js";
 import { createProgram } from "./buffers.js";
 import { TileManager, mockHeight } from "./tiles.js";
-import { initUI, initColorControls } from "./ui.js";
+import { initUI, initColorControls, componentLabels } from "./ui.js";
 import { createAtlas } from "./atlas.js";
 import { initTuner } from "./tuner.js";
 import { fetchClasses } from "./stack.js";
@@ -119,6 +119,7 @@ async function start() {
   let featureClass = "";
   let featureDepth = 0;
   let fieldName = saved.field;
+  let fieldComponent = saved.component;
   let rampRGB = fieldName
     ? (FIELD_RAMPS[fieldRamp(fieldName)] ?? FIELD_RAMPS.terrain)
     : FIELD_RAMPS.terrain;
@@ -144,7 +145,8 @@ async function start() {
       baseColor: ["elevation", "crust", "plate"][baseMode],
       featureLayer,
       featureMix,
-      field: fieldName
+      field: fieldName,
+      component: fieldComponent
     };
   }
   function saveNow() {
@@ -199,7 +201,9 @@ async function start() {
     if (type) {
       // A layer and a field share the mask channel.
       fieldName = "";
+      fieldComponent = 0;
       manager.setField("");
+      manager.setComponent(0);
       if (colorControls) colorControls.setLayer(type);
     }
     manager.setLayer(type);
@@ -212,11 +216,17 @@ async function start() {
   }
 
   // applyField selects a per-sample attribute for the mask channel, clearing
-  // the feature layer.
-  function applyField(name) {
+  // the feature layer. A new selection starts at the field's first component;
+  // restoring a saved URL keeps its component.
+  function applyField(name, { resetComponent = true } = {}) {
     fieldName = name;
-    if (colorControls) colorControls.setField(name);
+    if (resetComponent) fieldComponent = 0;
+    if (colorControls) {
+      colorControls.setField(name);
+      fieldComponent = colorControls.setComponent(fieldComponent);
+    }
     manager.setField(name);
+    manager.setComponent(fieldComponent);
     rampRGB = FIELD_RAMPS[fieldRamp(name)] ?? FIELD_RAMPS.terrain;
     if (name) {
       // Clear the layer without touching the select, which now shows the field.
@@ -235,7 +245,11 @@ async function start() {
     if (fieldName) {
       const info = (meta.attributes ?? []).find(a => a.name === fieldName);
       if (info) {
-        atlas.showField(info, FIELD_RAMPS[fieldRamp(fieldName)] ?? FIELD_RAMPS.terrain);
+        const labels = componentLabels(info);
+        const componentName = labels.length > 1 ? (labels[fieldComponent] ?? "") : "";
+        atlas.showField(
+          info, FIELD_RAMPS[fieldRamp(fieldName)] ?? FIELD_RAMPS.terrain, componentName
+        );
       } else {
         atlas.hide();
       }
@@ -287,6 +301,7 @@ async function start() {
     // still in the stack, so it wins over the URL's selection.
     initialLayer: tuner?.soloed ?? soloedType(stackLayers) ?? saved.featureLayer,
     initialField: saved.field,
+    initialComponent: saved.component,
     initialMix: saved.featureMix,
     onLayerChange: type => {
       // While soloed, selecting another layer moves the solo to it: a
@@ -298,6 +313,13 @@ async function start() {
       applyFeatureLayer(type);
     },
     onFieldChange: name => applyField(name),
+    onComponentChange: index => {
+      fieldComponent = index;
+      manager.setComponent(index);
+      scheduleSave();
+      requestDraw();
+      updateAtlas();
+    },
     onClear: () => { applyFeatureLayer(""); applyField(""); },
     onMixChange: value => { featureMix = value; scheduleSave(); requestDraw(); },
     onClassChange: value => {
@@ -316,9 +338,17 @@ async function start() {
   });
   featureLayer = colorControls.layer;
   fieldName = colorControls.field;
-  manager.setField(fieldName);
-  if (featureLayer) applyFeatureLayer(featureLayer);
-  else if (fieldName) applyField(fieldName);
+  if (featureLayer) {
+    fieldComponent = 0;
+    applyFeatureLayer(featureLayer);
+  } else if (fieldName) {
+    fieldComponent = colorControls.component;
+    applyField(fieldName, { resetComponent: false });
+  } else {
+    fieldComponent = 0;
+    manager.setField("");
+    manager.setComponent(0);
+  }
   const uniforms = Object.fromEntries(UNIFORM_NAMES.map(
     name => [name, gl.getUniformLocation(program, name)]
   ));

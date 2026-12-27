@@ -191,16 +191,41 @@ function splitColorEntry(value) {
   return at < 0 ? ["", ""] : [value.slice(0, at), value.slice(at + 1)];
 }
 
+// componentLabels returns the option labels for an attribute's component
+// select. Scalar attributes have no component control; multi-component ones
+// use component_names when present and fall back to 1..N.
+export function componentLabels(attribute) {
+  const count = Number(attribute?.components) || 1;
+  if (count <= 1) return [];
+  const names = Array.isArray(attribute.component_names) ? attribute.component_names : [];
+  return Array.from({ length: count }, (_, index) => names[index] ?? String(index + 1));
+}
+
+// hasComponentControl reports whether the component/month select is shown for
+// an attribute.
+export function hasComponentControl(attribute) {
+  return componentLabels(attribute).length > 1;
+}
+
+// resolveComponent clamps a component index to the attribute's component
+// range, returning 0 for scalar attributes or invalid indices.
+export function resolveComponent(attribute, index = 0) {
+  const labels = componentLabels(attribute);
+  if (labels.length <= 1) return 0;
+  return Number.isInteger(index) && index >= 0 && index < labels.length ? index : 0;
+}
+
 // initColorControls fills the one colour-layer select from the stack's layers
-// and the world's scalar attributes, and wires the class, depth, and fade
-// controls. A layer and a field share the mask channel, so only one is active.
-// It fires no callback for the initial selection: the caller applies the
-// returned layer or field itself. setLayer and setField change the select
-// without firing a callback.
+// and the world's scalar attributes, and wires the class, depth, component,
+// and fade controls. A layer and a field share the mask channel, so only one
+// is active. It fires no callback for the initial selection: the caller
+// applies the returned layer or field itself. setLayer, setField, and
+// setComponent change the selects without firing a callback.
 export function initColorControls({
   layers = [], infos = new Map(), attributes = [],
-  initialLayer = "", initialField = "", initialMix,
+  initialLayer = "", initialField = "", initialComponent = 0, initialMix,
   onLayerChange = () => {}, onFieldChange = () => {},
+  onComponentChange = () => {},
   onClear = () => {}, onMixChange, onClassChange, onDepthChange
 }) {
   const controls = document.getElementById("featureControls");
@@ -209,12 +234,17 @@ export function initColorControls({
   const classLabel = document.getElementById("featureClassLabel");
   const depth = document.getElementById("featureDepth");
   const depthLabel = document.getElementById("featureDepthLabel");
+  const componentSelect = document.getElementById("fieldComponent");
+  const componentLabel = document.getElementById("fieldComponentLabel");
   const mix = document.getElementById("featureMix");
   if (layers.length === 0 && attributes.length === 0) {
     controls.hidden = true;
+    if (componentSelect) componentSelect.hidden = true;
+    if (componentLabel) componentLabel.hidden = true;
     return {
-      layer: "", field: "",
-      setLayer: () => "", setField: () => "", setClasses: () => ""
+      layer: "", field: "", component: 0,
+      setLayer: () => "", setField: () => "", setComponent: () => 0,
+      setClasses: () => ""
     };
   }
   for (const [label, entries] of groupColorEntries(layers, infos, attributes)) {
@@ -234,20 +264,69 @@ export function initColorControls({
     else if (kind === "field") onFieldChange(value);
     else onClear();
   });
+  componentSelect.addEventListener("change", () => {
+    const index = Number(componentSelect.value);
+    currentComponent = Number.isInteger(index) && index >= 0 ? index : 0;
+    onComponentChange(currentComponent);
+  });
   classSelect.addEventListener("change", () => onClassChange(classSelect.value));
   bindSlider(depth, onDepthChange, document.getElementById("featureDepthValue"));
   bindSlider(mix, onMixChange, document.getElementById("featureMixValue"), initialMix);
+
+  let currentComponent = 0;
+  // The field last selected through setField/setLayer, distinct from the
+  // select's value during a change event, so setField can detect a change.
+  let activeField = "";
+
+  function currentFieldAttribute() {
+    const [kind, value] = splitColorEntry(select.value);
+    if (kind !== "field") return null;
+    return attributes.find(attribute => attribute.name === value) ?? null;
+  }
+
+  // syncComponentControl shows the component/month select only for a field
+  // with more than one component, and fills it from the attribute metadata.
+  function syncComponentControl() {
+    const attribute = currentFieldAttribute();
+    const labels = componentLabels(attribute);
+    componentSelect.replaceChildren();
+    if (labels.length <= 1) {
+      componentSelect.hidden = componentLabel.hidden = true;
+      currentComponent = 0;
+      return;
+    }
+    labels.forEach((label, index) => {
+      const option = document.createElement("option");
+      option.value = String(index);
+      option.textContent = label;
+      componentSelect.append(option);
+    });
+    currentComponent = resolveComponent(attribute, currentComponent);
+    componentSelect.value = String(currentComponent);
+    componentSelect.hidden = componentLabel.hidden = false;
+  }
 
   function setLayer(type) {
     // Only a layer in the stack can be selected; anything else is "none".
     const value = layers.some(entry => entry.type === type) ? type : "";
     select.value = value ? `layer:${value}` : "";
+    activeField = "";
+    syncComponentControl();
     return value;
   }
   function setField(name) {
     const value = attributes.some(attribute => attribute.name === name) ? name : "";
     select.value = value ? `field:${value}` : "";
+    if (value !== activeField) currentComponent = 0;
+    activeField = value;
+    syncComponentControl();
     return value;
+  }
+  function setComponent(index) {
+    const attribute = currentFieldAttribute();
+    currentComponent = resolveComponent(attribute, index);
+    syncComponentControl();
+    return currentComponent;
   }
   // setClasses fills the class options of the selected layer and returns the
   // effective class: "all" when the layer has classes, "" when it has none.
@@ -269,5 +348,12 @@ export function initColorControls({
     ? ""
     : (attributes.some(attribute => attribute.name === initialField) ? initialField : "");
   select.value = layer ? `layer:${layer}` : field ? `field:${field}` : "";
-  return { layer, field, setLayer, setField, setClasses };
+  activeField = field;
+  const initialAttribute = currentFieldAttribute();
+  currentComponent = resolveComponent(initialAttribute, initialComponent);
+  syncComponentControl();
+  return {
+    layer, field, component: currentComponent,
+    setLayer, setField, setComponent, setClasses
+  };
 }

@@ -25,13 +25,33 @@ test("every field round-trips through the query string", () => {
     baseColor: "plate",
     featureLayer: "rift_relief",
     featureMix: 0.2,
-    field: "precipitation"
+    field: "precipitation",
+    component: 4
   };
   assert.deepEqual(readViewState(viewStateSearch(state)), state);
 });
 
 test("default values are omitted from the query", () => {
   assert.equal(viewStateSearch(VIEW_DEFAULTS), "");
+  const search = viewStateSearch({ ...VIEW_DEFAULTS, field: "tas_monthly" });
+  assert.equal(new URLSearchParams(search).get("component"), null);
+});
+
+test("field and component round-trip and component 0 is omitted", () => {
+  const state = { ...defaults(), field: "tas_monthly", component: 7 };
+  const search = viewStateSearch(state);
+  assert.equal(new URLSearchParams(search).get("field"), "tas_monthly");
+  assert.equal(new URLSearchParams(search).get("component"), "7");
+  assert.deepEqual(readViewState(search), state);
+  const zero = viewStateSearch({ ...defaults(), field: "tas_monthly", component: 0 });
+  assert.equal(new URLSearchParams(zero).get("component"), null);
+});
+
+test("malformed or negative component falls back to 0", () => {
+  for (const raw of ["-1", "abc", "1.5", "", " "]) {
+    assert.equal(readViewState(`component=${encodeURIComponent(raw)}`).component, 0, raw);
+  }
+  assert.equal(readViewState("component=11").component, 11);
 });
 
 test("?mock and ?n are preserved, not treated as viewer state", () => {

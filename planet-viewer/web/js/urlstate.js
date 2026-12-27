@@ -10,7 +10,8 @@
 //
 // Keys: mode=orbit|local, lat and lon (degrees), alt (km), heading and pitch
 // (degrees), color and featureMix (0..1), relief (1..30),
-// base=elevation|crust|plate, feature=<layer type>, field=<attribute name>.
+// base=elevation|crust|plate, feature=<layer type>, field=<attribute name>,
+// component=<zero-based component index of field>.
 
 const DEGREE_DECIMALS = 4;
 const VALUE_DECIMALS = 2;
@@ -34,7 +35,8 @@ export const VIEW_DEFAULTS = Object.freeze({
   baseColor: "elevation",
   featureLayer: "",
   featureMix: 0.8,
-  field: ""
+  field: "",
+  component: 0
 });
 
 export const CAMERA_MODES = Object.freeze(["orbit", "local"]);
@@ -44,7 +46,7 @@ export const BASE_COLORS = Object.freeze(["elevation", "crust", "plate"]);
 // cannot survive once the state it described is gone.
 const MANAGED_KEYS = Object.freeze([
   "mode", "lat", "lon", "alt", "heading", "pitch",
-  "color", "relief", "base", "feature", "featureMix", "field"
+  "color", "relief", "base", "feature", "featureMix", "field", "component"
 ]);
 
 function clamp(value, low, high) {
@@ -70,6 +72,17 @@ function numberOr(params, key, fallback) {
 
 function clampedParam(params, key, fallback, low, high) {
   return clamp(numberOr(params, key, fallback), low, high);
+}
+
+// A non-negative integer from the query, or the fallback for absent, empty,
+// negative, or malformed values. Decimals are malformed rather than rounded.
+function nonNegativeIntegerOr(params, key, fallback) {
+  const raw = params.get(key);
+  if (raw === null) return fallback;
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return fallback;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : fallback;
 }
 
 // Two decimals for most values, four for degrees. Trailing zeros go, and -0
@@ -109,7 +122,8 @@ export function readViewState(search = "", { radiusKm = 6370 } = {}) {
     baseColor: BASE_COLORS.includes(base) ? base : VIEW_DEFAULTS.baseColor,
     featureLayer: feature === null ? VIEW_DEFAULTS.featureLayer : feature.trim(),
     featureMix: clampedParam(params, "featureMix", VIEW_DEFAULTS.featureMix, 0, 1),
-    field: field === null ? VIEW_DEFAULTS.field : field.trim()
+    field: field === null ? VIEW_DEFAULTS.field : field.trim(),
+    component: nonNegativeIntegerOr(params, "component", VIEW_DEFAULTS.component)
   };
 }
 
@@ -138,6 +152,7 @@ export function viewStateSearch(state, currentSearch = "", { radiusKm = 6370 } =
   put("feature", state.featureLayer);
   put("featureMix", state.featureMix);
   put("field", state.field);
+  put("component", state.component);
   const view = readViewState(raw, { radiusKm });
 
   const setIfChanged = (key, value, fallback, decimals) => {
@@ -158,5 +173,8 @@ export function viewStateSearch(state, currentSearch = "", { radiusKm = 6370 } =
     "featureMix", view.featureMix, VIEW_DEFAULTS.featureMix, VALUE_DECIMALS
   );
   if (view.field) params.set("field", view.field);
+  if (view.component !== VIEW_DEFAULTS.component) {
+    params.set("component", String(view.component));
+  }
   return params.toString();
 }

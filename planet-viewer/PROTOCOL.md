@@ -39,7 +39,7 @@ not depend on latitude); the server bands features to it.
 
 ## Requests
 
-    GET /tile/{z}/{x}/{y}?n={n}&layer={type}&class={name}&depth={km}&field={attribute}&scale={linear|log}
+    GET /tile/{z}/{x}/{y}?n={n}&layer={type}&class={name}&depth={km}&field={attribute}&component={index}&scale={linear|log}
 
 `n` is the number of cells per side: optional, default 64, from 1 to 256.
 `layer` is optional: a layer type in the current stack, whose mask the tile
@@ -48,12 +48,17 @@ is optional and needs `layer`: it selects what the mask carries - the
 potential of a named oracle class, or `all` for the dominant class packed
 into one byte. `depth` is optional, in km below the surface: it only changes
 what an oracle class reports, since the surface is always at depth 0.
-`field` is optional and excludes `layer`: a single-component float64
-per-sample attribute, which the mask then carries normalized to 0..255 over
-the attribute's range. `scale` is optional with `field`: `linear`, or `log`
-to space the values logarithmically; the default is the attribute's `log`
-suggestion from `/meta`. The response is binary, `application/octet-stream`,
-laid out below.
+`field` is optional and excludes `layer`: a per-sample float64 attribute,
+either a single-component attribute or a 12-component attribute whose name
+ends in `_monthly`, which the mask then carries normalized to 0..255 over the
+attribute's finite minimum and maximum across all components. `component` is
+optional with `field`: a zero-based component index, default 0. For a
+12-component `_monthly` field, 0 is January and 11 is December. A malformed
+`component`, a `component` without `field`, or an index outside
+`0..components-1` is `400`. `scale` is optional with `field`: `linear`, or
+`log` to space the values logarithmically; the default is the attribute's
+`log` suggestion from `/meta`. The response is binary,
+`application/octet-stream`, laid out below.
 
     GET /classes?layer={type}
 
@@ -94,16 +99,29 @@ values are its `params` members.
 returns JSON:
 
     {"radius_km": 6370, "height_attribute": "elevation",
-     "attributes": [{"name": "elevation", "unit": "km", "min": -10, "max": 10, "log": false, "group": "Surface"}],
+     "attributes": [
+       {"name": "elevation", "unit": "km", "min": -10, "max": 10,
+        "log": false, "components": 1, "group": "Geology"},
+       {"name": "tas_monthly", "unit": "K", "min": 206.4, "max": 311.9,
+        "log": false, "components": 12,
+        "component_names": ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+        "group": "Weather"}
+     ],
      "max_level": 9, "default_n": 64, "max_n": 256}
 
 `height_attribute` names the per-sample float64 attribute the server draws as
 height. It is `elevation` unless the server was started with `-height`.
 
-`attributes` lists every single-component float64 attribute of the world, with
-its unit, its finite minimum and maximum, `log`, whether a logarithmic
-scale is suggested for it (true when the values span orders of magnitude, as
-drainage area does). Any of them may be requested as a tile's `field`.
+`attributes` lists every single-component float64 attribute of the world and
+every 12-component float64 attribute whose name ends in `_monthly`. Each entry
+gives its unit, its finite minimum and maximum across all components, `log`,
+whether a logarithmic scale is suggested for it (true when the values span
+orders of magnitude, as drainage area does), and `components`, which is 1 or
+12. A 12-component entry also carries `component_names`, the twelve month
+abbreviations `Jan` through `Dec`; it is omitted for a single-component entry.
+Any listed attribute may be requested as a tile's `field`; a 12-component field
+is selected with `component`.
 
 `summary` and `look_for` are omitted when empty. When present they are
 one-line explanations of the attribute and of what to look for in an image of
@@ -195,18 +213,22 @@ two triangles per cell:
 
 ## Mask-only requests
 
-    GET /mask/{z}/{x}/{y}?n={n}&layer={type}&class={name}&depth={km}&field={attribute}&scale={linear|log}
+    GET /mask/{z}/{x}/{y}?n={n}&layer={type}&class={name}&depth={km}&field={attribute}&component={index}&scale={linear|log}
 
 A tile's mask block without the rest: for refreshing the colour when only the
-mask changed - a different layer, class, depth, or field. One of `layer` and
-`field` is required; `field` excludes `class`. `class`, `depth`, `field`,
-`scale`, and `n` mean what they mean for `/tile`.
+mask changed - a different layer, class, depth, field, or component. One of
+`layer` and `field` is required; `field` excludes `class`. `class`, `depth`,
+`field`, `component`, `scale`, and `n` mean what they mean for `/tile`.
+`component` is only valid with `field`.
 
 The grid is the same `(n+1) × (n+1)` grid over the same box as the tile, and
 every mask byte means exactly what it means in the tile's mask block: the
 layer's topology influence when `class` is absent, the potential of the named
 class when it is given, the packed dominant class for `class=all`, or the
-normalized attribute value for a `field`.
+normalized value of the requested component of `field`. For a multi-component
+field, normalization uses the field's overall minimum and maximum from `/meta`,
+not the selected component's own range, so the colours of different components
+are directly comparable.
 
 Little endian:
 
@@ -228,11 +250,14 @@ A client applies it by replacing the mask vertex buffer of the tile with the
 same `z`, `x`, `y`, and `n`; the heights, crust type, and plate number are
 unchanged.
 
-Errors are as for `/tile`: a malformed parameter, an unknown layer or field, or
-a class the layer does not have is `400`; a level past the server's maximum, or
-`x` or `y` outside the level's grid, is `404`.
+Errors are as for `/tile`: a malformed parameter, an unknown layer or field, a
+`component` without `field`, an out-of-range `component`, or a class the layer
+does not have is `400`; a level past the server's maximum, or `x` or `y` outside
+the level's grid, is `404`.
 
 ## Errors
 
-A malformed `z`, `x`, `y`, or `n` is `400` with a plain-text message. A level
-past the server's maximum is `404`. Anything else is `500`.
+A malformed `z`, `x`, `y`, `n`, or `component`, a `component` without `field`,
+or a `component` index outside the field's component count is `400` with a
+plain-text message. A level past the server's maximum is `404`. Anything else
+is `500`.

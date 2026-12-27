@@ -110,6 +110,44 @@ func TestFieldParameterErrors(t *testing.T) {
 	}
 }
 
+func TestComponentParameter(t *testing.T) {
+	s := monthlyServer(t)
+	for _, tc := range []struct {
+		target  string
+		handler http.HandlerFunc
+		want    int
+	}{
+		// Valid component selections.
+		{"/tile/1/0/0?n=2&field=elevation&component=0", s.handleTile, http.StatusOK},
+		{"/mask/1/0/0?n=2&field=elevation&component=0", s.handleMask, http.StatusOK},
+		{"/tile/1/0/0?n=2&field=tas_monthly&component=0", s.handleTile, http.StatusOK},
+		{"/tile/1/0/0?n=2&field=tas_monthly&component=11", s.handleTile, http.StatusOK},
+		{"/mask/1/0/0?n=2&field=tas_monthly&component=11", s.handleMask, http.StatusOK},
+		// Malformed, out of range, or misplaced components.
+		{"/tile/1/0/0?n=2&field=tas_monthly&component=12", s.handleTile, http.StatusBadRequest},
+		{"/tile/1/0/0?n=2&field=tas_monthly&component=-1", s.handleTile, http.StatusBadRequest},
+		{"/tile/1/0/0?n=2&field=tas_monthly&component=x", s.handleTile, http.StatusBadRequest},
+		{"/tile/1/0/0?n=2&field=tas_monthly&component=", s.handleTile, http.StatusBadRequest},
+		{"/tile/1/0/0?n=2&field=tas_monthly&component=0&component=1", s.handleTile, http.StatusBadRequest},
+		{"/tile/1/0/0?n=2&component=0", s.handleTile, http.StatusBadRequest},
+		{"/tile/1/0/0?n=2&layer=ocean_ridge&component=0", s.handleTile, http.StatusBadRequest},
+		{"/tile/1/0/0?n=2&field=elevation&component=1", s.handleTile, http.StatusBadRequest},
+		{"/mask/1/0/0?n=2&field=tas_monthly&component=12", s.handleMask, http.StatusBadRequest},
+		{"/mask/1/0/0?n=2&field=tas_monthly&component=-1", s.handleMask, http.StatusBadRequest},
+		{"/mask/1/0/0?n=2&field=tas_monthly&component=x", s.handleMask, http.StatusBadRequest},
+		{"/mask/1/0/0?n=2&field=tas_monthly&component=", s.handleMask, http.StatusBadRequest},
+		{"/mask/1/0/0?n=2&field=tas_monthly&component=0&component=1", s.handleMask, http.StatusBadRequest},
+		{"/mask/1/0/0?n=2&component=0", s.handleMask, http.StatusBadRequest},
+		{"/mask/1/0/0?n=2&layer=ocean_ridge&component=0", s.handleMask, http.StatusBadRequest},
+		{"/mask/1/0/0?n=2&field=elevation&component=1", s.handleMask, http.StatusBadRequest},
+	} {
+		rec := get(t, tc.handler, tc.target)
+		if rec.Code != tc.want {
+			t.Errorf("%s: status %d, want %d (%q)", tc.target, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+}
+
 func TestHeightAttributeMustBeUsable(t *testing.T) {
 	data := plainDatafile(t)
 	for _, name := range []string{"missing", "plate"} {

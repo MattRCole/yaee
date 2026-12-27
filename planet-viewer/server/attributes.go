@@ -6,13 +6,22 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/mattrcole/yaee"
 )
 
-// attributeInfo describes one per-sample scalar attribute a client can draw
-// in the mask channel.
+// monthNames are the component names of a 12-component _monthly attribute,
+// in component order: 0 is January and 11 is December.
+var monthNames = []string{
+	"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+	"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+}
+
+// attributeInfo describes one per-sample attribute a client can draw in the
+// mask channel: a scalar, or one of a 12-component _monthly attribute's
+// monthly components.
 type attributeInfo struct {
 	Name string  `json:"name"`
 	Unit string  `json:"unit"`
@@ -21,6 +30,12 @@ type attributeInfo struct {
 	// Log suggests a logarithmic scale, for attributes whose values span
 	// orders of magnitude, such as drainage area.
 	Log bool `json:"log"`
+	// Components is the number of values per sample: 1 for a scalar, 12 for
+	// a _monthly attribute.
+	Components int `json:"components"`
+	// ComponentNames names each component in index order. It is omitted for
+	// a single-component attribute.
+	ComponentNames []string `json:"component_names,omitempty"`
 	// Summary is a one-line explanation of the attribute.
 	Summary string `json:"summary,omitempty"`
 	// LookFor says what to look for in an image of it.
@@ -40,6 +55,33 @@ const (
 	groupOther   = "Other"
 )
 
+// weatherBases are the base variable names of the weather fields. A base
+// appears bare through the server's derived names with one of the suffix
+// families below.
+var weatherBases = map[string]bool{
+	"ps": true, "ts": true, "tas": true, "tos": true, "siconc": true,
+	"sithick": true, "snd": true, "mrso": true, "pr": true, "evspsbl": true,
+	"hfss": true, "hfls": true, "rsdt": true, "rsut": true, "rlut": true,
+	"rsds": true, "rsus": true, "rlds": true, "rlus": true, "albedo": true,
+	"mlotst": true, "co2": true, "ua": true, "va": true, "ta": true,
+	"hus": true, "cl": true,
+}
+
+// weatherSuffixes are the derived-name suffixes of a weather variable, from
+// longest to shortest so _lowest_monthly is not mistaken for _monthly.
+var weatherSuffixes = []string{"_lowest_monthly", "_lowest_annual", "_monthly", "_annual"}
+
+// weatherBase strips a weather derived-name suffix from name and reports
+// whether it matched one.
+func weatherBase(name string) (string, bool) {
+	for _, suffix := range weatherSuffixes {
+		if base, ok := strings.CutSuffix(name, suffix); ok {
+			return base, true
+		}
+	}
+	return "", false
+}
+
 // attributeGroup classifies an attribute by the domain that produces it. The
 // name tests come first because they cover families that grow: every process
 // budget ends in _budget_km, and every displacement proxy carries "proxy" or
@@ -52,7 +94,7 @@ func attributeGroup(name string) string {
 		return groupGeology
 	}
 	switch name {
-	case "temperature_c", "precipitation", "runoff", "rain_shadow":
+	case "temperature_c", "precipitation", "precipitation_mm_per_year", "runoff", "rain_shadow":
 		return groupWeather
 	case "eroded_elevation", "drainage_area", "soil_depth", "sediment_depth",
 		"fluvial_erosion_km", "hillslope_change_km", "soil_change_km":
@@ -60,7 +102,99 @@ func attributeGroup(name string) string {
 	case "elevation", "thickness", "oceanic_age", "orogeny_age", "uplift":
 		return groupGeology
 	}
+	if base, ok := weatherBase(name); ok && weatherBases[base] {
+		return groupWeather
+	}
 	return groupOther
+}
+
+// weatherVariableText returns the summary and look-for text of a weather
+// variable by its base name.
+func weatherVariableText(base string) (summary, lookFor string) {
+	switch base {
+	case "ps":
+		return "Surface atmospheric pressure, in Pa.",
+			"Pressure centres: bright highs and dark lows; compare with precipitation for storm tracks."
+	case "ts":
+		return "Surface skin temperature, in K.",
+			"Warm tropics and cold poles, with seasonal shifts across months."
+	case "tas":
+		return "Near-surface air temperature, in K.",
+			"Warm tropics and cold poles; monthly components show the seasonal cycle."
+	case "tos":
+		return "Sea surface temperature, in K.",
+			"Warm equatorial oceans and cold high latitudes, with the seasonal cycle over water."
+	case "siconc":
+		return "Sea ice concentration, 0 to 1.",
+			"Ice caps at the poles, largest in the hemisphere's winter."
+	case "sithick":
+		return "Sea ice thickness, in m.",
+			"Thickest ice in the cold polar interior, thinning toward the edge."
+	case "snd":
+		return "Snow depth, in m.",
+			"Snow cover over high latitudes and mountains in winter."
+	case "mrso":
+		return "Total soil moisture, in m.",
+			"Damp lowlands and storm belts; dry deserts and freezing ground stay low."
+	case "pr":
+		return "Precipitation rate, in kg/m²/s.",
+			"Wet bands along the equator and mid-latitude storm tracks; dry subtropics."
+	case "evspsbl":
+		return "Evaporation, in kg/m²/s.",
+			"Strongest over warm oceans and wet warm land."
+	case "hfss":
+		return "Surface upward sensible heat flux, in W/m².",
+			"Heat leaving warm land and oceans, strongest in cold-air outbreaks."
+	case "hfls":
+		return "Surface upward latent heat flux, in W/m².",
+			"Evaporation hotspots over warm, moist surfaces."
+	case "rsdt":
+		return "Top-of-atmosphere incoming shortwave radiation, in W/m².",
+			"Brightest on the sunlit hemisphere, following the seasonal cycle."
+	case "rsut":
+		return "Top-of-atmosphere outgoing shortwave radiation, in W/m².",
+			"Reflected sunlight, strongest over clouds and bright surfaces."
+	case "rlut":
+		return "Top-of-atmosphere outgoing longwave radiation, in W/m².",
+			"High over warm cloud-free surfaces, low over cold high cloud."
+	case "rsds":
+		return "Surface downwelling shortwave radiation, in W/m².",
+			"Daylit hemisphere, peaking in the summer subtropics."
+	case "rsus":
+		return "Surface upwelling shortwave radiation, in W/m².",
+			"Reflected sunlight, strongest over snow and ice."
+	case "rlds":
+		return "Surface downwelling longwave radiation, in W/m².",
+			"High over warm, moist or cloudy air."
+	case "rlus":
+		return "Surface upwelling longwave radiation, in W/m².",
+			"Follows surface temperature, strongest in the warm tropics."
+	case "albedo":
+		return "Surface albedo, 0 to 1.",
+			"Brightest over snow, ice, and bright deserts."
+	case "mlotst":
+		return "Ocean mixed layer depth, in m.",
+			"Deepest in winter high latitudes and strong wind mixing."
+	case "co2":
+		return "Atmospheric CO2 concentration, in ppm.",
+			"Large-scale gradients between sources and sinks."
+	case "ua":
+		return "Eastward wind, in m/s.",
+			"Westerly mid-latitude jets and easterly tropical trade winds."
+	case "va":
+		return "Northward wind, in m/s.",
+			"Meridional flow: poleward in warm sectors, equatorward behind fronts."
+	case "ta":
+		return "Air temperature, in K.",
+			"Warm tropics and cold poles, with a seasonal cycle."
+	case "hus":
+		return "Specific humidity, in kg/kg.",
+			"Moist tropics and wet storms; dry poles and high altitudes."
+	case "cl":
+		return "Cloud fraction, 0 to 1.",
+			"Cloudy storm tracks and the intertropical convergence zone, clearer subtropics."
+	}
+	return "", ""
 }
 
 // attributeText returns a one-line explanation of an attribute and what to
@@ -99,19 +233,55 @@ func attributeText(name string) (summary, lookFor string) {
 	case "sediment_accretion_budget_km":
 		return "Cumulative elevation change from filling existing trenches with sediment, in km; positive is up.",
 			"Inside trenches that are no longer actively forming, where the low has partly filled."
+
+	case "temperature_c":
+		return "Surface air temperature, in °C.",
+			"Warm tropics and cold poles; the zero line marks freezing."
+	case "precipitation":
+		return "Relative precipitation, dimensionless; 1 is the world mean in the GCM artifact.",
+			"Wet bands along the equator and mid-latitude storm tracks; dry subtropics."
+	case "precipitation_mm_per_year":
+		return "Precipitation, in mm per year.",
+			"Wet bands along the equator and mid-latitude storm tracks; dry subtropics."
+	case "runoff":
+		return "Runoff relative to the land mean, dimensionless; land mean is 1. It is the multiplier erosion uses.",
+			"Bright where rain is heavy or evaporation weak; dark in dry and cold interiors."
+	case "rain_shadow":
+		return "Rain shadow, 0 to 1: how strongly downwind drying suppresses precipitation.",
+			"Strongest on the leeward side of mountain belts."
+	}
+	if base, ok := weatherBase(name); ok {
+		return weatherVariableText(base)
 	}
 	return "", ""
 }
 
-// attributesOf lists the world's single-component float64 attributes with
-// their finite range.
+// attributesOf lists the world's drawable float64 attributes with their
+// finite range: every single-component attribute, and every 12-component
+// attribute whose name ends in _monthly. The range and the log heuristic cover
+// all components.
 func attributesOf(w *yaee.World) []attributeInfo {
 	var out []attributeInfo
+	samples := w.NumSamples()
 	for _, a := range w.Attributes {
-		if a.Type != yaee.Float64 || a.Components != 1 || len(a.Float64s) != w.NumSamples() {
+		if a.Type != yaee.Float64 || a.Components < 1 || len(a.Float64s)%a.Components != 0 ||
+			len(a.Float64s)/a.Components != samples {
 			continue
 		}
-		info := attributeInfo{Name: a.Name, Unit: a.Unit, Group: attributeGroup(a.Name), Min: math.Inf(1), Max: math.Inf(-1)}
+		if a.Components != 1 && !(a.Components == 12 && strings.HasSuffix(a.Name, "_monthly")) {
+			continue
+		}
+		info := attributeInfo{
+			Name:       a.Name,
+			Unit:       a.Unit,
+			Components: a.Components,
+			Group:      attributeGroup(a.Name),
+			Min:        math.Inf(1),
+			Max:        math.Inf(-1),
+		}
+		if a.Components == 12 {
+			info.ComponentNames = monthNames
+		}
 		info.Summary, info.LookFor = attributeText(a.Name)
 		sum, count := 0.0, 0
 		for _, v := range a.Float64s {
@@ -163,17 +333,24 @@ func (s *server) attribute(name string) (attributeInfo, bool) {
 	return attributeInfo{}, false
 }
 
-// fieldRequest is one request for an attribute in the mask channel.
+// fieldRequest is one request for an attribute in the mask channel, and which
+// of its components to draw.
 type fieldRequest struct {
-	Name string
-	Log  bool
+	Name      string
+	Component int
+	Log       bool
 }
 
-// fieldParam returns the field query parameter, if any, and its scale. An
-// unknown attribute or scale is an error.
+// fieldParam returns the field query parameter, if any, its component, and
+// its scale. An unknown attribute, a malformed or out-of-range component, a
+// component without field, or an unknown scale is an error.
 func (s *server) fieldParam(r *http.Request) (fieldRequest, error) {
-	values, present := r.URL.Query()["field"]
+	query := r.URL.Query()
+	values, present := query["field"]
 	if !present {
+		if _, hasComponent := query["component"]; hasComponent {
+			return fieldRequest{}, fmt.Errorf("component needs field")
+		}
 		return fieldRequest{}, nil
 	}
 	if len(values) != 1 {
@@ -181,10 +358,24 @@ func (s *server) fieldParam(r *http.Request) (fieldRequest, error) {
 	}
 	info, ok := s.attribute(values[0])
 	if !ok {
-		return fieldRequest{}, fmt.Errorf("no single-component float64 attribute named %q", values[0])
+		return fieldRequest{}, fmt.Errorf("no float64 attribute named %q", values[0])
 	}
-	f := fieldRequest{Name: info.Name, Log: info.Log}
-	switch scale := r.URL.Query().Get("scale"); scale {
+	component := 0
+	if components, present := query["component"]; present {
+		if len(components) != 1 {
+			return fieldRequest{}, fmt.Errorf("component must be given once, got %d values", len(components))
+		}
+		parsed, err := strconv.Atoi(components[0])
+		if err != nil {
+			return fieldRequest{}, fmt.Errorf("component must be an integer, got %q", components[0])
+		}
+		if parsed < 0 || parsed >= info.Components {
+			return fieldRequest{}, fmt.Errorf("component %d is out of range for %q: 0 to %d", parsed, info.Name, info.Components-1)
+		}
+		component = parsed
+	}
+	f := fieldRequest{Name: info.Name, Component: component, Log: info.Log}
+	switch scale := query.Get("scale"); scale {
 	case "":
 	case "linear":
 		f.Log = false

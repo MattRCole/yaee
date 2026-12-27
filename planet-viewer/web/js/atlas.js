@@ -40,6 +40,13 @@ export function alphaGradientCss(rgb) {
   return `linear-gradient(to right, rgb(${r} ${g} ${b} / 0), rgb(${r} ${g} ${b} / 1))`;
 }
 
+// fieldTitle is the atlas heading for a field, with an optional selected
+// component (month) appended after the field name and unit.
+export function fieldTitle(info, componentName = "") {
+  const base = info.unit ? `${info.name} (${info.unit})` : info.name;
+  return componentName ? `${base} · ${componentName}` : base;
+}
+
 // createAtlas builds the atlas box and returns functions that fill or hide it.
 export function createAtlas() {
   const root = document.getElementById("atlas");
@@ -68,8 +75,8 @@ export function createAtlas() {
     body.append(row);
   }
 
-  function showField(info, ramp) {
-    title.textContent = info.unit ? `${info.name} (${info.unit})` : info.name;
+  function showField(info, ramp, componentName = "") {
+    title.textContent = fieldTitle(info, componentName);
     clear();
     addBar(gradientCss(ramp));
     addLabels(ticks(info).map(formatValue));

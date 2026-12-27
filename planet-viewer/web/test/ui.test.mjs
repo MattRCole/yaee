@@ -2,7 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  FIELD_GROUPS, groupAttributes, FEATURE_GROUPS, groupLayers, groupColorEntries
+  FIELD_GROUPS, groupAttributes, FEATURE_GROUPS, groupLayers, groupColorEntries,
+  componentLabels, hasComponentControl, resolveComponent
 } from "../js/ui.js";
 
 const attribute = (name, group) => ({ name, unit: "", min: 0, max: 1, log: false, group });
@@ -32,6 +33,33 @@ test("groupAttributes preserves the server's order within a group", () => {
 test("every field group is listed once in FIELD_GROUPS", () => {
   assert.equal(new Set(FIELD_GROUPS).size, FIELD_GROUPS.length);
   assert.ok(FIELD_GROUPS.includes("Other"));
+  assert.ok(FIELD_GROUPS.includes("Weather"));
+});
+
+test("componentLabels uses component_names and falls back to 1..N", () => {
+  const names = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+  ];
+  const monthly = {
+    name: "tas_monthly", unit: "K", min: 0, max: 1, log: false,
+    components: 12, component_names: names, group: "Weather"
+  };
+  assert.deepEqual(componentLabels(monthly), names);
+  assert.deepEqual(componentLabels({ ...monthly, component_names: undefined }),
+    Array.from({ length: 12 }, (_, index) => String(index + 1)));
+  assert.equal(hasComponentControl(monthly), true);
+  assert.equal(resolveComponent(monthly, 5), 5);
+  assert.equal(resolveComponent(monthly, 12), 0);
+  assert.equal(resolveComponent(monthly, -1), 0);
+});
+
+test("scalar and missing attributes have no component control", () => {
+  const scalar = attribute("elevation", "Geology");
+  assert.deepEqual(componentLabels(scalar), []);
+  assert.deepEqual(componentLabels({ ...scalar, components: 1 }), []);
+  assert.equal(hasComponentControl(scalar), false);
+  assert.equal(resolveComponent(scalar, 5), 0);
 });
 
 test("groupLayers groups by the registry's family and keeps stack order", () => {
