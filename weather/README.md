@@ -129,10 +129,11 @@ The elevation attribute defaults to `eroded_elevation` (km). Gridding averages t
 
 ## Attached attributes
 
-`weather attach` reads the final 12 monthly records of all 29 PlaSiC monthly
-files (120-month output for a 10-year run). It writes 27 monthly fields (the 22
-single-level variables plus the lowest atmospheric level, sigma 0.9833, of
-`ua`, `va`, `ta`, `hus`, `cl`):
+`weather attach` reads the final complete calendar year (12 monthly records,
+January to December) of all 29 PlaSiC monthly files; trailing partial months are
+ignored (120-month output for a 10-year run, or 864 months of a 72-year run).
+It writes 27 monthly fields (the 22 single-level variables plus the lowest
+atmospheric level, sigma 0.9833, of `ua`, `va`, `ta`, `hus`, `cl`):
 
 - `<name>_monthly` (12 components, January to December) for single-level
   variables;

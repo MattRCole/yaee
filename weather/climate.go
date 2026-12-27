@@ -176,8 +176,9 @@ func AttachClimate(w *yaee.World, monthlyDir string) ([]string, error) {
 }
 
 // AttachClimateWithOptions reads PlaSiC's monthly NetCDF output directory and
-// attaches the final year's monthly means (12 components per field, January to
-// December), annual means, and the erosion compatibility fields to w.
+// attaches the final complete calendar year's monthly means (12 components per
+// field, January to December; trailing partial months are ignored), annual
+// means, and the erosion compatibility fields to w.
 //
 // The 27 PlaSiC fields read are all 22 single-level fields plus the lowest
 // atmospheric level (sigma=0.9833) of ua, va, ta, hus, and cl. Masked values
@@ -334,8 +335,9 @@ func AttachClimateWithOptions(w *yaee.World, monthlyDir string, opts AttachOptio
 	return added, nil
 }
 
-// readPlaSiCMonthly reads the final 12 monthly records of one PlaSiC monthly
-// NetCDF variable. For 3-D variables it returns the lowest atmospheric level
+// readPlaSiCMonthly reads the final complete calendar year (12 monthly records,
+// January to December) of one PlaSiC monthly NetCDF variable; trailing partial
+// months are ignored. For 3-D variables it returns the lowest atmospheric level
 // (sigma=0.9833 in the standard T21 build).
 func readPlaSiCMonthly(dir, name string, nlat, nlon int, want3D bool) ([]float64, error) {
 	path := filepath.Join(dir, name+".nc")
@@ -364,16 +366,18 @@ func readPlaSiCMonthly(dir, name string, nlat, nlon int, want3D bool) ([]float64
 		}
 	}
 	ntime := dims[0]
-	if ntime < 12 {
-		return nil, fmt.Errorf("weather: %s: only %d monthly records, need at least 12", path, ntime)
+	completeMonths := ntime - ntime%12
+	if completeMonths < 12 {
+		return nil, fmt.Errorf("weather: %s: only %d monthly records, need at least 12 complete months", path, ntime)
 	}
+	first := completeMonths - 12
 	slab := make([]float64, 12*nlat*nlon)
 	nlev := 1
 	if want3D {
 		nlev = dims[1]
 	}
 	for m := 0; m < 12; m++ {
-		t := ntime - 12 + m
+		t := first + m
 		for i := 0; i < nlat; i++ {
 			for j := 0; j < nlon; j++ {
 				var src int

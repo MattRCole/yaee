@@ -248,6 +248,51 @@ func TestWriteSurfaceSeededFromMonthly(t *testing.T) {
 	}
 }
 
+func TestReadPlaSiCMonthlyAlignsCompleteYear(t *testing.T) {
+	dir := t.TempDir()
+	f, err := ncCreate(filepath.Join(dir, "tas.nc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeDim, err := f.defDim("time", 15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latDim, err := f.defDim("lat", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lonDim, err := f.defDim("lon", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	varid, err := f.defVarDouble("tas", timeDim, latDim, lonDim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vals := make([]float64, 15*2*2)
+	for ty := 0; ty < 15; ty++ {
+		for i := 0; i < 4; i++ {
+			vals[ty*4+i] = float64(ty)
+		}
+	}
+	if err := f.putVarDouble(varid, vals); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.close(); err != nil {
+		t.Fatal(err)
+	}
+	slab, err := readPlaSiCMonthly(dir, "tas", 2, 2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for m := 0; m < 12; m++ {
+		if slab[m*4] != float64(m) {
+			t.Fatalf("month %d = %g, want %d (trailing partial months should be ignored)", m, slab[m*4], m)
+		}
+	}
+}
+
 func TestAttachClimateWithLandAttribute(t *testing.T) {
 	dir := t.TempDir()
 	monthlyDir := filepath.Join(dir, "monthly")
