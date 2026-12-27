@@ -31,9 +31,10 @@ go run ./cmd/weather surface \
   -height-attribute eroded_elevation
 
 # 2. Run PlaSiC through mpirun. -ranks must equal the NPRO compiled into plasic.x.
+# Default -ranks is 16 (measured ~245 steps/s on a Ryzen 9 7950X3D vs ~215 at 8).
 go run ./cmd/weather run \
-  -plasic /path/to/PlaSiC/build/T21_L10_MPI_P8_O16/plasic.x \
-  -ranks 8 \
+  -plasic /path/to/PlaSiC/build/T21_L10_MPI_P16_O16/plasic.x \
+  -ranks 16 \
   -data-dir ../tmp/plasic-climate/surface \
   -monthly-dir ../tmp/plasic-climate/monthly \
   -progress ../tmp/plasic-climate/progress.txt \

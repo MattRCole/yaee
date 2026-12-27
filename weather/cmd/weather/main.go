@@ -118,7 +118,7 @@ func runModel(args []string) int {
 	fs := flag.NewFlagSet("weather run", flag.ContinueOnError)
 	mpirun := fs.String("mpirun", "mpirun", "MPI launcher")
 	plasic := fs.String("plasic", "", "path to plasic.x (required)")
-	ranks := fs.Int("ranks", 8, "number of MPI ranks; must equal PlaSiC's compile-time NPRO")
+	ranks := fs.Int("ranks", 16, "number of MPI ranks; must equal PlaSiC's compile-time NPRO")
 	dataDir := fs.String("data-dir", "", "PlaSiC surface data root (required)")
 	monthlyDir := fs.String("monthly-dir", "", "PlaSiC monthly NetCDF output directory (required)")
 	statusOut := fs.String("status", "", "PlaSiC final restart path (default <monthly-dir>/../status)")
