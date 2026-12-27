@@ -41,10 +41,40 @@ export function alphaGradientCss(rgb) {
 }
 
 // fieldTitle is the atlas heading for a field, with an optional selected
-// component (month) appended after the field name and unit.
-export function fieldTitle(info, componentName = "") {
-  const base = info.unit ? `${info.name} (${info.unit})` : info.name;
+// component (month) appended after the field name and unit. The optional
+// displayUnit overrides the native info.unit for display-only conversions.
+export function fieldTitle(info, componentName = "", displayUnit = info.unit) {
+  const base = displayUnit ? `${info.name} (${displayUnit})` : info.name;
   return componentName ? `${base} · ${componentName}` : base;
+}
+
+// unitOptions returns the native unit followed by the attribute's valid
+// alternate_units from /meta. Each option is {unit, scale, offset, native}.
+export function unitOptions(info) {
+  const nativeUnit = typeof info?.unit === "string" ? info.unit : "";
+  const options = [{ unit: nativeUnit, scale: 1, offset: 0, native: true }];
+  const seen = new Set([nativeUnit]);
+  const alternates = Array.isArray(info?.alternate_units) ? info.alternate_units : [];
+  for (const alt of alternates) {
+    if (!alt || typeof alt.unit !== "string" || alt.unit.trim() === "") continue;
+    if (seen.has(alt.unit)) continue;
+    if (!Number.isFinite(alt.scale) || alt.scale <= 0) continue;
+    if (!Number.isFinite(alt.offset)) continue;
+    seen.add(alt.unit);
+    options.push({ unit: alt.unit, scale: alt.scale, offset: alt.offset, native: false });
+  }
+  return options;
+}
+
+// convertValue applies one unit conversion: value*scale + offset.
+export function convertValue(value, conversion) {
+  return value * conversion.scale + conversion.offset;
+}
+
+// convertTicks returns the field's labelled values converted to the given
+// unit, keeping their order (scale is positive).
+export function convertTicks(info, conversion) {
+  return ticks(info).map(value => convertValue(value, conversion));
 }
 
 // createAtlas builds the atlas box and returns functions that fill or hide it.
@@ -52,6 +82,8 @@ export function createAtlas() {
   const root = document.getElementById("atlas");
   const title = document.getElementById("atlasTitle");
   const body = document.getElementById("atlasBody");
+  let lastField = null;
+  let selectedUnit = "";
 
   function clear() {
     body.replaceChildren();
@@ -75,11 +107,38 @@ export function createAtlas() {
     body.append(row);
   }
 
-  function showField(info, ramp, componentName = "") {
-    title.textContent = fieldTitle(info, componentName);
+  function addUnitControl(options, selected) {
+    const label = document.createElement("label");
+    label.className = "atlas-unit";
+    label.textContent = "Unit";
+    const select = document.createElement("select");
+    select.id = "atlasUnit";
+    for (const option of options) {
+      const node = document.createElement("option");
+      node.value = option.unit;
+      node.textContent = option.unit;
+      select.append(node);
+    }
+    select.value = selected;
+    select.addEventListener("change", () => {
+      selectedUnit = select.value;
+      renderField();
+    });
+    label.append(select);
+    body.append(label);
+  }
+
+  function renderField() {
+    if (!lastField) return;
+    const { info, ramp, componentName } = lastField;
+    const options = unitOptions(info);
+    const chosen = options.find(option => option.unit === selectedUnit) ?? options[0];
+    selectedUnit = chosen.unit;
+    title.textContent = fieldTitle(info, componentName, chosen.unit);
     clear();
+    if (options.length > 1) addUnitControl(options, chosen.unit);
     addBar(gradientCss(ramp));
-    addLabels(ticks(info).map(formatValue));
+    addLabels(convertTicks(info, chosen).map(formatValue));
     if (info.log) {
       const note = document.createElement("div");
       note.className = "atlas-note";
@@ -91,6 +150,11 @@ export function createAtlas() {
     root.hidden = false;
   }
 
+  function showField(info, ramp, componentName = "") {
+    lastField = { info, ramp, componentName };
+    renderField();
+  }
+
   function addText(text) {
     const line = document.createElement("p");
     line.className = "atlas-text";
@@ -99,6 +163,7 @@ export function createAtlas() {
   }
 
   function showLayer(type, rgb, classes = [], info = {}) {
+    lastField = null;
     title.textContent = type;
     clear();
     addBar(alphaGradientCss(rgb));

@@ -40,14 +40,17 @@ func monthlyWorld(t *testing.T) *yaee.World {
 		}
 	}
 	precip := make([]float64, samples)
+	tempC := make([]float64, samples)
 	for i := range precip {
 		precip[i] = float64(i) * 10
+		tempC[i] = float64(i) - 10
 	}
 	w.Attributes = append(w.Attributes,
 		yaee.Attribute{Name: "tas_monthly", Unit: "K", Type: yaee.Float64, Components: 12, Float64s: monthly},
 		yaee.Attribute{Name: "wind", Unit: "m/s", Type: yaee.Float64, Components: 3, Float64s: vector},
 		yaee.Attribute{Name: "seasons", Unit: "K", Type: yaee.Float64, Components: 12, Float64s: seasons},
 		yaee.Attribute{Name: "precipitation_mm_per_year", Unit: "mm/yr", Type: yaee.Float64, Components: 1, Float64s: precip},
+		yaee.Attribute{Name: "temperature_c", Unit: "°C", Type: yaee.Float64, Components: 1, Float64s: tempC},
 	)
 	return w
 }
@@ -250,6 +253,43 @@ func TestMetaMonthlyAttribute(t *testing.T) {
 	if _, present := byName["seasons"]; present {
 		t.Error("the 12-component non-_monthly seasons attribute is in /meta, want it excluded")
 	}
+	checkAlternates := func(name string, want []map[string]any) {
+		t.Helper()
+		raw, ok := byName[name]["alternate_units"]
+		if len(want) == 0 {
+			if ok {
+				t.Errorf("%s alternate_units = %v, want omitted", name, raw)
+			}
+			return
+		}
+		if !ok {
+			t.Fatalf("%s has no alternate_units", name)
+		}
+		got, ok := raw.([]any)
+		if !ok || len(got) != len(want) {
+			t.Fatalf("%s alternate_units = %v, want %v", name, raw, want)
+		}
+		for i, wantEntry := range want {
+			gotEntry, ok := got[i].(map[string]any)
+			if !ok {
+				t.Fatalf("%s alternate_units[%d] = %v", name, i, got[i])
+			}
+			for k, wantValue := range wantEntry {
+				if gotEntry[k] != wantValue {
+					t.Errorf("%s alternate_units[%d].%s = %v, want %v", name, i, k, gotEntry[k], wantValue)
+				}
+			}
+		}
+	}
+	checkAlternates("tas_monthly", []map[string]any{
+		{"unit": "°C", "scale": 1.0, "offset": -273.15},
+		{"unit": "°F", "scale": 1.8, "offset": -459.67},
+	})
+	checkAlternates("temperature_c", []map[string]any{
+		{"unit": "°F", "scale": 1.8, "offset": 32.0},
+	})
+	checkAlternates("elevation", nil)
+	checkAlternates("precipitation_mm_per_year", nil)
 }
 
 func TestMonthlyFieldComponents(t *testing.T) {

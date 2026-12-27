@@ -2,7 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  formatValue, ticks, gradientCss, alphaGradientCss, fieldTitle
+  formatValue, ticks, gradientCss, alphaGradientCss, fieldTitle,
+  unitOptions, convertValue, convertTicks
 } from "../js/atlas.js";
 
 test("formatValue is compact and keeps a sign", () => {
@@ -26,8 +27,51 @@ test("fieldTitle names the field, unit, and selected component", () => {
   const info = { name: "tas_monthly", unit: "K" };
   assert.equal(fieldTitle(info), "tas_monthly (K)");
   assert.equal(fieldTitle(info, "Jan"), "tas_monthly (K) · Jan");
+  assert.equal(fieldTitle(info, "Jan", "°F"), "tas_monthly (°F) · Jan");
   assert.equal(fieldTitle({ name: "elevation", unit: "" }), "elevation");
   assert.equal(fieldTitle({ name: "elevation", unit: "" }, "Jan"), "elevation · Jan");
+});
+
+test("unitOptions uses alternate_units and filters invalid entries", () => {
+  const info = {
+    unit: "K",
+    alternate_units: [
+      { unit: "°C", scale: 1.0, offset: -273.15 },
+      { unit: "°F", scale: 1.8, offset: -459.67 },
+      { unit: "bad-scale", scale: 0, offset: 0 },
+      { unit: "bad-offset", scale: 1, offset: Infinity },
+      { unit: "", scale: 1, offset: 0 },
+      { unit: "K", scale: 1, offset: 0 }
+    ]
+  };
+  assert.deepEqual(unitOptions(info).map(option => option.unit), ["K", "°C", "°F"]);
+  assert.equal(unitOptions(info)[0].native, true);
+  assert.deepEqual(unitOptions({ unit: "mm/year" }), [
+    { unit: "mm/year", scale: 1, offset: 0, native: true }
+  ]);
+  assert.deepEqual(
+    unitOptions({ unit: "°C", alternate_units: [{ unit: "°F", scale: 1.8, offset: 32 }] })
+      .map(option => option.unit),
+    ["°C", "°F"]
+  );
+});
+
+test("convertTicks converts min, middle, and max", () => {
+  const close = (got, want) => {
+    assert.ok(Math.abs(got - want) < 1e-9, `${got} vs ${want}`);
+  };
+  const kelvin = { min: 273.15, max: 283.15, log: false };
+  const celsius = { unit: "°C", scale: 1.0, offset: -273.15 };
+  const fahrenheit = { unit: "°F", scale: 1.8, offset: -459.67 };
+  const kToC = convertTicks(kelvin, celsius);
+  const kToF = convertTicks(kelvin, fahrenheit);
+  for (const [got, want] of kToC.map((v, i) => [v, [0, 5, 10][i]])) close(got, want);
+  for (const [got, want] of kToF.map((v, i) => [v, [32, 41, 50][i]])) close(got, want);
+  const cToF = convertTicks(
+    { min: -40, max: 100, log: false }, { unit: "°F", scale: 1.8, offset: 32 }
+  );
+  for (const [got, want] of cToF.map((v, i) => [v, [-40, 86, 212][i]])) close(got, want);
+  close(convertValue(273.15, celsius), 0);
 });
 
 test("gradientCss lists the stops in order", () => {

@@ -19,6 +19,32 @@ var monthNames = []string{
 	"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 }
 
+// unitConversion describes one display-only alternate unit for an attribute.
+// The displayed value is value*Scale + Offset; the stored data, min/max, and
+// mask normalization stay in the attribute's native Unit.
+type unitConversion struct {
+	Unit   string  `json:"unit"`
+	Scale  float64 `json:"scale"`
+	Offset float64 `json:"offset"`
+}
+
+// alternateUnitsForUnit returns the display-only alternate units for a native
+// unit, or nil when there is none. Only affine conversions are offered.
+func alternateUnitsForUnit(unit string) []unitConversion {
+	switch unit {
+	case "K":
+		return []unitConversion{
+			{Unit: "°C", Scale: 1.0, Offset: -273.15},
+			{Unit: "°F", Scale: 1.8, Offset: -459.67},
+		}
+	case "°C":
+		return []unitConversion{
+			{Unit: "°F", Scale: 1.8, Offset: 32.0},
+		}
+	}
+	return nil
+}
+
 // attributeInfo describes one per-sample attribute a client can draw in the
 // mask channel: a scalar, or one of a 12-component _monthly attribute's
 // monthly components.
@@ -36,6 +62,8 @@ type attributeInfo struct {
 	// ComponentNames names each component in index order. It is omitted for
 	// a single-component attribute.
 	ComponentNames []string `json:"component_names,omitempty"`
+	// AlternateUnits lists display-only unit conversions, omitted when none.
+	AlternateUnits []unitConversion `json:"alternate_units,omitempty"`
 	// Summary is a one-line explanation of the attribute.
 	Summary string `json:"summary,omitempty"`
 	// LookFor says what to look for in an image of it.
@@ -272,12 +300,13 @@ func attributesOf(w *yaee.World) []attributeInfo {
 			continue
 		}
 		info := attributeInfo{
-			Name:       a.Name,
-			Unit:       a.Unit,
-			Components: a.Components,
-			Group:      attributeGroup(a.Name),
-			Min:        math.Inf(1),
-			Max:        math.Inf(-1),
+			Name:           a.Name,
+			Unit:           a.Unit,
+			Components:     a.Components,
+			AlternateUnits: alternateUnitsForUnit(a.Unit),
+			Group:          attributeGroup(a.Name),
+			Min:            math.Inf(1),
+			Max:            math.Inf(-1),
 		}
 		if a.Components == 12 {
 			info.ComponentNames = monthNames

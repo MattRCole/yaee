@@ -106,6 +106,10 @@ returns JSON:
         "log": false, "components": 12,
         "component_names": ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
                              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+        "alternate_units": [
+          {"unit": "°C", "scale": 1.0, "offset": -273.15},
+          {"unit": "°F", "scale": 1.8, "offset": -459.67}
+        ],
         "group": "Weather"}
      ],
      "max_level": 9, "default_n": 64, "max_n": 256}
@@ -122,6 +126,18 @@ orders of magnitude, as drainage area does), and `components`, which is 1 or
 abbreviations `Jan` through `Dec`; it is omitted for a single-component entry.
 Any listed attribute may be requested as a tile's `field`; a 12-component field
 is selected with `component`.
+
+Each attribute may also carry `alternate_units`, an optional array of
+display-only unit conversions:
+
+    {"unit": "°C", "scale": 1.0, "offset": -273.15}
+
+For an entry `{unit, scale, offset}`, the displayed value in `unit` is
+`value * scale + offset`, where `value` is in the attribute's native `unit`.
+`scale` is finite and positive, and `offset` is finite. An entry whose `unit`
+is empty or equal to the native unit is ignored. The field is omitted when the
+native unit has no alternate. Alternate units affect display labels only: they
+never change `min`, `max`, the tile mask byte, or its normalization.
 
 `summary` and `look_for` are omitted when empty. When present they are
 one-line explanations of the attribute and of what to look for in an image of
