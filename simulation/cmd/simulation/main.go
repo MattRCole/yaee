@@ -53,7 +53,8 @@ Commands:
   travel      List the overland transport graph as JSON.
   tellings    List tellings, sent or arrived, as JSON.
   rivers      Derive the sample-level river map from a yaee datafile as JSON.
-  substrate   Show an artifact's substrate cells, optionally only river cells, as JSON.
+  lakes       Derive the sample-level lake map from a yaee datafile as JSON.
+  substrate   Show an artifact's substrate cells, optionally only river or lake cells, as JSON.
   materialize Materialize a settlement's fine detail in an artifact.
   override    Apply a GM override to an artifact.
   branch      Fork an artifact onto a new branch.
@@ -116,6 +117,8 @@ func run(ctx context.Context, args []string) int {
 		err = tellingsCommand(args[1:])
 	case "rivers":
 		err = riversCommand(args[1:])
+	case "lakes":
+		err = lakesCommand(args[1:])
 	case "substrate":
 		err = substrateCommand(args[1:])
 	case "materialize":
@@ -232,6 +235,7 @@ func runCommand(ctx context.Context, args []string) error {
 	tellingMaxHops := fs.Int("telling-max-hops", simulation.DefaultConfig().TellingMaxHops, "maximum hops a telling may travel")
 	tellingDecay := fs.Float64("telling-decay", simulation.DefaultConfig().TellingDecay, "confidence multiplier per relay hop")
 	famineFear := fs.Float64("famine-fear-penalty", simulation.DefaultConfig().FamineFearGrowthPenalty, "share of growth removed at full famine_nearby confidence")
+	lakeMinDepth := fs.Float64("lake-min-depth", simulation.DefaultConfig().LakeMinDepthKm, "least lake depth for a lake sample, km")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -252,6 +256,7 @@ func runCommand(ctx context.Context, args []string) error {
 	cfg.TellingMaxHops = *tellingMaxHops
 	cfg.TellingDecay = *tellingDecay
 	cfg.FamineFearGrowthPenalty = *famineFear
+	cfg.LakeMinDepthKm = *lakeMinDepth
 	eng, err := simulation.New(w, cfg)
 	if err != nil {
 		return err
@@ -670,11 +675,42 @@ func riversCommand(args []string) error {
 	return writeJSONFile(rm, *out)
 }
 
+func lakesCommand(args []string) error {
+	fs := flag.NewFlagSet("lakes", flag.ContinueOnError)
+	in := fs.String("in", "", "input yaee datafile (required)")
+	out := fs.String("out", "", "output JSON file; empty means standard output")
+	minDepth := fs.Float64("min-depth-km", simulation.DefaultConfig().LakeMinDepthKm, "least lake depth for a lake sample, km")
+	summaryOnly := fs.Bool("summary-only", false, "omit the segments and print only the counts")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "lakes needs -in"}
+	}
+	w := loadWorld(*in)
+	lm, err := simulation.NewLakeMap(w, *minDepth)
+	if err != nil {
+		return err
+	}
+	if *summaryOnly {
+		summary := struct {
+			Samples     int     `json:"samples"`
+			LandSamples int     `json:"land_samples"`
+			MinDepthKm  float64 `json:"min_depth_km"`
+			LakeSamples int     `json:"lake_samples"`
+			MaxDepthKm  float64 `json:"max_depth_km"`
+		}{lm.Samples, lm.LandSamples, lm.MinDepthKm, lm.LakeSamples, lm.MaxDepthKm}
+		return writeJSONFile(summary, *out)
+	}
+	return writeJSONFile(lm, *out)
+}
+
 func substrateCommand(args []string) error {
 	fs := flag.NewFlagSet("substrate", flag.ContinueOnError)
 	in := fs.String("in", "", "simulation artifact (required)")
 	out := fs.String("out", "", "output JSON file; empty means standard output")
 	riversOnly := fs.Bool("rivers-only", false, "only cells with at least one river sample")
+	lakesOnly := fs.Bool("lakes-only", false, "only cells with at least one lake sample")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -688,34 +724,43 @@ func substrateCommand(args []string) error {
 		if *riversOnly && c.RiverSamples == 0 {
 			continue
 		}
+		if *lakesOnly && c.LakeSamples == 0 {
+			continue
+		}
 		cells = append(cells, c)
 	}
 	view := struct {
-		RadiusKm               float64           `json:"radius_km"`
-		CellDegrees            float64           `json:"cell_degrees"`
-		Rows                   int               `json:"rows"`
-		Cols                   int               `json:"cols"`
-		HeightAttribute        string            `json:"height_attribute"`
-		TemperatureAttribute   string            `json:"temperature_attribute,omitempty"`
-		PrecipitationAttribute string            `json:"precipitation_attribute,omitempty"`
-		DrainageAttribute      string            `json:"drainage_attribute,omitempty"`
-		ReceiverAttribute      string            `json:"receiver_attribute,omitempty"`
-		RiverMinDrainageKm2    float64           `json:"river_min_drainage_km2"`
-		Hash                   string            `json:"hash"`
-		Cells                  []simulation.Cell `json:"cells"`
+		RadiusKm                 float64           `json:"radius_km"`
+		CellDegrees              float64           `json:"cell_degrees"`
+		Rows                     int               `json:"rows"`
+		Cols                     int               `json:"cols"`
+		HeightAttribute          string            `json:"height_attribute"`
+		TemperatureAttribute     string            `json:"temperature_attribute,omitempty"`
+		PrecipitationAttribute   string            `json:"precipitation_attribute,omitempty"`
+		DrainageAttribute        string            `json:"drainage_attribute,omitempty"`
+		ReceiverAttribute        string            `json:"receiver_attribute,omitempty"`
+		RiverMinDrainageKm2      float64           `json:"river_min_drainage_km2"`
+		FilledElevationAttribute string            `json:"filled_elevation_attribute,omitempty"`
+		LakeDepthAttribute       string            `json:"lake_depth_attribute,omitempty"`
+		LakeMinDepthKm           float64           `json:"lake_min_depth_km"`
+		Hash                     string            `json:"hash"`
+		Cells                    []simulation.Cell `json:"cells"`
 	}{
-		RadiusKm:               sub.RadiusKm,
-		CellDegrees:            sub.CellDegrees,
-		Rows:                   sub.Rows,
-		Cols:                   sub.Cols,
-		HeightAttribute:        sub.HeightAttribute,
-		TemperatureAttribute:   sub.TemperatureAttribute,
-		PrecipitationAttribute: sub.PrecipitationAttribute,
-		DrainageAttribute:      sub.DrainageAttribute,
-		ReceiverAttribute:      sub.ReceiverAttribute,
-		RiverMinDrainageKm2:    sub.RiverMinDrainageKm2,
-		Hash:                   sub.Hash,
-		Cells:                  cells,
+		RadiusKm:                 sub.RadiusKm,
+		CellDegrees:              sub.CellDegrees,
+		Rows:                     sub.Rows,
+		Cols:                     sub.Cols,
+		HeightAttribute:          sub.HeightAttribute,
+		TemperatureAttribute:     sub.TemperatureAttribute,
+		PrecipitationAttribute:   sub.PrecipitationAttribute,
+		DrainageAttribute:        sub.DrainageAttribute,
+		ReceiverAttribute:        sub.ReceiverAttribute,
+		RiverMinDrainageKm2:      sub.RiverMinDrainageKm2,
+		FilledElevationAttribute: sub.FilledElevationAttribute,
+		LakeDepthAttribute:       sub.LakeDepthAttribute,
+		LakeMinDepthKm:           sub.LakeMinDepthKm,
+		Hash:                     sub.Hash,
+		Cells:                    cells,
 	}
 	return writeJSONFile(view, *out)
 }

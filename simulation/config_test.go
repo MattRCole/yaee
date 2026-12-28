@@ -48,6 +48,8 @@ func TestValidateRejectsEachField(t *testing.T) {
 		{"FamineFearGrowthPenalty above one", func(c *Config) { c.FamineFearGrowthPenalty = 1.1 }},
 		{"RiverMinDrainageKm2 zero", func(c *Config) { c.RiverMinDrainageKm2 = 0 }},
 		{"RiverMinDrainageKm2 negative", func(c *Config) { c.RiverMinDrainageKm2 = -1 }},
+		{"LakeMinDepthKm zero", func(c *Config) { c.LakeMinDepthKm = 0 }},
+		{"LakeMinDepthKm negative", func(c *Config) { c.LakeMinDepthKm = -0.1 }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

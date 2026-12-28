@@ -12,15 +12,15 @@ changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
 
 ## Status
 
-The module is at version `0.6.0-alpha`. It has the simulation kernel and the
+The module is at version `0.7.0-alpha`. It has the simulation kernel and the
 first subsistence slice, a mechanism scheduler, a plural entity and relation
 store with a relation lifecycle, a first-class belief store, information
-transport with tellings, and river/freshwater hydrology in the substrate:
+transport with tellings, and river/lake/freshwater hydrology in the substrate:
 
 - a static `Substrate` read from a yaee world (coarse lat/lon cells with land
-  fraction, elevation, temperature, precipitation, coastal distance, land and
-  river sample counts, river share, max drainage area, freshwater,
-  suitability, and carrying capacity);
+  fraction, elevation, temperature, precipitation, coastal distance, land,
+  river, and lake sample counts, river and lake shares, max drainage area, max
+  lake depth, freshwater, suitability, and carrying capacity);
 - initial `Settlement`s founded on habitable cells, each registered as an
   `Entity` of kind `settlement`;
 - an ordered mechanism schedule (phases; see `docs/mechanism-contract.md`) with
@@ -30,6 +30,10 @@ transport with tellings, and river/freshwater hydrology in the substrate:
   `receiver` attributes (Strahler order, downstream receiver, lat/lon), plus
   per-cell river aggregation that raises freshwater and carrying capacity on
   cells containing rivers;
+- a sample-level lake/basin map derived from erosion's `lake_depth` and
+  `filled_elevation` attributes (floor, spill elevation, depth, lat/lon), plus
+  per-cell lake aggregation that raises freshwater and carrying capacity on
+  cells containing lakes;
 - a yearly step in which each settlement has a seeded harvest, grows
   logistically toward capacity, stores food, can suffer a famine, can hold a
   mythic or empirical belief about the famine, gets a census if literate, and
@@ -61,12 +65,12 @@ transport with tellings, and river/freshwater hydrology in the substrate:
 - a JSON simulation artifact with a versioned magic header;
 - the `cmd/simulation` development command.
 
-Deliberately not modelled yet: flora, fauna, lakes and aquifers, institutions
-as behaviour, trade, conflict, technology, language, and multiple
-materialization levels. The substrate is the seam where environment inputs
-arrive; `Substrate` falls back to latitude/elevation and precipitation formulas
-when the climate or hydrology attributes are absent. See `PLAN.md` for the slice
-list.
+Deliberately not modelled yet: flora, fauna, aquifers, reservoirs as artificial
+structures, institutions as behaviour, trade, conflict, technology, language,
+and multiple materialization levels. The substrate is the seam where
+environment inputs arrive; `Substrate` falls back to latitude/elevation and
+precipitation formulas when the climate or hydrology attributes are absent.
+See `PLAN.md` for the slice list.
 
 ## Inputs
 
@@ -82,6 +86,8 @@ Attributes it uses today:
 | `precipitation` | Read as relative precipitation when present as single-component float64. Otherwise a latitude fallback is used. |
 | `drainage_area` | Read as upstream area in km² when present as single-component float64. A land sample at or above `Config.RiverMinDrainageKm2` is a river sample. |
 | `receiver` | Read as the downstream sample index when present as single-component int32; recorded as used and needed by `NewRiverMap` for river segments. |
+| `lake_depth` | Read as depth below the spill elevation in km when present as single-component float64. A land sample at or above `Config.LakeMinDepthKm` is a lake sample. |
+| `filled_elevation` | Read as the spill surface in km when present as single-component float64; recorded as used and used by `NewLakeMap` for the surface elevation. |
 
 Every other attribute is ignored by the simulation: `runoff`, `rain_shadow`,
 `soil_depth`, `sediment_depth`, `fluvial_erosion_km`, `hillslope_change_km`,
@@ -114,7 +120,7 @@ what it did.
 | Type | Meaning |
 |---|---|
 | `Substrate` | The static coarse cell grid read from one yaee world. Holds `Cells`, the attributes it used, and a `Hash`. |
-| `Cell` | One coarse cell: centre, area, land fraction, means, coast distance, land/river sample counts, river share, max drainage area, freshwater, suitability, habitable area, capacity. |
+| `Cell` | One coarse cell: centre, area, land fraction, means, coast distance, land/river/lake sample counts, river/lake shares, max drainage area, max lake depth, freshwater, suitability, habitable area, capacity. |
 | `Settlement` | One inhabited place: population, food stock, capacity, literacy, beliefs, event references. |
 | `Entity` | A thing with stable identity: settlement, person, people, polity, institution, or another kind. Not tied to territory. |
 | `Relation` | A typed, time-scoped edge between entities (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or another kind), with strength 0 to 1. |
@@ -122,6 +128,7 @@ what it did.
 | `TravelEdge` | One directed edge of the overland transport graph: endpoints, great-circle distance, travel days. |
 | `Telling` | One hop of news between settlements: origin event, sender, receiver, proposition/label/numeric, confidence, channel, hops, sent and arrival days, delivery state, event IDs. |
 | `RiverMap` | Sample-level river network from a yaee world: counts and `RiverSegment`s with lat/lon, drainage area, Strahler order, and downstream receiver. |
+| `LakeMap` | Sample-level lake/basin map from a yaee world: counts, max depth, and `LakeSegment`s with lat/lon, floor elevation, spill elevation, and depth. |
 | `MechanismInfo` | The name, phase, stream, and description of one registered mechanism. |
 | `Event` | One immutable journal entry: id, branch, sequence, time, type, subjects, before/after fields, cause, contributors, reason, importance, recorded flag, evidence, detail. |
 | `Snapshot` | The authoritative settlement state at one time, plus total population. |
@@ -144,6 +151,7 @@ what it did.
 | `belief.go` | `Belief`, `BeliefQuery`, `Beliefs`, `Belief`, `QueryBeliefs`, `SetBelief` |
 | `transport.go` | `TravelEdge`, `Telling`, `TellingQuery`, `TravelEdges`, `Tellings`, `QueryTellings`, and the travel graph |
 | `rivers.go` | `RiverMap`, `RiverSegment`, `NewRiverMap`, Strahler order, and the drainage attribute constants |
+| `lakes.go` | `LakeMap`, `LakeSegment`, `NewLakeMap`, and the lake attribute constants |
 | `engine.go` | `Engine`, `New`, `Settlement`, `Snapshot`, `Advance`, step, subsistence, update helpers |
 | `commands.go` | `Materialize`, `Override`, `Branch` |
 | `query.go` | `Query`, `QueryEvents`, `Explain` and their types |
@@ -154,6 +162,7 @@ what it did.
 | `docs/entity-contract.md` | Entities, typed relations, validity intervals, and as-of queries |
 | `docs/information-contract.md` | Transport graph, tellings, delivery, relay decay, arrival and belief rules |
 | `docs/rivers-contract.md` | Drainage attributes, sample-level river map, substrate river fields, and river commands |
+| `docs/lakes-contract.md` | Lake depth attributes, sample-level lake map, substrate lake fields, and lake commands |
 | `docs/level-contract.md` | How coarse and fine levels refine each other |
 | `docs/event-schema.md` | Event schema, event types, recording and belief rules |
 | `docs/query-contract.md` | Views, queries, facts, gaps, causal chains |
@@ -223,14 +232,18 @@ edges := eng.TravelEdges()
 tellings := eng.Tellings()
 late := eng.QueryTellings(simulation.TellingQuery{To: "settlement-0001", ArrivedBy: 730})
 
-// The exact sample-level river map of a world (needs erosion's drainage_area
-// and receiver attributes).
+// The exact sample-level river and lake maps of a world (need erosion's
+// attributes).
 rivers, err := simulation.NewRiverMap(world, cfg.RiverMinDrainageKm2)
-// Per-cell river fields are on the substrate cells:
+lakes, err := simulation.NewLakeMap(world, cfg.LakeMinDepthKm)
+// Per-cell water fields are on the substrate cells:
 for _, c := range eng.Substrate().Cells {
     _ = c.RiverSamples
     _ = c.RiverShare
     _ = c.MaxDrainageAreaKm2
+    _ = c.LakeSamples
+    _ = c.LakeShare
+    _ = c.MaxLakeDepthKm
     _ = c.Freshwater
 }
 ```
@@ -289,11 +302,13 @@ go run ./cmd/simulation travel -in ../tmp/sim.json
 go run ./cmd/simulation tellings -in ../tmp/sim.json -proposition famine_nearby
 go run ./cmd/simulation log -in ../tmp/sim.json -type telling_arrived | head
 
-# The sample-level river map from an eroded world, and the substrate's
-# river cells from an artifact.
+# The sample-level river and lake maps from an eroded world, and the
+# substrate's water cells from an artifact.
 go run ./cmd/simulation rivers -in ../tmp/erosion-out.yaee -summary-only
 go run ./cmd/simulation rivers -in ../tmp/erosion-out.yaee -out ../tmp/rivers.json
+go run ./cmd/simulation lakes -in ../tmp/eroded-25km-lakes.yaee -summary-only
 go run ./cmd/simulation substrate -in ../tmp/sim.json -rivers-only
+go run ./cmd/simulation substrate -in ../tmp/sim.json -lakes-only
 
 # Materialize a settlement, override it, or fork the history.
 go run ./cmd/simulation materialize -in ../tmp/sim.json -out ../tmp/sim-mat.json \
@@ -322,6 +337,7 @@ writes an artifact. Every other `Config` field keeps its `DefaultConfig` value.
 | `-telling-max-hops` | int | 2 | maximum hops a telling may travel |
 | `-telling-decay` | float64 | 0.85 | confidence multiplier per relay hop |
 | `-famine-fear-penalty` | float64 | 0.5 | share of growth removed at full `famine_nearby` confidence |
+| `-lake-min-depth` | float64 | 0.01 | least lake depth for a lake sample, km |
 
 `query`
 
@@ -425,6 +441,15 @@ this settlement), `-to` (only edges to this settlement).
 | `-min-drainage-km2` | float64 | 10000 | least drainage area for a river sample |
 | `-summary-only` | bool | false | omit `segments` and print only the counts |
 
+`lakes` reads a yaee datafile (not an artifact) and writes the sample-level lake map as JSON.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `-in` | string | required | input yaee datafile |
+| `-out` | string | standard output | output JSON file |
+| `-min-depth-km` | float64 | 0.01 | least lake depth for a lake sample |
+| `-summary-only` | bool | false | omit `segments` and print only the counts and maximum depth |
+
 `substrate` reads a simulation artifact and writes its substrate header and cells as JSON.
 
 | Flag | Type | Default | Meaning |
@@ -432,13 +457,14 @@ this settlement), `-to` (only edges to this settlement).
 | `-in` | string | required | simulation artifact |
 | `-out` | string | standard output | output JSON file |
 | `-rivers-only` | bool | false | only cells with at least one river sample |
+| `-lakes-only` | bool | false | only cells with at least one lake sample |
 
 `explain`: `-in` (required), `-event` (required).
 `materialize`: `-in`, `-out`, `-settlement` (all required).
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.6.0-alpha`.
+`version` prints `0.7.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -478,7 +504,8 @@ no tectonic motion) and a famine-prone config so that a full run takes
 milliseconds. They cover config validation, substrate coverage and attributes,
 mechanism order and no-op invariance, entity/relation invariants, relation
 lifecycle and as-of queries, first-class beliefs and their snapshots,
-transport graph and telling delivery, belief-driven decisions, river maps and
-river aggregation in the substrate, determinism, invariants, causal chains,
-query views and gaps, artifact round trips and errors, branch isolation,
-override journaling, and materialization conservation and surprise budgets.
+transport graph and telling delivery, belief-driven decisions, river and lake
+maps and their aggregation in the substrate, determinism, invariants, causal
+chains, query views and gaps, artifact round trips and errors, branch
+isolation, override journaling, and materialization conservation and surprise
+budgets.

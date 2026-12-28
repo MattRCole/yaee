@@ -77,7 +77,7 @@ between the 3x3 points is not lost. For each cell:
 | `RiverSamples` | `river_samples` | Number of river samples in the cell (`elevation > 0 && drainage_area >= RiverMinDrainageKm2`) |
 | `RiverShare` | `river_share` | `RiverSamples / LandSamples`, or 0 when there are no land samples |
 | `MaxDrainageAreaKm2` | `max_drainage_area_km2` | Greatest drainage area among the cell's land samples, or 0 |
-| `Freshwater` | `freshwater` | Water-availability factor 0 to 1: 1 when `RiverSamples > 0`, otherwise `clamp(Precipitation, 0, 1)` |
+| `Freshwater` | `freshwater` | Water-availability factor 0 to 1: 1 when `RiverSamples > 0` or the cell has a lake sample (see [lakes-contract.md](lakes-contract.md)), otherwise `clamp(Precipitation, 0, 1)` |
 | `Suitability` | `suitability` | Habitability 0 to 1, using `Freshwater` as its water factor |
 
 `Substrate` records:
@@ -127,7 +127,7 @@ Consequences:
 
 ## 5. Limits
 
-- Lakes and reservoirs are not detected: the erosion module resolves depressions by priority flood but does not store a filled elevation or a lake mask.
+- Lakes come from the erosion module's `lake_depth`/`filled_elevation` attributes; see [lakes-contract.md](lakes-contract.md). Reservoirs as artificial structures are not modelled yet.
 - The river map is at the yaee sample resolution (25 km by default); the receiver attribute is a single downstream sample per sample.
 - River flow, seasonality, flooding, and water quality are not modelled; a river sample is a static substrate fact.
 - `NewRiverMap` reads `eroded_elevation` in preference to `elevation`; it does not take a custom height attribute name.

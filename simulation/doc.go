@@ -28,11 +28,13 @@
 // (TravelEdges, Tellings, QueryTellings), arrives no earlier than its travel
 // time, and updates a receiver's beliefs; see docs/information-contract.md.
 //
-// The substrate reads hydrology from erosion's drainage_area and receiver
-// attributes: NewRiverMap derives the sample-level river network, and each
-// substrate cell carries land and river sample counts, river share, maximum
-// drainage area, and a freshwater factor used for settlement suitability and
-// capacity; see docs/rivers-contract.md.
+// The substrate reads hydrology from erosion's drainage_area, receiver,
+// lake_depth, and filled_elevation attributes: NewRiverMap derives the
+// sample-level river network and NewLakeMap the sample-level lake/basin map,
+// and each substrate cell carries land, river, and lake sample counts, river
+// and lake shares, maximum drainage area, maximum lake depth, and a freshwater
+// factor used for settlement suitability and capacity; see
+// docs/rivers-contract.md and docs/lakes-contract.md.
 //
 // Start from DefaultConfig and a world produced by yaee:
 //

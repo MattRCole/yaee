@@ -11,7 +11,7 @@ background, not a specification.
 
 ## Status
 
-Version `0.6.0-alpha`. These milestones are done:
+Version `0.7.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
@@ -20,6 +20,7 @@ Version `0.6.0-alpha`. These milestones are done:
 4. First-class beliefs with snapshot history (0.4.0-alpha).
 5. Information transport and tellings (0.5.0-alpha).
 6. Rivers, freshwater, and land-use substrate (0.6.0-alpha).
+7. Lakes and depressions (0.7.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
@@ -40,7 +41,7 @@ change.
 Next work is the vertical slices below: flora, fauna, and carrying capacity,
 then richer records and tellings, then deeper materialization and full-scale
 calibration. The mechanism registry, entity store, belief store, transport
-graph, and river substrate are now in place for later mechanisms and
+graph, and river/lake substrate are now in place for later mechanisms and
 environment inputs to plug into.
 
 ## Representing a simulation: records and projections
@@ -124,7 +125,10 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   height, climate, and drainage attributes it used. The sample-level river map
   (`rivers.go`) derives `RiverSegment`s with lat/lon, drainage area, Strahler
   order, and downstream receiver from `drainage_area` and `receiver`; see
-  `docs/rivers-contract.md`.
+  `docs/rivers-contract.md`. The sample-level lake map (`lakes.go`) reads
+  erosion's `lake_depth` and `filled_elevation`; cells expose `LakeSamples`,
+  `LakeShare`, `MaxLakeDepthKm`, and a lake sample also sets `Freshwater = 1`;
+  see `docs/lakes-contract.md`.
 - **Mechanisms** (`mechanisms.go`): a mechanism has a unique name, a `Phase`
   (lower runs first), an optional RNG stream number, and a step function.
   `orderedMechanisms` sorts stably by phase; `Engine` snapshots the ordered
@@ -199,7 +203,7 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `1 - FamineFearGrowthPenalty * confidence`. The contract is
   `docs/information-contract.md`.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 5`, and `simulation_version: "0.6.0-alpha"`, specified in
+  `format_version: 6`, and `simulation_version: "0.7.0-alpha"`, specified in
   `docs/artifact.md`. It records the mechanism schedule, config, substrate
   (including hydrology fields), entities, relations, beliefs, tellings, and
   per-snapshot beliefs, and rejects an artifact whose mechanisms differ from the
@@ -226,11 +230,11 @@ Settled:
 | Transport graph | Slice 1 derives an undirected k-nearest-neighbour graph from settlement positions (k = `TravelNeighbors`, default 3) with great-circle distances and `TravelDays = max(1, ceil(distance / TravelSpeedKmPerDay))`, stored as directed edges. It is derived state, rebuilt on read and copied on branch. Later channels add edges or shorten travel times without changing tellings. |
 | Tellings | A telling is one hop of a claim between settlements with origin event, confidence, channel, hop count, sent/arrival days, and delivery state. Delivery happens at the first step boundary at or after `Arrives`. Confidence multiplies by `TellingDecay` per relay hop and stops at `TellingMaxHops` or confidence below 0.1. Arrival updates the receiver's belief with source `telling` unless a stronger or equal belief is already held; only an accepted telling is relayed. |
 | Belief-driven decisions | Mechanisms may read beliefs as well as truth. In slice 1, subsistence growth is scaled by `1 - FamineFearGrowthPenalty * confidence` when a settlement believes `famine_nearby` = `famine`. Reading a belief never creates a truth event. |
-| Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. Hydrology: a river sample is a land sample with `drainage_area >= Config.RiverMinDrainageKm2`; per-cell counts come from binning every world sample; a river cell gets `Freshwater = 1`; the sample-level river map is `NewRiverMap`. |
+| Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. Hydrology: a river sample is a land sample with `drainage_area >= Config.RiverMinDrainageKm2`; a lake sample is a land sample with `lake_depth >= Config.LakeMinDepthKm`; per-cell counts come from binning every world sample; a river or lake cell gets `Freshwater = 1`; the sample-level maps are `NewRiverMap` and `NewLakeMap`. |
 | Missing inputs in slice 1 | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora, fauna, and freshwater features are not modelled yet. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 5, embedding the mechanism schedule, config, substrate (with river fields), branch, time, entities, relations, beliefs, tellings, events, settlements, snapshots (with beliefs), patches. |
+| Artifact | JSON object, magic `SIMU`, format version 6, embedding the mechanism schedule, config, substrate (with river and lake fields), branch, time, entities, relations, beliefs, tellings, events, settlements, snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
 
 Open questions:
@@ -407,14 +411,39 @@ Done when:
 - On the 25 km eroded world, the default threshold finds 26,969 river samples
   across 942,059 samples and 719 river cells across 2,592 substrate cells.
 
-### 7. Flora, fauna, and carrying capacity
+### 7. Lakes and depressions (done, 0.7.0-alpha)
+
+Expose erosion's priority-flood basin data and use it in the simulation.
+
+Done when:
+
+- `erosion.Result` has `FilledElevation` and `LakeDepth`, and `Result.AddTo`
+  writes `filled_elevation` and `lake_depth` (both float64 km); erosion tests
+  cover the formula, `FilledElevation >= Elevation`, a synthetic depression,
+  and datafile round trip.
+- `NewLakeMap` derives lake samples (land samples with `lake_depth >=
+  minDepthKm`), with floor elevation, spill elevation, depth, lat/lon, max
+  depth, and errors `ErrNoLakeData`/`ErrInvalidLakeData`/`ErrInvalidConfig`.
+- `Substrate` bins every world sample into cells and records `LakeSamples`,
+  `LakeShare`, `MaxLakeDepthKm`, `LakeDepthAttribute`,
+  `FilledElevationAttribute`, and `LakeMinDepthKm`; a lake sample sets
+  `Freshwater = 1`; the hash includes the lake fields.
+- Worlds without lake attributes are unchanged in their water factor and have
+  zero lake fields; artifact round trips keep the lake fields.
+- `simulation lakes` and `simulation substrate -lakes-only` work;
+  `Config.LakeMinDepthKm` defaults to 0.01 km and is validated.
+- End to end, an eroded 25 km world (`eroded-25km-lakes.yaee`, erosion with
+  0 steps) gives 12590 lake samples, max depth 2.41 km, and 169 lake cells at
+  the default threshold.
+
+### 8. Flora, fauna, and carrying capacity
 
 Add biome/plant/animal resources as substrate or coarse state, with
 carrying capacity driven by them rather than the slice-1 heuristic. Done when a
 world with the same seed has different capacities from climate/biome changes,
 and the fallback remains available for worlds without those attributes.
 
-### 8. Records and richer tellings
+### 9. Records and richer tellings
 
 Build on the telling model: more kinds of news (trade, migration, religion,
 war), content drift in labels and numbers, GM-authored tellings, telling
@@ -423,14 +452,14 @@ records (medium, author, copies, survival) beyond the `Recorded` flag. Done when
 a claim can drift as it travels, a record can be stale or forged, and a query
 shows the channel, evidence, and record provenance.
 
-### 9. Materialization and GM operations
+### 10. Materialization and GM operations
 
 Multiple levels (settlement, locality, scene), event-refinement budgets, the
 repair ladder, and branch/rewind operations with the bill shown before applying.
 Done when the same history can be queried at coarse and fine levels without
 contradictions, and every revision is journaled with a cause.
 
-### 10. Full-scale runs and calibration
+### 11. Full-scale runs and calibration
 
 Run on the 25 km default world over a long history, measure runtime, artifact
 size, and memory, and calibrate mechanisms against the research notes'

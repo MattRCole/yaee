@@ -36,13 +36,15 @@ const (
 // returns.
 //
 // It reads elevation and, when present, the temperature_c, precipitation,
-// drainage_area, and receiver attributes written by the weather and erosion
-// stages. When temperature or precipitation is absent it uses a documented
-// latitude/elevation fallback so a bare yaee world still runs. River samples
-// come from every world sample whose elevation is above sea level and whose
-// drainage area is at least Config.RiverMinDrainageKm2; without a drainage_area
-// attribute no sample is a river sample and the water factor falls back to
-// precipitation. Flora and fauna are not modelled yet and plug in here too.
+// drainage_area, receiver, filled_elevation, and lake_depth attributes written
+// by the weather and erosion stages. When temperature or precipitation is
+// absent it uses a documented latitude/elevation fallback so a bare yaee world
+// still runs. River samples come from every world sample whose elevation is
+// above sea level and whose drainage area is at least Config.RiverMinDrainageKm2;
+// lake samples come from land samples whose lake depth is at least
+// Config.LakeMinDepthKm. Without those attributes no sample is a river or lake
+// sample and the water factor falls back to precipitation. Flora and fauna are
+// not modelled yet and plug in here too.
 type Substrate struct {
 	// RadiusKm is the world's radius, in km.
 	RadiusKm float64 `json:"radius_km"`
@@ -71,6 +73,15 @@ type Substrate struct {
 	// RiverMinDrainageKm2 is the drainage-area threshold, in km², that made a
 	// land sample a river sample.
 	RiverMinDrainageKm2 float64 `json:"river_min_drainage_km2"`
+	// FilledElevationAttribute is the attribute read as the spill surface
+	// ("filled_elevation"), or empty when the world has none.
+	FilledElevationAttribute string `json:"filled_elevation_attribute,omitempty"`
+	// LakeDepthAttribute is the attribute read as lake depth ("lake_depth"),
+	// or empty when the world has none.
+	LakeDepthAttribute string `json:"lake_depth_attribute,omitempty"`
+	// LakeMinDepthKm is the depth threshold, in km, that made a land sample a
+	// lake sample.
+	LakeMinDepthKm float64 `json:"lake_min_depth_km"`
 	// Hash is the SHA-256 of the substrate's cell table and radius, as hex.
 	Hash string `json:"hash"`
 }
@@ -109,9 +120,19 @@ type Cell struct {
 	// samples, in km²; 0 when the world has no drainage_area attribute or the
 	// cell has no land.
 	MaxDrainageAreaKm2 float64 `json:"max_drainage_area_km2"`
+	// LakeSamples is the number of lake samples in the cell: land samples
+	// whose lake depth is at least Config.LakeMinDepthKm.
+	LakeSamples int `json:"lake_samples"`
+	// LakeShare is LakeSamples / LandSamples, or 0 when there are no land
+	// samples.
+	LakeShare float64 `json:"lake_share"`
+	// MaxLakeDepthKm is the greatest lake depth among the cell's land samples,
+	// in km; 0 when the world has no lake_depth attribute or the cell has no
+	// land.
+	MaxLakeDepthKm float64 `json:"max_lake_depth_km"`
 	// Freshwater is the water-availability factor from 0 to 1 used for
-	// suitability: 1 when the cell contains at least one river sample, else
-	// precipitation clamped to [0, 1].
+	// suitability: 1 when the cell contains at least one river or lake sample,
+	// else precipitation clamped to [0, 1].
 	Freshwater float64 `json:"freshwater"`
 	// Suitability is the share of land that is habitable, 0 to 1.
 	Suitability float64 `json:"suitability"`
@@ -149,6 +170,8 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 	if a := w.Attribute(AttrReceiver); a != nil && a.Type == yaee.Int32 && a.Components == 1 && len(a.Int32s) == w.NumSamples() {
 		receiverName = AttrReceiver
 	}
+	_, filledName := findOptionalAttribute(w, AttrFilledElevation)
+	lakeDepth, lakeDepthName := findOptionalAttribute(w, AttrLakeDepth)
 
 	loc, err := yaee.NewLocator(w)
 	if err != nil {
@@ -168,17 +191,20 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 
 	radius := w.Config.Radius
 	sub := &Substrate{
-		RadiusKm:               radius,
-		CellDegrees:            cfg.CellDegrees,
-		Rows:                   rows,
-		Cols:                   cols,
-		Cells:                  make([]Cell, rows*cols),
-		HeightAttribute:        heightName,
-		TemperatureAttribute:   temperatureName,
-		PrecipitationAttribute: precipitationName,
-		DrainageAttribute:      drainageName,
-		ReceiverAttribute:      receiverName,
-		RiverMinDrainageKm2:    cfg.RiverMinDrainageKm2,
+		RadiusKm:                 radius,
+		CellDegrees:              cfg.CellDegrees,
+		Rows:                     rows,
+		Cols:                     cols,
+		Cells:                    make([]Cell, rows*cols),
+		HeightAttribute:          heightName,
+		TemperatureAttribute:     temperatureName,
+		PrecipitationAttribute:   precipitationName,
+		DrainageAttribute:        drainageName,
+		ReceiverAttribute:        receiverName,
+		RiverMinDrainageKm2:      cfg.RiverMinDrainageKm2,
+		FilledElevationAttribute: filledName,
+		LakeDepthAttribute:       lakeDepthName,
+		LakeMinDepthKm:           cfg.LakeMinDepthKm,
 	}
 
 	for row := 0; row < rows; row++ {
@@ -246,6 +272,8 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 	landSamples := make([]int, rows*cols)
 	riverSamples := make([]int, rows*cols)
 	maxDrainage := make([]float64, rows*cols)
+	lakeSamples := make([]int, rows*cols)
+	maxLakeDepth := make([]float64, rows*cols)
 	for i, p := range w.Positions {
 		if height[i] <= 0 {
 			continue
@@ -274,6 +302,15 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 				riverSamples[idx]++
 			}
 		}
+		if lakeDepth != nil {
+			d := lakeDepth[i]
+			if d > maxLakeDepth[idx] {
+				maxLakeDepth[idx] = d
+			}
+			if d >= cfg.LakeMinDepthKm {
+				lakeSamples[idx]++
+			}
+		}
 	}
 
 	sub.computeCoastDistance()
@@ -281,12 +318,15 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 		c := &sub.Cells[i]
 		c.LandSamples = landSamples[i]
 		c.RiverSamples = riverSamples[i]
+		c.LakeSamples = lakeSamples[i]
 		if c.LandSamples > 0 {
 			c.RiverShare = float64(c.RiverSamples) / float64(c.LandSamples)
+			c.LakeShare = float64(c.LakeSamples) / float64(c.LandSamples)
 		}
 		c.MaxDrainageAreaKm2 = maxDrainage[i]
+		c.MaxLakeDepthKm = maxLakeDepth[i]
 		c.Freshwater = clamp01(c.Precipitation)
-		if c.RiverSamples > 0 {
+		if c.RiverSamples > 0 || c.LakeSamples > 0 {
 			c.Freshwater = 1
 		}
 		c.Suitability = cellSuitability(*c)
@@ -504,6 +544,9 @@ func (s *Substrate) hash() string {
 		put(float64(c.RiverSamples))
 		put(c.RiverShare)
 		put(c.MaxDrainageAreaKm2)
+		put(float64(c.LakeSamples))
+		put(c.LakeShare)
+		put(c.MaxLakeDepthKm)
 		put(c.Freshwater)
 		put(c.Suitability)
 		put(c.HabitableAreaKm2)

@@ -17,9 +17,9 @@ const (
 	ArtifactMagic = "SIMU"
 	// ArtifactFormatVersion is the format version Write produces and Read
 	// accepts.
-	ArtifactFormatVersion = 5
+	ArtifactFormatVersion = 6
 	// Version is the simulation module version recorded in artifacts.
-	Version = "0.6.0-alpha"
+	Version = "0.7.0-alpha"
 )
 
 // ErrMechanismMismatch means the mechanisms recorded in the artifact differ

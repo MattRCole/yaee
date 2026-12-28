@@ -113,6 +113,11 @@ type Config struct {
 	// drainage_area attribute (written by the erosion module) when present.
 	// Default 10000.
 	RiverMinDrainageKm2 float64 `json:"river_min_drainage_km2"`
+
+	// LakeMinDepthKm is the least lake depth, in km, for a land sample to
+	// count as a lake sample. It is read from the world's lake_depth attribute
+	// (written by the erosion module) when present. Default 0.01.
+	LakeMinDepthKm float64 `json:"lake_min_depth_km"`
 }
 
 // DefaultConfig returns the Earth-like configuration for a default 25 km yaee
@@ -141,6 +146,7 @@ func DefaultConfig() Config {
 		TellingDecay:            0.85,
 		FamineFearGrowthPenalty: 0.5,
 		RiverMinDrainageKm2:     10000,
+		LakeMinDepthKm:          0.01,
 	}
 }
 
@@ -213,6 +219,9 @@ func (c Config) Validate() error {
 	}
 	if !(c.RiverMinDrainageKm2 > 0) {
 		problems = append(problems, "RiverMinDrainageKm2 must be greater than 0")
+	}
+	if !(c.LakeMinDepthKm > 0) {
+		problems = append(problems, "LakeMinDepthKm must be greater than 0")
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("%w: %s", ErrInvalidConfig, strings.Join(problems, "; "))
