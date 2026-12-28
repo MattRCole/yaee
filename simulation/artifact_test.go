@@ -89,7 +89,7 @@ func TestArtifactErrors(t *testing.T) {
 	if _, err := Read(strings.NewReader(strings.Replace(string(data), `"magic":"SIMU"`, `"magic":"XXXX"`, 1))); !errors.Is(err, ErrNotArtifact) {
 		t.Fatalf("bad magic: err = %v, want ErrNotArtifact", err)
 	}
-	if _, err := Read(strings.NewReader(strings.Replace(string(data), `"format_version":2`, `"format_version":99`, 1))); !errors.Is(err, ErrUnsupportedVersion) {
+	if _, err := Read(strings.NewReader(strings.Replace(string(data), `"format_version":3`, `"format_version":99`, 1))); !errors.Is(err, ErrUnsupportedVersion) {
 		t.Fatalf("bad version: err = %v, want ErrUnsupportedVersion", err)
 	}
 	if _, err := Read(strings.NewReader(strings.Replace(string(data), `"name":"census"`, `"name":"census_renamed"`, 1))); !errors.Is(err, ErrMechanismMismatch) {
@@ -126,7 +126,7 @@ func TestOverrideJournalsAndIsQueryable(t *testing.T) {
 	if ev.Detail["footprint"] != "state_only" {
 		t.Fatalf("override footprint = %q, want state_only", ev.Detail["footprint"])
 	}
-	res, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: Truth})
+	res, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: ViewTruth})
 	if err != nil {
 		t.Fatal(err)
 	}

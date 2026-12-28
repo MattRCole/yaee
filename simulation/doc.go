@@ -30,7 +30,7 @@
 //	eng, err := simulation.New(world, cfg)
 //	err = eng.Advance(ctx, 100)
 //	res, err := eng.Query(simulation.FactQuery{
-//		View: simulation.Truth, Property: simulation.PropertyPopulation,
+//		View: simulation.ViewTruth, Property: simulation.PropertyPopulation,
 //	})
 //
 // The architecture, contracts, and data formats are documented in README.md

@@ -9,9 +9,9 @@ Normative words: **must**, **should**, **may**.
 
 | View constant | String | Question | Source in slice 1 |
 |---|---|---|---|
-| `Truth` | `truth` | What happened in the simulation? | snapshots and the journal |
-| `Record` | `record` | What was written down? | journal events with `Recorded == true` |
-| `Belief` | `belief` | What do the inhabitants hold to be true? | the settlement's belief fields |
+| `ViewTruth` | `truth` | What happened in the simulation? | snapshots and the journal |
+| `ViewRecord` | `record` | What was written down? | journal events with `Recorded == true` |
+| `ViewBelief` | `belief` | What do the inhabitants hold to be true? | the first-class belief store, as snapshotted at `AsOf` |
 
 A query **must** declare its view; there is no default view in the library
 (the command's default is `truth`). The three views are not interchangeable:
@@ -100,18 +100,20 @@ quantity.
 - Not found: `Gap` = `no recorded census for <subject> at or before day
   <snapshot time>`, `Evidence` = `uncertain`, `AsOf` = snapshot time.
 
-**Belief**: the settlement's own figure, `BelievedPopulation`.
+**Belief**: the snapshot's belief of the settlement about proposition
+`population`.
 
-- If `BelievedPopulation <= 0`: `Gap` = `no population belief for <subject> at
-  or before day <snapshot time>`, `Evidence` = `uncertain`.
-- Otherwise: `Value` = `BelievedPopulation`, `Confidence` = `BeliefConfidence`,
-  `AsOf` = `BeliefAsOf`, `Evidence` = `uncertain`,
-  `Explanation` = `the settlement's own last figure, held since day <BeliefAsOf>`,
-  and `Provenance` = the last census event at or before `BeliefAsOf` if one
-  exists.
+- If no belief exists or its numeric value is `<= 0`: `Gap` = `no population
+  belief for <subject> at or before day <snapshot time>`, `Evidence` =
+  `uncertain`.
+- Otherwise: `Value` = the belief's `numeric`, `Confidence` = its `confidence`,
+  `AsOf` = its `as_of_days`, `Evidence` = `uncertain`, `Provenance` = its
+  `provenance`,
+  `Explanation` = `the settlement's own last figure, held since day <as_of_days>`.
 - A non-literate settlement never updates this; it keeps its founding figure
   with confidence 0.9 and `AsOf` 0. A literate settlement updates it at every
-  census to the rounded population (confidence 0.95).
+  census to the rounded population (confidence 0.95) with the census event as
+  provenance.
 
 #### `famine_cause`
 
@@ -137,14 +139,16 @@ quantity.
   else 0.3. `Provenance` = `[famineID]` plus `[causeID]` when present.
   `Evidence` = `derived`. `AsOf` = the famine event's time.
 
-**Belief**: `Settlement.FamineCauseBelief` (and its confidence and as-of time).
+**Belief**: the snapshot's belief of the settlement about proposition
+`famine_cause`.
 
-- Empty: `Gap` = `no famine belief for <subject> at or before day
-  <snapshot time>`, `Evidence` = `uncertain`.
-- Otherwise: `Label` = the belief, `Confidence` = `FamineCauseConfidence`,
-  `AsOf` = `FamineBeliefAsOf`, `Evidence` = `uncertain`,
+- Missing or empty label: `Gap` = `no famine belief for <subject> at or before
+  day <snapshot time>`, `Evidence` = `uncertain`.
+- Otherwise: `Label` = the belief's `label`, `Confidence` = its `confidence`,
+  `AsOf` = its `as_of_days`, `Evidence` = `uncertain`,
   `Explanation` = `what the settlement believes caused its last famine; it may be
-  wrong`.
+  wrong`. `Provenance` is not copied onto the fact for this property; the belief
+  itself carries `[famine event, poor_harvest event]` when it exists.
 
 Belief values in slice 1 are `poor_harvest` or `unknown` for literate
 settlements, and one of `divine_wrath`, `bad_omens`, `cursed_water`,
@@ -208,18 +212,59 @@ The full contract is [entity-contract.md](entity-contract.md). In short:
 Slice 1's fact queries (`population`, `famine_cause`) do not read the entity
 and relation store yet; later mechanisms will.
 
-## 6. Purity
+## 6. Beliefs
 
-`Query`, `QueryEvents`, and `Explain` do not modify the engine, do not create
-patches, and do not emit events. Only commands change state: `Advance`,
-`Override`, `Materialize`, `Branch`, `AddEntity`, and `AddRelation`. Every
+Beliefs are first-class state in `simulation/belief.go`, not fields on a settlement.
+
+```go
+type Belief struct {
+    ID           string    `json:"id"`            // "belief-%04d"
+    Holder       string    `json:"holder"`        // entity ID
+    Proposition  string    `json:"proposition"`   // open string; built-ins use "population" and "famine_cause"
+    Numeric      float64   `json:"numeric,omitempty"`
+    Label        string    `json:"label,omitempty"`
+    Confidence   float64   `json:"confidence"`    // 0 to 1
+    Source       string    `json:"source"`        // "founding", "census", "observation", "myth", "gm"
+    AsOf         Time      `json:"as_of_days"`
+    Provenance   []EventID `json:"provenance,omitempty"`
+}
+```
+
+- One holder has at most one belief per proposition. Updating it keeps its `id`.
+- Built-in constants: `PropositionPopulation = "population"`,
+  `PropositionFamineCause = "famine_cause"`; sources `BeliefSourceFounding`,
+  `BeliefSourceCensus`, `BeliefSourceObservation`, `BeliefSourceMyth`,
+  `BeliefSourceGM`.
+- `Beliefs() []Belief` returns all current beliefs in creation order.
+- `Belief(holder, proposition string) (Belief, bool)` returns one current belief.
+- `QueryBeliefs(BeliefQuery{Holder, Proposition, AsOf}) []Belief` reads the
+  beliefs from the latest snapshot at or before `AsOf` (0 means now). It returns
+  `[]` when nothing matches.
+- `SetBelief(holder, proposition, label string, numeric, confidence float64)
+  (Belief, error)` is the GM command. It validates a non-empty proposition, a
+  finite numeric value, confidence in `[0,1]`, and an existing holder entity;
+  it sets `source: "gm"`, `as_of_days` to now, journals `belief_set` with
+  before/after `numeric` and `confidence`, updates the current snapshot, and
+  returns the belief.
+- Every snapshot holds the beliefs in force at its time, so as-of belief queries
+  use the same snapshot mechanism as other views.
+
+## 7. Purity
+
+`Query`, `QueryEvents`, `QueryBeliefs`, `Explain`, and the entity and relation
+read methods do not modify the engine, do not create patches, and do not emit
+events. Only commands change state: `Advance`, `Override`, `Materialize`,
+`Branch`, `AddEntity`, `AddRelation`, `EndRelation`, and `SetBelief`. Every
 command's change is journaled (see [event-schema.md](event-schema.md)).
 
-## 7. Limits of slice 1
+## 8. Limits
 
-- Only the two properties above exist; there is no generic fact schema yet.
+- Only the two fact properties above exist; there is no generic fact schema yet.
 - `AsOf` selects whole snapshots; there is no event-level replay to an
   arbitrary instant between steps.
 - No query returns the cost of materializing more detail; `Materialize` is
   explicit and separate.
 - Region and map queries for `planet-viewer` are not defined yet.
+- Beliefs are not yet updated by tellings arriving over a travel graph; the
+  next information slice adds that, and `Belief.Source` and `Provenance` are
+  where a telling will be named.

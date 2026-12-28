@@ -8,12 +8,12 @@ import "fmt"
 type View string
 
 const (
-	// Truth is what happened in the simulation.
-	Truth View = "truth"
-	// Record is what was written down.
-	Record View = "record"
-	// Belief is what an inhabitant holds to be true, possibly wrong.
-	Belief View = "belief"
+	// ViewTruth is what happened in the simulation.
+	ViewTruth View = "truth"
+	// ViewRecord is what was written down.
+	ViewRecord View = "record"
+	// ViewBelief is what an inhabitant holds to be true, possibly wrong.
+	ViewBelief View = "belief"
 )
 
 // Properties a FactQuery can ask about.
@@ -77,7 +77,7 @@ func (e *Engine) Settlement(id string) (Settlement, bool) {
 // property; an unknown subject or an unavailable record is reported as a gap
 // in the answer instead.
 func (e *Engine) Query(q FactQuery) (FactResult, error) {
-	if q.View != Truth && q.View != Record && q.View != Belief {
+	if q.View != ViewTruth && q.View != ViewRecord && q.View != ViewBelief {
 		return FactResult{}, fmt.Errorf("%w: unknown view %q", ErrInvalidQuery, q.View)
 	}
 	if q.Property != PropertyPopulation && q.Property != PropertyFamineCause {
@@ -136,7 +136,7 @@ func (e *Engine) factAt(view View, property string, s *Settlement, snap Snapshot
 		AsOf:     snap.Time,
 	}
 	switch view {
-	case Truth:
+	case ViewTruth:
 		switch property {
 		case PropertyPopulation:
 			f.Value = s.Population
@@ -164,7 +164,7 @@ func (e *Engine) factAt(view View, property string, s *Settlement, snap Snapshot
 			}
 			f.Explanation = fmt.Sprintf("last famine at day %d (%s)", ev.Time, ev.ID)
 		}
-	case Record:
+	case ViewRecord:
 		switch property {
 		case PropertyPopulation:
 			ev, ok := e.lastEvent(func(ev Event) bool {
@@ -202,33 +202,31 @@ func (e *Engine) factAt(view View, property string, s *Settlement, snap Snapshot
 			f.Provenance = append([]EventID{ev.ID}, causeID...)
 			f.Explanation = fmt.Sprintf("last recorded famine at day %d (%s)", ev.Time, ev.ID)
 		}
-	case Belief:
+	case ViewBelief:
 		switch property {
 		case PropertyPopulation:
-			if s.BelievedPopulation <= 0 {
+			b, ok := beliefIn(snap.Beliefs, s.ID, PropositionPopulation)
+			if !ok || b.Numeric <= 0 {
 				f.Gap = fmt.Sprintf("no population belief for %s at or before day %d", s.ID, snap.Time)
 				f.Evidence = Uncertain
 				break
 			}
-			f.Value = s.BelievedPopulation
-			f.AsOf = s.BeliefAsOf
-			f.Confidence = s.BeliefConfidence
+			f.Value = b.Numeric
+			f.AsOf = b.AsOf
+			f.Confidence = b.Confidence
 			f.Evidence = Uncertain
-			f.Explanation = fmt.Sprintf("the settlement's own last figure, held since day %d", s.BeliefAsOf)
-			if ev, ok := e.lastEvent(func(ev Event) bool {
-				return ev.Type == EventCensus && hasSubject(ev, s.ID) && ev.Time <= s.BeliefAsOf
-			}); ok {
-				f.Provenance = []EventID{ev.ID}
-			}
+			f.Provenance = b.Provenance
+			f.Explanation = fmt.Sprintf("the settlement's own last figure, held since day %d", b.AsOf)
 		case PropertyFamineCause:
-			if s.FamineCauseBelief == "" {
+			b, ok := beliefIn(snap.Beliefs, s.ID, PropositionFamineCause)
+			if !ok || b.Label == "" {
 				f.Gap = fmt.Sprintf("no famine belief for %s at or before day %d", s.ID, snap.Time)
 				f.Evidence = Uncertain
 				break
 			}
-			f.Label = s.FamineCauseBelief
-			f.AsOf = s.FamineBeliefAsOf
-			f.Confidence = s.FamineCauseConfidence
+			f.Label = b.Label
+			f.AsOf = b.AsOf
+			f.Confidence = b.Confidence
 			f.Evidence = Uncertain
 			f.Explanation = "what the settlement believes caused its last famine; it may be wrong"
 		}

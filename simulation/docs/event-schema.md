@@ -107,15 +107,19 @@ Written when a settlement's food stock goes below zero in a step.
 - `evidence`: `derived`.
 - `detail`: `settlement`, `deaths`, `harvest` (all six decimal places for the
   floats; `harvest` is the current step's index).
-- Side effects: `Settlement.LastFamine` is this event's ID, and the famine
-  cause belief is set:
-  - literate settlement: `poor_harvest` with confidence 0.7 when `cause` is
-    non-empty, else `unknown` with confidence 0.3;
+- Side effects: `Settlement.LastFamine` is this event's ID, and the holder's
+  belief about proposition `famine_cause` is set (a first-class `Belief`, see
+  [query-contract.md](query-contract.md) section 6) with `as_of_days` equal to
+  the step's target time and provenance `[famine ID, cause ID]` (the cause is
+  included when non-empty):
+  - literate settlement: label `poor_harvest` with confidence 0.7 when
+    `cause` is non-empty, else `unknown` with confidence 0.3; source
+    `observation`;
   - non-literate settlement: one of the myth causes (`divine_wrath`,
-    `bad_omens`, `cursed_water`, `ancestral_displeasure`, `wandering_spirits`)
-    chosen by `newStream(Seed, 4, settlementIndex, stepIndex).IntN(5)` with
-    confidence 0.4.
-  `Settlement.FamineBeliefAsOf` is set to the step's target time.
+    `bad_omens`, `cursed_water`, `ancestral_displeasure`,
+    `wandering_spirits`) chosen by
+    `newStream(Seed, 4, settlementIndex, stepIndex).IntN(5)` with confidence
+    0.4; source `myth`.
 
 ### `settlement_abandoned`
 
@@ -136,7 +140,8 @@ deaths and births or at the start of a step if a previous override left it at 0.
 ### `census`
 
 Written at the end of a step when the settlement is literate, has population
-above 0, and `targetTime - BeliefAsOf >= CensusYears * 365` days.
+above 0, and `targetTime - <last census belief's as_of_days> >= CensusYears * 365`
+days (a missing population belief counts as day 0).
 
 - `after`: `population` (rounded to the nearest integer).
 - `reason`: `periodic census`.
@@ -144,8 +149,13 @@ above 0, and `targetTime - BeliefAsOf >= CensusYears * 365` days.
 - `recorded`: true (literate and 0.2 >= 0.2).
 - `evidence`: `observed`.
 - `detail`: `settlement`.
-- Side effects: `BelievedPopulation = round(population)`, `BeliefAsOf =
-  targetTime`, `BeliefConfidence = 0.95`.
+- Side effects: the holder's first-class belief about proposition `population`
+  is set with numeric value `round(population)`, confidence 0.95, source
+  `census`, `as_of_days` = `targetTime`, and provenance `[census event ID]`.
+  The event is emitted first so its ID can be recorded as that provenance.
+- Note: the census mechanism finds the last census time from that belief's
+  `as_of_days`; a settlement with no population belief is treated as last
+  censused at day 0.
 
 ### `patch_materialized`
 
@@ -238,6 +248,19 @@ Written by `EndRelation`.
 - `evidence`: `observed`.
 - `detail`: `relation` (relation ID), `kind`, `from`, `to`.
 
+### `belief_set`
+
+Written by `SetBelief`.
+
+- `subjects`: `[holder entity ID]`.
+- `before`: `numeric`, `confidence` of the old belief, omitted when the holder had no belief of that proposition.
+- `after`: `numeric`, `confidence` of the new belief.
+- `reason`: `GM set a belief`.
+- `importance`: 0.1.
+- `recorded`: false.
+- `evidence`: `observed`.
+- `detail`: `holder`, `proposition`, `label`.
+
 ## 3. Order of events
 
 Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `subsistence` events for every settlement, then all `census` events, then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order. In version 0.1.0-alpha the three were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed.
@@ -249,8 +272,8 @@ Events are emitted in the order the mechanisms run in a step, which is phase ord
   `Recorded = settlement.Literate && importance >= 0.2`. Non-literate
   settlements record nothing.
 - GM commands (`patch_materialized`, `estimate_revised`, `override_applied`)
-  set `Recorded = true`; `branch_created`, `entity_added`, `relation_added`, and
-  `relation_ended` set `Recorded = false`.
+  set `Recorded = true`; `branch_created`, `entity_added`, `relation_added`,
+  `relation_ended`, and `belief_set` set `Recorded = false`.
 - The record view (`View == Record`) is exactly the projection over events whose
   `Recorded` is true.
 

@@ -11,19 +11,20 @@ background, not a specification.
 
 ## Status
 
-Version `0.3.0-alpha`. These milestones are done:
+Version `0.4.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
    (0.2.0-alpha).
 3. Entity and relation lifecycle and as-of queries (0.3.0-alpha).
+4. First-class beliefs with snapshot history (0.4.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
-relation invariants, relation lifecycle and as-of queries, deterministic runs,
-journal invariants, causal chains, the three query views, artifact round trips
-and errors, branch isolation, overrides, and materialization conservation and
-the surprise budget.
+relation invariants, relation lifecycle and as-of queries, first-class beliefs
+and snapshot history, deterministic runs, journal invariants, causal chains,
+the three query views, artifact round trips and errors, branch isolation,
+overrides, and materialization conservation and the surprise budget.
 
 The old 0.1.0-alpha output ordering changed: events now run in mechanism phase
 order (all settlements' subsistence events, then all censuses, then all
@@ -142,15 +143,17 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   when one exists; logistic growth toward capacity scaled by food availability;
   patches are reconciled with the aggregate.
 - **Census mechanism**: for literate settlements with positive population,
-  every `CensusYears` from the last census (`target - BeliefAsOf >=
-  CensusYears * 365`): updates the population belief and journals a census.
+  every `CensusYears` from the last census (`target - population belief's
+  as_of_days >= CensusYears * 365`): journals a census and updates the
+  population belief in the first-class belief store.
 - **Settlement-fate mechanism**: for active settlements whose population fell
   below 1 person: empties and abandons them, deletes any patch, and journals
   the abandonment with the same step's famine as cause when there was one.
 - **Journal**: every event has an ID `evt-%06d`, branch, sequence, time, type,
   subjects, before/after numeric fields, optional cause and contributors,
   reason, importance, recorded flag, evidence label, and string detail map.
-  Records are events with `Recorded` true; beliefs live on the settlement.
+  Records are events with `Recorded` true; beliefs live in the first-class
+  belief store and are snapshotted per time.
 - **Projections**: `Query` answers `population` and `famine_cause` in the
   truth, record, or belief view. `QueryEvents` filters the journal. `Explain`
   walks `Cause` and finds descendants.
@@ -159,10 +162,20 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   household worker share is below the coarse assumption, bounded by
   `SurpriseBudget`. Patches persist and are reconciled with the aggregate on
   every step and override.
+- **Beliefs** (`belief.go`): first-class state separate from truth: `Belief`
+  with `ID`, `Holder` (an entity ID), `Proposition` (open string; built-ins
+  `population` and `famine_cause`), `Numeric`, `Label`, `Confidence`
+  (0 to 1), `Source` (`founding`, `census`, `observation`, `myth`, `gm`),
+  `AsOf`, and `Provenance` event IDs. One holder has at most one belief per
+  proposition. Every snapshot carries the beliefs in force at its time, so
+  as-of belief queries read snapshots. Mechanisms update beliefs internally;
+  `SetBelief` is the journaled GM command and returns `ErrInvalidBelief` or
+  `ErrNotFound` for bad input.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 2`, and `simulation_version: "0.2.0-alpha"`, specified in
-  `docs/artifact.md`. It records the mechanism schedule and rejects an artifact
-  whose mechanisms differ from the running build (`ErrMechanismMismatch`).
+  `format_version: 3`, and `simulation_version: "0.4.0-alpha"`, specified in
+  `docs/artifact.md`. It records the mechanism schedule, entities, relations,
+  beliefs, and per-snapshot beliefs, and rejects an artifact whose mechanisms
+  differ from the running build (`ErrMechanismMismatch`).
 
 ## Decisions
 
@@ -179,11 +192,12 @@ Settled:
 | Mechanism schedule | Mechanisms have a unique name, a phase (lower runs first; registration order breaks ties within a phase), an optional stream number, and a description. The schedule is recorded in the artifact and checked on read. |
 | Entities and membership | Entities are independent of substrate cells; membership, allegiance, authority, and territory are typed, time-scoped relations. Polities may be non-territorial, nested, or overlapping. |
 | Relation history | Relations hold on `[from_days, to_days)`; ended relations are kept, and as-of membership/authority is derived from intervals rather than from entity snapshots. |
+| Beliefs | Beliefs are first-class state keyed by `(holder, proposition)`, never fields on a settlement. Each snapshot carries the beliefs in force at its time. Sources name how the belief arose; beliefs are always labelled `uncertain` in fact queries and never promoted to truth. Mechanisms update beliefs internally; `SetBelief` is the journaled GM command. |
 | Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. |
 | Missing inputs in slice 1 | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora, fauna, and freshwater features are not modelled yet. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 2, embedding the mechanism schedule, config, substrate, branch, time, entities, relations, events, settlements, snapshots, patches. |
+| Artifact | JSON object, magic `SIMU`, format version 3, embedding the mechanism schedule, config, substrate, branch, time, entities, relations, beliefs, events, settlements, snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
 
 Open questions:
@@ -282,7 +296,34 @@ Done when:
   `entities` shows active relations by default or history with
   `-all-relations`.
 
-### 4. Freshwater and land-use substrate
+### 4. First-class beliefs (done, 0.4.0-alpha)
+
+Make beliefs first-class state with generic propositions and snapshot history,
+instead of fields on a settlement, so records, tellings, and later information
+transport have somewhere to live.
+
+Done when:
+
+- `Belief` has ID, holder entity, proposition, numeric, label, confidence,
+  source, as-of time, and provenance; one holder has at most one belief per
+  proposition; updating keeps the ID.
+- Founding creates a `population` belief per settlement; census updates it with
+  source `census`, confidence 0.95, and the census event as provenance; famine
+  updates `famine_cause` with source `observation` (literate) or `myth`
+  (non-literate) and provenance `[famine, cause]`.
+- Every snapshot carries the beliefs in force at its time; `QueryBeliefs`
+  answers as-of a past time from the snapshot; `Beliefs` and `Belief` read the
+  current store.
+- `SetBelief` is a journaled `belief_set` command (importance 0.1,
+  `recorded: false`, before/after numeric and confidence) that validates the
+  holder, proposition, numeric value, and confidence.
+- `FactQuery` in the `belief` view reads the snapshot's belief store; the
+  population and famine_cause belief queries still behave as before.
+- Artifact round trips, branch isolation, and validation cover beliefs;
+  corrupt beliefs are rejected with `ErrCorrupt`.
+- The command has `beliefs` and `set-belief`.
+
+### 5. Freshwater and land-use substrate
 
 Add water features to the substrate: rivers and lakes from erosion's
 `drainage_area`/`receiver` attributes when present, groundwater proxies, and
@@ -291,14 +332,14 @@ agriculture should depend on it. Done when the substrate exposes per-cell
 freshwater and the siting test shows settlements prefer it and the result is
 deterministic.
 
-### 5. Flora, fauna, and carrying capacity
+### 6. Flora, fauna, and carrying capacity
 
 Add biome/plant/animal resources as substrate or coarse state, with
 carrying capacity driven by them rather than the slice-1 heuristic. Done when a
 world with the same seed has different capacities from climate/biome changes,
 and the fallback remains available for worlds without those attributes.
 
-### 6. Information, records, and multi-settlement interaction
+### 7. Information, records, and multi-settlement interaction
 
 Trade and news on a graph, records and tellings produced by mechanisms, and a
 belief that is updated by arrivals rather than directly by truth. Entities and
@@ -306,14 +347,14 @@ relations are the actors. Done when information cannot arrive before its travel
 time, a belief can diverge from truth and change a decision, and a query
 reports the channel and evidence.
 
-### 7. Materialization and GM operations
+### 8. Materialization and GM operations
 
 Multiple levels (settlement, locality, scene), event-refinement budgets, the
 repair ladder, and branch/rewind operations with the bill shown before applying.
 Done when the same history can be queried at coarse and fine levels without
 contradictions, and every revision is journaled with a cause.
 
-### 8. Full-scale runs and calibration
+### 9. Full-scale runs and calibration
 
 Run on the 25 km default world over a long history, measure runtime, artifact
 size, and memory, and calibrate mechanisms against the research notes'

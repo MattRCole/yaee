@@ -17,9 +17,9 @@ const (
 	ArtifactMagic = "SIMU"
 	// ArtifactFormatVersion is the format version Write produces and Read
 	// accepts.
-	ArtifactFormatVersion = 2
+	ArtifactFormatVersion = 3
 	// Version is the simulation module version recorded in artifacts.
-	Version = "0.3.0-alpha"
+	Version = "0.4.0-alpha"
 )
 
 // ErrMechanismMismatch means the mechanisms recorded in the artifact differ
@@ -41,8 +41,10 @@ type artifact struct {
 	NextSettlement    int               `json:"next_settlement"`
 	NextEntity        int               `json:"next_entity"`
 	NextRelation      int               `json:"next_relation"`
+	NextBelief        int               `json:"next_belief"`
 	Entities          []Entity          `json:"entities"`
 	Relations         []Relation        `json:"relations"`
+	Beliefs           []Belief          `json:"beliefs"`
 	Events            []Event           `json:"events"`
 	Settlements       []Settlement      `json:"settlements"`
 	Snapshots         []Snapshot        `json:"snapshots"`
@@ -62,6 +64,10 @@ func (e *Engine) Write(w io.Writer) error {
 	if relations == nil {
 		relations = []Relation{}
 	}
+	beliefs := e.beliefs
+	if beliefs == nil {
+		beliefs = []Belief{}
+	}
 	a := artifact{
 		Magic:             ArtifactMagic,
 		FormatVersion:     ArtifactFormatVersion,
@@ -75,8 +81,10 @@ func (e *Engine) Write(w io.Writer) error {
 		NextSettlement:    e.nextSettlement,
 		NextEntity:        e.nextEntity,
 		NextRelation:      e.nextRelation,
+		NextBelief:        e.nextBelief,
 		Entities:          entities,
 		Relations:         relations,
+		Beliefs:           beliefs,
 		Events:            e.events,
 		Settlements:       e.settlements,
 		Snapshots:         e.snapshots,
@@ -162,6 +170,14 @@ func Read(r io.Reader) (*Engine, error) {
 			return nil, fmt.Errorf("%w: relation %q ends at %d before it begins at %d", ErrCorrupt, rel.ID, rel.Until, rel.Since)
 		}
 	}
+	if err := checkBeliefList(a.Beliefs, entityIDs, "belief"); err != nil {
+		return nil, err
+	}
+	for i, snap := range a.Snapshots {
+		if err := checkBeliefList(snap.Beliefs, entityIDs, fmt.Sprintf("snapshot %d belief", i)); err != nil {
+			return nil, err
+		}
+	}
 	patches := a.Patches
 	if patches == nil {
 		patches = make(map[string]*Patch)
@@ -174,6 +190,10 @@ func Read(r io.Reader) (*Engine, error) {
 	if relations == nil {
 		relations = []Relation{}
 	}
+	beliefs := a.Beliefs
+	if beliefs == nil {
+		beliefs = []Belief{}
+	}
 	return &Engine{
 		cfg:            a.Config,
 		sub:            a.Substrate,
@@ -184,13 +204,44 @@ func Read(r io.Reader) (*Engine, error) {
 		nextSettlement: a.NextSettlement,
 		nextEntity:     a.NextEntity,
 		nextRelation:   a.NextRelation,
+		nextBelief:     a.NextBelief,
 		events:         a.Events,
 		settlements:    a.Settlements,
 		snapshots:      a.Snapshots,
 		patches:        patches,
 		entities:       entities,
 		relations:      relations,
+		beliefs:        beliefs,
 	}, nil
+}
+
+// checkBeliefList validates a belief list: unique non-empty IDs, a known holder
+// entity, a non-empty proposition, a finite numeric value, and a confidence in
+// [0, 1].
+func checkBeliefList(beliefs []Belief, entityIDs map[string]bool, where string) error {
+	ids := make(map[string]bool, len(beliefs))
+	for i, b := range beliefs {
+		if b.ID == "" {
+			return fmt.Errorf("%w: %s %d has an empty id", ErrCorrupt, where, i)
+		}
+		if ids[b.ID] {
+			return fmt.Errorf("%w: duplicate %s id %q", ErrCorrupt, where, b.ID)
+		}
+		ids[b.ID] = true
+		if b.Holder == "" || !entityIDs[b.Holder] {
+			return fmt.Errorf("%w: %s %q names an unknown holder %q", ErrCorrupt, where, b.ID, b.Holder)
+		}
+		if b.Proposition == "" {
+			return fmt.Errorf("%w: %s %q has an empty proposition", ErrCorrupt, where, b.ID)
+		}
+		if math.IsNaN(b.Numeric) || math.IsInf(b.Numeric, 0) {
+			return fmt.Errorf("%w: %s %q has a non-finite numeric value", ErrCorrupt, where, b.ID)
+		}
+		if math.IsNaN(b.Confidence) || math.IsInf(b.Confidence, 0) || b.Confidence < 0 || b.Confidence > 1 {
+			return fmt.Errorf("%w: %s %q has confidence %v outside [0, 1]", ErrCorrupt, where, b.ID, b.Confidence)
+		}
+	}
+	return nil
 }
 
 // Marshal returns the artifact bytes of Write.

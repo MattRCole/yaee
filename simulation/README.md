@@ -12,9 +12,9 @@ changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
 
 ## Status
 
-The module is at version `0.3.0-alpha`. It has the simulation kernel and the
-first subsistence slice, a mechanism scheduler, and a plural entity and
-relation store with a relation lifecycle:
+The module is at version `0.4.0-alpha`. It has the simulation kernel and the
+first subsistence slice, a mechanism scheduler, a plural entity and relation
+store with a relation lifecycle, and a first-class belief store:
 
 - a static `Substrate` read from a yaee world (coarse lat/lon cells with land
   fraction, elevation, temperature, precipitation, coastal distance,
@@ -32,6 +32,10 @@ relation store with a relation lifecycle:
   may have no territory and a place may be controlled by several entities;
   relations can be ended later, and as-of queries find who had authority at a
   place at a past time;
+- first-class `Belief` state (holder, proposition, numeric/label value,
+  confidence, source, as-of day, provenance), snapshotted at every time, with
+  GM `SetBelief` and as-of `QueryBeliefs`; beliefs never live as fields on a
+  settlement and are never promoted to truth;
 - an append-only journal of `Event`s;
 - pure queries for truth, record, and belief, with gaps reported rather than
   hidden;
@@ -95,6 +99,7 @@ No query changes state: only `Advance`, `Override`, `Materialize`, `Branch`,
 | `Settlement` | One inhabited place: population, food stock, capacity, literacy, beliefs, event references. |
 | `Entity` | A thing with stable identity: settlement, person, people, polity, institution, or another kind. Not tied to territory. |
 | `Relation` | A typed, time-scoped edge between entities (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or another kind), with strength 0 to 1. |
+| `Belief` | One proposition held by one entity: holder, proposition, numeric/label value, confidence, source, as-of day, provenance. |
 | `MechanismInfo` | The name, phase, stream, and description of one registered mechanism. |
 | `Event` | One immutable journal entry: id, branch, sequence, time, type, subjects, before/after fields, cause, contributors, reason, importance, recorded flag, evidence, detail. |
 | `Snapshot` | The authoritative settlement state at one time, plus total population. |
@@ -113,7 +118,8 @@ No query changes state: only `Advance`, `Override`, `Materialize`, `Branch`,
 | `event.go` | `Event`, `EventType`, `EventID`, `Evidence`, `Field`, `ErrEventNotFound` |
 | `substrate.go` | `Substrate`, `Cell`, `NewSubstrate` and the yaee world reader |
 | `mechanisms.go` | `Phase`, `MechanismInfo`, the mechanism registry, `Mechanisms()`, and the built-in mechanisms |
-| `entity.go` | `Entity`, `Relation`, entity/relation queries, `AddEntity`, `AddRelation` |
+| `entity.go` | `Entity`, `Relation`, entity/relation queries, `AddEntity`, `AddRelation`, `EndRelation` |
+| `belief.go` | `Belief`, `BeliefQuery`, `Beliefs`, `Belief`, `QueryBeliefs`, `SetBelief` |
 | `engine.go` | `Engine`, `New`, `Settlement`, `Snapshot`, `Advance`, step, subsistence, update helpers |
 | `commands.go` | `Materialize`, `Override`, `Branch` |
 | `query.go` | `Query`, `QueryEvents`, `Explain` and their types |
@@ -151,7 +157,7 @@ Querying (read-only):
 ```go
 res, err := eng.Query(simulation.FactQuery{
     Property: simulation.PropertyPopulation,
-    View:     simulation.Truth,
+    View:     simulation.ViewTruth,
 })
 evs := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventFamine})
 chain, err := eng.Explain(simulation.EventID("evt-000012"))
@@ -180,6 +186,11 @@ authorities := eng.AuthoritiesAt("settlement-0001", 0) // 0 means now
 past := eng.QueryRelations(simulation.RelationQuery{
     To: "settlement-0001", Kind: simulation.RelationControls, AsOf: 365,
 })
+
+// Beliefs are first-class state, with as-of history.
+held, ok := eng.Belief("settlement-0001", simulation.PropositionPopulation)
+allBeliefs := eng.QueryBeliefs(simulation.BeliefQuery{AsOf: 365})
+set, err := eng.SetBelief(polity.ID, "sacred_mountain", "dead_god", 0, 0.6)
 ```
 
 Saving and loading:
@@ -224,6 +235,12 @@ go run ./cmd/simulation add-relation -in ../tmp/sim-e2.json -out ../tmp/sim-e3.j
 go run ./cmd/simulation entities -in ../tmp/sim-e3.json -entity entity-0001
 go run ./cmd/simulation end-relation -in ../tmp/sim-e3.json -out ../tmp/sim-e4.json \
   -relation relation-0001
+
+# Inspect beliefs, or set one as the GM.
+go run ./cmd/simulation beliefs -in ../tmp/sim.json -holder settlement-0001
+go run ./cmd/simulation beliefs -in ../tmp/sim.json -holder settlement-0001 -as-of-days 365
+go run ./cmd/simulation set-belief -in ../tmp/sim.json -out ../tmp/sim-bel.json \
+  -holder settlement-0001 -proposition sacred_mountain -label dead_god -confidence 0.6
 
 # Materialize a settlement, override it, or fork the history.
 go run ./cmd/simulation materialize -in ../tmp/sim.json -out ../tmp/sim-mat.json \
@@ -313,12 +330,25 @@ relation.
 time to the artifact's current time, writes `relation_ended`, and prints the
 ended relation.
 
+`beliefs` lists beliefs from the snapshot at a time.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `-in` | string | required | simulation artifact |
+| `-holder` | string | all | entity id holding the belief |
+| `-proposition` | string | all | belief proposition |
+| `-as-of-days` | int64 | 0 | beliefs as of this day; 0 means current time |
+
+`set-belief`: `-in`, `-out`, `-holder`, `-proposition` (all required),
+`-label` (default empty), `-numeric` (float64, default 0), `-confidence`
+(float64, default 0.5). It writes `belief_set` and prints the belief.
+
 `explain`: `-in` (required), `-event` (required).
 `materialize`: `-in`, `-out`, `-settlement` (all required).
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.3.0-alpha`.
+`version` prints `0.4.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -338,10 +368,10 @@ as everywhere in this repository.
 
 The artifact records `simulation_version`, `format_version`, the mechanism
 schedule, the full `Config`, the embedded `Substrate` with its `Hash`, the
-`Branch` name, the `time_days`, the event sequence, every `Entity` and
-`Relation`, every `Event`, every `Settlement`, every `Snapshot`, and every
-`Patch`. `Read` validates all of them. The exact layout is in
-`docs/artifact.md`.
+`Branch` name, the `time_days`, the event sequence, every `Entity`,
+`Relation`, and `Belief`, every `Event`, every `Settlement`, every `Snapshot`
+(including the beliefs in force at its time), and every `Patch`. `Read`
+validates all of them. The exact layout is in `docs/artifact.md`.
 
 ## Development
 
@@ -356,6 +386,7 @@ The tests use a tiny generated yaee world (4 plates, 2000 km sample spacing,
 no tectonic motion) and a famine-prone config so that a full run takes
 milliseconds. They cover config validation, substrate coverage and attributes,
 mechanism order and no-op invariance, entity/relation invariants, relation
-lifecycle and as-of queries, determinism, invariants, causal chains, query
-views and gaps, artifact round trips and errors, branch isolation, override
-journaling, and materialization conservation and surprise budgets.
+lifecycle and as-of queries, first-class beliefs and their snapshots,
+determinism, invariants, causal chains, query views and gaps, artifact round
+trips and errors, branch isolation, override journaling, and materialization
+conservation and surprise budgets.

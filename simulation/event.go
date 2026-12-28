@@ -29,6 +29,7 @@ const (
 	EventEntityAdded         EventType = "entity_added"
 	EventRelationAdded       EventType = "relation_added"
 	EventRelationEnded       EventType = "relation_ended"
+	EventBeliefSet           EventType = "belief_set"
 )
 
 // Evidence labels how a statement or event was established.

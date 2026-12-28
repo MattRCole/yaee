@@ -48,6 +48,8 @@ Commands:
   add-entity  Add an entity to an artifact.
   add-relation Add a relation between two entities in an artifact.
   end-relation End an active relation in an artifact.
+  beliefs     List beliefs held at a time as JSON.
+  set-belief  Set an entity's belief in an artifact.
   materialize Materialize a settlement's fine detail in an artifact.
   override    Apply a GM override to an artifact.
   branch      Fork an artifact onto a new branch.
@@ -100,6 +102,10 @@ func run(ctx context.Context, args []string) int {
 		err = addRelationCommand(args[1:])
 	case "end-relation":
 		err = endRelationCommand(args[1:])
+	case "beliefs":
+		err = beliefsCommand(args[1:])
+	case "set-belief":
+		err = setBeliefCommand(args[1:])
 	case "materialize":
 		err = materializeCommand(args[1:])
 	case "override":
@@ -496,6 +502,53 @@ func endRelationCommand(args []string) error {
 	}
 	saveEngine(eng, *out)
 	writeJSON(r)
+	return nil
+}
+
+func beliefsCommand(args []string) error {
+	fs := flag.NewFlagSet("beliefs", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	holder := fs.String("holder", "", "entity id holding the belief")
+	proposition := fs.String("proposition", "", "belief proposition, such as population or famine_cause")
+	asOf := fs.Int64("as-of-days", 0, "beliefs as of this day; 0 means current time")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "beliefs needs -in"}
+	}
+	eng := loadEngine(*in)
+	beliefs := eng.QueryBeliefs(simulation.BeliefQuery{
+		Holder:      *holder,
+		Proposition: *proposition,
+		AsOf:        simulation.Time(*asOf),
+	})
+	writeJSON(beliefs)
+	return nil
+}
+
+func setBeliefCommand(args []string) error {
+	fs := flag.NewFlagSet("set-belief", flag.ContinueOnError)
+	in := fs.String("in", "", "input simulation artifact (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	holder := fs.String("holder", "", "entity id holding the belief (required)")
+	proposition := fs.String("proposition", "", "belief proposition (required)")
+	label := fs.String("label", "", "categorical content of the belief")
+	numeric := fs.Float64("numeric", 0, "numeric content of the belief")
+	confidence := fs.Float64("confidence", 0.5, "confidence, 0 to 1")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" || *holder == "" || *proposition == "" {
+		return usageError{msg: "set-belief needs -in, -out, -holder, and -proposition"}
+	}
+	eng := loadEngine(*in)
+	b, err := eng.SetBelief(*holder, *proposition, *label, *numeric, *confidence)
+	if err != nil {
+		return err
+	}
+	saveEngine(eng, *out)
+	writeJSON(b)
 	return nil
 }
 

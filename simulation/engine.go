@@ -91,19 +91,6 @@ type Settlement struct {
 	Founded Time `json:"founded_days"`
 	// Abandoned says whether it has been emptied.
 	Abandoned bool `json:"abandoned"`
-	// BelievedPopulation is the settlement's own last census figure.
-	BelievedPopulation float64 `json:"believed_population"`
-	// BeliefAsOf is when BelievedPopulation was last updated.
-	BeliefAsOf Time `json:"belief_as_of_days"`
-	// BeliefConfidence is the confidence of the population belief.
-	BeliefConfidence float64 `json:"belief_confidence"`
-	// FamineCauseBelief is what the settlement believes caused its last
-	// famine, or empty.
-	FamineCauseBelief string `json:"famine_cause_belief,omitempty"`
-	// FamineCauseConfidence is the confidence of that belief.
-	FamineCauseConfidence float64 `json:"famine_cause_confidence,omitempty"`
-	// FamineBeliefAsOf is when the famine belief was formed.
-	FamineBeliefAsOf Time `json:"famine_cause_belief_as_of_days,omitempty"`
 	// LastPoorHarvest is the most recent poor-harvest event affecting it.
 	LastPoorHarvest EventID `json:"last_poor_harvest_event,omitempty"`
 	// LastFamine is the most recent famine event affecting it.
@@ -158,12 +145,17 @@ type Snapshot struct {
 	Time            Time         `json:"time_days"`
 	Sequence        uint64       `json:"sequence"`
 	Settlements     []Settlement `json:"settlements"`
+	Beliefs         []Belief     `json:"beliefs"`
 	TotalPopulation float64      `json:"total_population"`
 }
 
 func (s Snapshot) clone() Snapshot {
 	c := s
 	c.Settlements = append([]Settlement(nil), s.Settlements...)
+	c.Beliefs = make([]Belief, len(s.Beliefs))
+	for i, b := range s.Beliefs {
+		c.Beliefs[i] = b.clone()
+	}
 	return c
 }
 
@@ -184,12 +176,14 @@ type Engine struct {
 	nextSettlement int
 	nextEntity     int
 	nextRelation   int
+	nextBelief     int
 	events         []Event
 	settlements    []Settlement
 	snapshots      []Snapshot
 	patches        map[string]*Patch
 	entities       []Entity
 	relations      []Relation
+	beliefs        []Belief
 }
 
 // Config returns the configuration of the engine.
@@ -267,19 +261,16 @@ func New(w *yaee.World, cfg Config) (*Engine, error) {
 		literate := newStream(cfg.Seed, streamFounding, uint64(k), 0).Float64() < cfg.LiteracyRate
 		name := settlementName(cfg.Seed, uint64(k))
 		s := Settlement{
-			ID:                 id,
-			Name:               name,
-			Cell:               c.Index,
-			Lat:                c.Lat,
-			Lon:                c.Lon,
-			Population:         pop,
-			Food:               pop * initialFoodYears,
-			Capacity:           c.Capacity,
-			Literate:           literate,
-			Founded:            0,
-			BelievedPopulation: math.Round(pop),
-			BeliefAsOf:         0,
-			BeliefConfidence:   0.9,
+			ID:         id,
+			Name:       name,
+			Cell:       c.Index,
+			Lat:        c.Lat,
+			Lon:        c.Lon,
+			Population: pop,
+			Food:       pop * initialFoodYears,
+			Capacity:   c.Capacity,
+			Literate:   literate,
+			Founded:    0,
 		}
 		e.settlements = append(e.settlements, s)
 		e.entities = append(e.entities, Entity{
@@ -289,6 +280,7 @@ func New(w *yaee.World, cfg Config) (*Engine, error) {
 			Created: 0,
 		})
 		e.nextSettlement++
+		e.setBelief(id, PropositionPopulation, "", math.Round(pop), 0.9, BeliefSourceFounding, 0, nil)
 		e.emit(Event{
 			Time:       0,
 			Type:       EventSettlementFounded,
@@ -413,20 +405,20 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 			},
 		})
 		s.LastFamine = famineID
+		provenance := []EventID{famineID}
+		if cause != "" {
+			provenance = append(provenance, cause)
+		}
 		if s.Literate {
 			if cause != "" {
-				s.FamineCauseBelief = "poor_harvest"
-				s.FamineCauseConfidence = 0.7
+				e.setBelief(s.ID, PropositionFamineCause, "poor_harvest", 0, 0.7, BeliefSourceObservation, target, provenance)
 			} else {
-				s.FamineCauseBelief = "unknown"
-				s.FamineCauseConfidence = 0.3
+				e.setBelief(s.ID, PropositionFamineCause, "unknown", 0, 0.3, BeliefSourceObservation, target, provenance)
 			}
 		} else {
 			myth := newStream(cfg.Seed, streamMyth, uint64(index), stepIndex).IntN(len(mythCauses))
-			s.FamineCauseBelief = mythCauses[myth]
-			s.FamineCauseConfidence = 0.4
+			e.setBelief(s.ID, PropositionFamineCause, mythCauses[myth], 0, 0.4, BeliefSourceMyth, target, provenance)
 		}
-		s.FamineBeliefAsOf = target
 	} else {
 		s.Food = food
 	}
@@ -489,6 +481,10 @@ func (e *Engine) snapshot() Snapshot {
 		Time:        e.now,
 		Sequence:    e.seq,
 		Settlements: append([]Settlement(nil), e.settlements...),
+		Beliefs:     make([]Belief, len(e.beliefs)),
+	}
+	for i, b := range e.beliefs {
+		snap.Beliefs[i] = b.clone()
 	}
 	for _, s := range e.settlements {
 		snap.TotalPopulation += s.Population

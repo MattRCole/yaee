@@ -164,23 +164,26 @@ func (censusMechanism) step(e *Engine, stepIndex uint64, target Time) {
 		if s.Abandoned || s.Population <= 0 || !s.Literate {
 			continue
 		}
-		if target-s.BeliefAsOf < Time(e.cfg.CensusYears)*Year {
+		lastCensus := Time(0)
+		if b, ok := e.Belief(s.ID, PropositionPopulation); ok {
+			lastCensus = b.AsOf
+		}
+		if target-lastCensus < Time(e.cfg.CensusYears)*Year {
 			continue
 		}
-		s.BelievedPopulation = math.Round(s.Population)
-		s.BeliefAsOf = target
-		s.BeliefConfidence = 0.95
-		e.emit(Event{
+		belief := math.Round(s.Population)
+		censusID := e.emit(Event{
 			Time:       target,
 			Type:       EventCensus,
 			Subjects:   []string{s.ID},
-			After:      []Field{{Name: "population", Value: s.BelievedPopulation}},
+			After:      []Field{{Name: "population", Value: belief}},
 			Reason:     "periodic census",
 			Importance: 0.2,
 			Recorded:   s.Literate && 0.2 >= recordImportance,
 			Evidence:   Observed,
 			Detail:     map[string]string{"settlement": s.ID},
 		})
+		e.setBelief(s.ID, PropositionPopulation, "", belief, 0.95, BeliefSourceCensus, target, []EventID{censusID})
 	}
 }
 

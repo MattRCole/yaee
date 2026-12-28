@@ -65,12 +65,12 @@ name.
 A mechanism may use its own phase number; the ordering is always by phase
 number and then registration order.
 
-## 4. Built-in mechanisms in 0.2.0-alpha
+## 4. Built-in mechanisms in 0.4.0-alpha
 
 | Name | Phase | Stream | What it does | Events |
 |---|---|---|---|---|
-| `subsistence` | `PhaseSubsistence` (10) | `streamHarvest` (2) | For each active settlement with positive population: draw the harvest index, emit `poor_harvest` below `PoorHarvestThreshold`, update food production/consumption/storage, emit `famine` and update the famine belief on a deficit, apply logistic growth, reconcile any materialized patch | `poor_harvest`, `famine` |
-| `census` | `PhaseSociety` (20) | none (0) | For each active literate settlement with positive population whose census is due (`target - BeliefAsOf >= CensusYears * Year`): update `BelievedPopulation`, `BeliefAsOf`, `BeliefConfidence` and emit a census | `census` |
+| `subsistence` | `PhaseSubsistence` (10) | `streamHarvest` (2) | For each active settlement with positive population: draw the harvest index, emit `poor_harvest` below `PoorHarvestThreshold`, update food production/consumption/storage, emit `famine` and update the `famine_cause` belief on a deficit, apply logistic growth, reconcile any materialized patch | `poor_harvest`, `famine` |
+| `census` | `PhaseSociety` (20) | none (0) | For each active literate settlement with positive population whose census is due (`target - belief as-of >= CensusYears * Year`): emit a census and update the `population` belief in the first-class belief store | `census` |
 | `settlement-fate` | `PhaseSettlement` (30) | none (0) | For each active settlement whose population is below 1: set it to 0, mark it abandoned, delete its patch, and emit an abandonment with the step's famine as cause when there was one | `settlement_abandoned` |
 
 The stream number in a mechanism's info is metadata for readers; the
@@ -93,17 +93,18 @@ All mechanisms of a step see the same `target`. Events they emit carry
 ### Change from 0.1.0-alpha
 
 In 0.1.0-alpha, one hard-coded function per settlement interleaved subsistence,
-census, and abandonment settlement by settlement. In 0.2.0-alpha, phases run
-over all settlements: `subsistence` for every settlement, then `census` for
+census, and abandonment settlement by settlement. From 0.2.0-alpha on, phases
+run over all settlements: `subsistence` for every settlement, then `census` for
 every settlement, then `settlement-fate` for every settlement. Therefore:
 
 - settlement state (population, food, capacity, literate, beliefs, abandoned)
   and all snapshots for a given world, config, and seed are unchanged;
 - event IDs and the order of events in the journal change for a given seed,
-  because phases reorder them;
-- `Version` is `0.2.0-alpha` and `ArtifactFormatVersion` is `2`.
+  because phases reorder them.
 
-This is recorded in `PLAN.md` and in the module's change notes.
+Version 0.4.0-alpha adds first-class beliefs and artifact format version 3;
+the mechanism list is unchanged. This is recorded in `PLAN.md` and in the
+module's change notes.
 
 ## 6. Artifact verification
 

@@ -20,7 +20,7 @@ func TestQueryTruthAsOf(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Truth at day 365 is snapshot 1.
-	res, err := eng.Query(FactQuery{Property: PropertyPopulation, View: Truth, AsOf: 365})
+	res, err := eng.Query(FactQuery{Property: PropertyPopulation, View: ViewTruth, AsOf: 365})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestQueryTruthAsOf(t *testing.T) {
 
 	// A single subject at the current time matches the engine's state.
 	id := eng.Settlements()[0].ID
-	cur, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: Truth})
+	cur, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: ViewTruth})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestQueryUnknownSettlementIsAGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := eng.Query(FactQuery{Subject: "settlement-9999", Property: PropertyPopulation, View: Truth})
+	res, err := eng.Query(FactQuery{Subject: "settlement-9999", Property: PropertyPopulation, View: ViewTruth})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestQueryInvalid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.Query(FactQuery{Property: "nope", View: Truth}); !errors.Is(err, ErrInvalidQuery) {
+	if _, err := eng.Query(FactQuery{Property: "nope", View: ViewTruth}); !errors.Is(err, ErrInvalidQuery) {
 		t.Fatalf("unknown property: err = %v, want ErrInvalidQuery", err)
 	}
 	if _, err := eng.Query(FactQuery{Property: PropertyPopulation, View: "rumour"}); !errors.Is(err, ErrInvalidQuery) {
@@ -97,13 +97,17 @@ func TestQueryNonLiterateHasNoRecordAndStaleBelief(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := eng.Settlements()[0].ID
-	foundingBelief := eng.Settlements()[0].BelievedPopulation
+	fb, ok := eng.Belief(id, PropositionPopulation)
+	if !ok {
+		t.Fatalf("settlement %s has no population belief at founding", id)
+	}
+	foundingBelief := fb.Numeric
 	if err := eng.Advance(context.Background(), 25); err != nil {
 		t.Fatal(err)
 	}
 
 	// No records at all.
-	rec, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: Record})
+	rec, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: ViewRecord})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,11 +119,11 @@ func TestQueryNonLiterateHasNoRecordAndStaleBelief(t *testing.T) {
 	}
 
 	// Truth moved; belief did not.
-	truth, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: Truth})
+	truth, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: ViewTruth})
 	if err != nil {
 		t.Fatal(err)
 	}
-	belief, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: Belief})
+	belief, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: ViewBelief})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,14 +144,14 @@ func TestQueryNonLiterateHasNoRecordAndStaleBelief(t *testing.T) {
 		t.Fatalf("a famine was recorded in a world with no literate settlements: %+v", fam)
 	}
 	sub := fam.Subjects[0]
-	recFamine, err := eng.Query(FactQuery{Subject: sub, Property: PropertyFamineCause, View: Record})
+	recFamine, err := eng.Query(FactQuery{Subject: sub, Property: PropertyFamineCause, View: ViewRecord})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if recFamine.Facts[0].Gap == "" {
 		t.Fatalf("record of a non-literate famine = %+v, want a gap", recFamine.Facts[0])
 	}
-	belFamine, err := eng.Query(FactQuery{Subject: sub, Property: PropertyFamineCause, View: Belief})
+	belFamine, err := eng.Query(FactQuery{Subject: sub, Property: PropertyFamineCause, View: ViewBelief})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,9 +181,12 @@ func TestQueryLiterateKeepsCensusAndEmpiricalBelief(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := eng.Settlements()[0].ID
-	s, _ := eng.Settlement(id)
+	held, ok := eng.Belief(id, PropositionPopulation)
+	if !ok {
+		t.Fatalf("settlement %s has no population belief", id)
+	}
 
-	rec, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: Record})
+	rec, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: ViewRecord})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,12 +197,12 @@ func TestQueryLiterateKeepsCensusAndEmpiricalBelief(t *testing.T) {
 		t.Fatalf("census as-of %d is not a census year", rec.Facts[0].AsOf)
 	}
 
-	belief, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: Belief})
+	belief, err := eng.Query(FactQuery{Subject: id, Property: PropertyPopulation, View: ViewBelief})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if belief.Facts[0].Value != s.BelievedPopulation || belief.Facts[0].AsOf != s.BeliefAsOf {
-		t.Fatalf("belief = %+v, settlement believes %v as of %d", belief.Facts[0], s.BelievedPopulation, s.BeliefAsOf)
+	if belief.Facts[0].Value != held.Numeric || belief.Facts[0].AsOf != held.AsOf {
+		t.Fatalf("belief = %+v, store says %v as of %d", belief.Facts[0], held.Numeric, held.AsOf)
 	}
 
 	// Find a famine in this literate world and check the record and belief
@@ -209,14 +216,14 @@ func TestQueryLiterateKeepsCensusAndEmpiricalBelief(t *testing.T) {
 		t.Fatalf("a famine in a literate world was not recorded: %+v", fam)
 	}
 	sub := fam.Subjects[0]
-	recFamine, err := eng.Query(FactQuery{Subject: sub, Property: PropertyFamineCause, View: Record})
+	recFamine, err := eng.Query(FactQuery{Subject: sub, Property: PropertyFamineCause, View: ViewRecord})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if recFamine.Facts[0].Label != "poor_harvest" {
 		t.Fatalf("recorded famine cause = %q, want poor_harvest", recFamine.Facts[0].Label)
 	}
-	belFamine, err := eng.Query(FactQuery{Subject: sub, Property: PropertyFamineCause, View: Belief})
+	belFamine, err := eng.Query(FactQuery{Subject: sub, Property: PropertyFamineCause, View: ViewBelief})
 	if err != nil {
 		t.Fatal(err)
 	}
