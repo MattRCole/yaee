@@ -24,6 +24,8 @@ that adds:
 | Attribute | Type | Unit | Meaning |
 |---|---|---|---|
 | `eroded_elevation` | float64 | km | The elevation after erosion; equal to `elevation` under the sea |
+| `filled_elevation` | float64 | km | The elevation with depressions filled by the priority flood |
+| `lake_depth` | float64 | km | Depth below the spill elevation, `max(0, filled_elevation − eroded_elevation)`; 0 outside a depression |
 | `drainage_area` | float64 | km² | Upstream area at the end of the run; 0 under the sea |
 | `receiver` | int32 | none | The sample each sample drains to, or −1 under the sea |
 | `soil_depth` | float64 | km | Soil depth at the end; written only when a soil process runs |

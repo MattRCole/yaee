@@ -30,6 +30,12 @@ const (
 	// AttrErosionPower is the accumulated stream-power exposure, in
 	// km^(2m)·My.
 	AttrErosionPower = "erosion_power"
+	// AttrFilledElevation is the elevation with depressions filled by the
+	// priority flood, in km.
+	AttrFilledElevation = "filled_elevation"
+	// AttrLakeDepth is the depth below the spill elevation, in km:
+	// max(0, FilledElevation - Elevation). It is 0 outside a depression.
+	AttrLakeDepth = "lake_depth"
 )
 
 // AddTo writes the result into w as attributes, replacing them if they
@@ -47,6 +53,8 @@ func (r *Result) AddTo(w *yaee.World) {
 	SetFloat64Attribute(w, AttrFluvialErosion, "km", r.FluvialErosion)
 	SetFloat64Attribute(w, AttrHillslopeChange, "km", r.HillslopeChange)
 	SetFloat64Attribute(w, AttrErosionPower, "km^(2m)·My", r.ErosionPower)
+	SetFloat64Attribute(w, AttrFilledElevation, "km", r.FilledElevation)
+	SetFloat64Attribute(w, AttrLakeDepth, "km", r.LakeDepth)
 	if r.Soil != nil {
 		SetFloat64Attribute(w, AttrSoilChange, "km", r.SoilChange)
 	}

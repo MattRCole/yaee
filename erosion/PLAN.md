@@ -137,6 +137,10 @@ Done when:
   elevation = −fluvial + sediment + hillslope + soil. A test checks it.
 - Every field is a single-component float64, so the viewer's field channel can
   show it.
+- Depression filling is reported as two single-component float64 attributes in
+  km: `filled_elevation` (the elevation with depressions filled) and
+  `lake_depth` (`max(0, filled_elevation − eroded_elevation)`), 0 outside a
+  depression.
 
 This is the erosion-side seam only. Climate is owned by this repository too:
 `weather/` for PlaSiC GCM output, the analytic climate here as fallback, and

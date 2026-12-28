@@ -87,6 +87,12 @@ type Result struct {
 	// the sum over steps of A^m·S·dt, with A in km². Divide an erosion
 	// amount by it to get an effective erodibility.
 	ErosionPower []float64
+	// FilledElevation is the final surface after priority-flood filling of
+	// depressions, in km. It is at least as high as Elevation everywhere.
+	FilledElevation []float64
+	// LakeDepth is the depth below the spill elevation, in km:
+	// max(0, FilledElevation[i] - Elevation[i]). It is 0 outside a depression.
+	LakeDepth []float64
 	// Exported is the sediment volume that reached the sea, in km³.
 	Exported float64
 }
@@ -209,6 +215,13 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		}
 	}
 	routing = Route(mesh, z, sea)
+	filled := append([]float64(nil), routing.Filled...)
+	lakeDepth := make([]float64, len(z))
+	for i := range z {
+		if d := filled[i] - z[i]; d > 0 {
+			lakeDepth[i] = d
+		}
+	}
 	return &Result{
 		Elevation:       z,
 		Receiver:        routing.Receiver,
@@ -219,6 +232,8 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		HillslopeChange: hillslopeChange,
 		SoilChange:      soilChange,
 		ErosionPower:    power,
+		FilledElevation: filled,
+		LakeDepth:       lakeDepth,
 		Exported:        exported,
 	}, nil
 }
