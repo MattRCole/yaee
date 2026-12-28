@@ -197,6 +197,8 @@ func (e *Engine) Branch(name string) (*Engine, error) {
 		travel:         append([]TravelEdge(nil), e.travel...),
 		tellings:       make([]Telling, len(e.tellings)),
 		nextTelling:    e.nextTelling,
+		records:        make([]Record, len(e.records)),
+		nextRecord:     e.nextRecord,
 	}
 	for i, snap := range e.snapshots {
 		b.snapshots[i] = snap.clone()
@@ -215,6 +217,9 @@ func (e *Engine) Branch(name string) (*Engine, error) {
 	}
 	for i, tl := range e.tellings {
 		b.tellings[i] = tl.clone()
+	}
+	for i, rec := range e.records {
+		b.records[i] = rec
 	}
 	b.emit(Event{
 		Time:       b.now,

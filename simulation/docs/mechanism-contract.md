@@ -111,8 +111,11 @@ version 4; the information details are in
 river hydrology to the substrate and artifact format version 5, and version
 0.7.0-alpha added lake depth from erosion and artifact format version 6, and
 0.8.0-alpha added biomes, flora, fauna, and ecology-driven carrying capacity
-and artifact format version 7, without changing the mechanism list. This is
-recorded in `PLAN.md` and in the module's change notes.
+and artifact format version 7, without changing the mechanism list.
+0.9.0-alpha added first-class records, numeric telling drift, and belief
+account aggregation, with artifact format version 8, still without changing the
+mechanism names or phases. This is recorded in `PLAN.md` and in the module's
+change notes.
 
 ## 6. Artifact verification
 

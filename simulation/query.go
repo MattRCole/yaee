@@ -50,6 +50,8 @@ type Fact struct {
 	Provenance  []EventID `json:"provenance,omitempty"`
 	Explanation string    `json:"explanation,omitempty"`
 	Gap         string    `json:"gap,omitempty"`
+	Uncertainty float64   `json:"uncertainty,omitempty"`
+	Reports     int       `json:"reports,omitempty"`
 }
 
 // FactResult is a FactQuery's answer: one fact per subject and the list of
@@ -214,6 +216,8 @@ func (e *Engine) factAt(view View, property string, s *Settlement, snap Snapshot
 			f.Value = b.Numeric
 			f.AsOf = b.AsOf
 			f.Confidence = b.Confidence
+			f.Uncertainty = b.Uncertainty
+			f.Reports = len(b.Accounts)
 			f.Evidence = Uncertain
 			f.Provenance = b.Provenance
 			f.Explanation = fmt.Sprintf("the settlement's own last figure, held since day %d", b.AsOf)
@@ -227,6 +231,8 @@ func (e *Engine) factAt(view View, property string, s *Settlement, snap Snapshot
 			f.Label = b.Label
 			f.AsOf = b.AsOf
 			f.Confidence = b.Confidence
+			f.Uncertainty = b.Uncertainty
+			f.Reports = len(b.Accounts)
 			f.Evidence = Uncertain
 			f.Explanation = "what the settlement believes caused its last famine; it may be wrong"
 		}

@@ -272,7 +272,7 @@ Written by the `information` mechanism for each hop of a telling (the first hop 
 - `cause`: the famine event for a first hop, or the previous `telling_arrived` event for a relay.
 - `reason`: `news was sent to a neighbouring settlement`.
 - `importance`: 0.2; `recorded`: false; `evidence`: `derived`.
-- `detail`: `telling`, `from`, `to`, `channel` (`overland`), `distance_km`, `travel_days`, `hops`, `proposition`, `label`.
+- `detail`: `telling`, `from`, `to`, `channel` (`overland`), `distance_km`, `travel_days`, `hops`, `proposition`, `label`, `numeric` (six decimals).
 
 ### `telling_arrived`
 
@@ -286,7 +286,17 @@ Written by the `information` mechanism when a telling is delivered at a step bou
 - `importance`: 0.25; `recorded`: `receiver.Literate`; `evidence`: `derived`.
 - `detail`: `telling`, `from`, `to`, `origin_event`, `proposition`, `label`, `confidence` (six decimals), `hops`, `channel`, `sent_days`, `arrives_days`.
 
-Side effect: if the receiver does not already hold a belief of that proposition with equal or greater confidence, the belief is set to the telling's proposition, label, numeric value, and confidence, with source `telling`, `as_of_days` equal to the delivery step's target time, and provenance `[arrival event ID]`. Only an accepted telling is relayed.
+Side effect: an account is appended to the receiver's belief for that proposition (creating the belief if there is none), with `Telling = telling ID`, `Origin`, `Event = arrival event ID`, `Label`, `Numeric`, `Confidence`, and `Received = delivery step`. The aggregate `Numeric`, `Uncertainty`, `Label`, and `Confidence` are recomputed. `as_of_days` becomes the delivery step, source becomes `telling`, and the arrival event ID is appended to `Provenance`. Every delivered telling is appended; the telling is relayed when `Hops < TellingMaxHops` and `Confidence * TellingDecay >= 0.1`.
+
+### `record_added`
+
+Written by `AddRecord`.
+
+- `subjects`: `[event ID]` plus `[author entity ID]` when author is non-empty.
+- `before`/`after`: omitted.
+- `reason`: `GM added a record`.
+- `importance`: 0.2; `recorded`: false; `evidence`: `observed`.
+- `detail`: `event`, `author` (when non-empty), `medium`, `claim`.
 
 ## 3. Order of events
 
@@ -331,6 +341,7 @@ Stream numbers:
 | naming | 3 | founding index | 0 | cosmetic settlement name |
 | myth | 4 | settlement index | step index | mythic famine cause |
 | patch | 5 | settlement index | `uint64(now)` in days | household sizes |
+| telling drift | 6 | new telling sequence number | new telling hop count | numeric drift via `NormFloat64()` |
 
 `NormFloat64()` and `IntN` are those of Go's `math/rand/v2`. No global random
 source and no clock is read.

@@ -89,20 +89,25 @@ For a telling `t` that arrives at `target`:
   importance 0.25, evidence `derived`, and `recorded = receiver.Literate`.
   `Before` holds the old belief's `confidence` when the receiver already had a
   belief for that proposition. `After` holds `t.Confidence`.
-- If the receiver already holds a belief for `t.Proposition` with confidence
-  at least `t.Confidence`, do not overwrite it and do not relay.
-- Otherwise set the receiver's belief:
-  - holder = `t.To`, proposition = `t.Proposition`
-  - label = `t.Label`, numeric = `t.Numeric`, confidence = `t.Confidence`
-  - source = `"telling"` (`BeliefSourceTelling`)
+- Append an account to the receiver's belief for `t.Proposition` (creating the
+  belief if there is none) and recompute the aggregate:
+  - account: `Telling = t.ID`, `Origin = t.Origin`, `Event = telling_arrived`,
+    `Label = t.Label`, `Numeric = t.Numeric`, `Confidence = t.Confidence`,
+    `Received = target`
   - `as_of_days` = `target` (the delivery step, not `t.Arrives`; the step
     granularity is recorded here)
-  - provenance = `[telling_arrived event ID]`
+  - source = `"telling"` (`BeliefSourceTelling`)
+  - provenance = previous provenance plus the `telling_arrived` event ID
+  - The belief's `Uncertainty` and `Confidence` are recomputed from all
+    accounts (see query-contract.md).
 - Relay if `t.Hops < Config.TellingMaxHops`:
   - `nextConfidence = t.Confidence * Config.TellingDecay` (default 0.85)
   - if `nextConfidence >= 0.1`, send to every transport neighbour of `t.To`
-    except `t.From`, with `Hops + 1`, the same `Origin`, label, and numeric,
-    and `Sent = target`. The `telling_sent` event's cause is the
+    except `t.From`, with `Hops + 1`, the same `Origin`, proposition, and
+    label, `Sent = target`, and a numeric value drifted by
+    `max(0, t.Numeric * exp(Config.TellingDrift * z))`, where
+    `z = newStream(Config.Seed, 6, newTellingSequence, newHops).NormFloat64()`
+    (`streamTellingDrift = 6`). The `telling_sent` event's cause is the
     `telling_arrived` event of `t`.
 
 Confidence therefore decays by `TellingDecay` per relay hop. A telling is
@@ -135,7 +140,7 @@ happened anywhere.
 - `reason`: `news was sent to a neighbouring settlement`.
 - `importance`: 0.2; `recorded`: false; `evidence`: `derived`.
 - `detail`: `telling`, `from`, `to`, `channel`, `distance_km` (three decimals),
-  `travel_days`, `hops`, `proposition`, `label`.
+  `travel_days`, `hops`, `proposition`, `label`, `numeric` (six decimals).
 
 ### `telling_arrived`
 
@@ -156,18 +161,26 @@ happened anywhere.
 | `TravelNeighbors` | 3 | >= 0 | nearest settlements joined per settlement; 0 disables transport |
 | `TellingMaxHops` | 2 | >= 0 | maximum hops a telling may travel; 0 sends none |
 | `TellingDecay` | 0.85 | (0, 1] | confidence multiplier per relay hop |
+| `TellingDrift` | 0.25 | >= 0, finite | relative standard deviation of numeric drift per relay hop; 0 disables |
 | `FamineFearGrowthPenalty` | 0.5 | [0, 1] | share of growth removed at full `famine_nearby` confidence |
 
-## 7. What is not built yet
+## 7. GM tellings
+
+`Tell(from, proposition, label string, numeric, confidence float64)
+([]Telling, error)` creates a first-hop telling from a settlement to each of
+its transport neighbours for any proposition, journaling `telling_sent` for
+each. It returns an empty non-nil slice when the settlement has no neighbours.
+It validates `from` as an existing settlement (`ErrNotFound`), a non-empty
+proposition, a finite numeric, and confidence in `[0, 1]` (`ErrInvalidTelling`).
+Its tellings have an empty `Origin` (no source event) and propagate, drift, and
+update beliefs through the same rules as famine news.
+
+## 8. What is not built yet
 
 - Channels other than overland; terrain, rivers, roads, sea, or technology do
   not change travel times yet.
-- Content drift: a telling's label and numeric value are copied verbatim; only
-  confidence decays.
-- Tellings of anything other than famine, and GM commands to send an arbitrary
-  telling (a GM can set a belief directly with `SetBelief`).
+- Label drift: labels are carried verbatim; only numeric values drift.
 - Tellings between non-settlement entities (peoples, guilds, polities).
 - Trade, migration, or any other flow on the transport graph.
-- Bounded spreading work: the broadcast to `TravelNeighbors` nearest neighbours
-  and the hop limit are fixed by config; per-origin deduplication is by belief
-  confidence only.
+- Per-origin deduplication: every delivered telling is appended as an account;
+  relay is bounded by `TellingMaxHops` and the 0.1 confidence floor.

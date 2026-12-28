@@ -4,6 +4,7 @@ package simulation
 
 import (
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -50,6 +51,9 @@ func TestValidateRejectsEachField(t *testing.T) {
 		{"RiverMinDrainageKm2 negative", func(c *Config) { c.RiverMinDrainageKm2 = -1 }},
 		{"LakeMinDepthKm zero", func(c *Config) { c.LakeMinDepthKm = 0 }},
 		{"LakeMinDepthKm negative", func(c *Config) { c.LakeMinDepthKm = -0.1 }},
+		{"TellingDrift negative", func(c *Config) { c.TellingDrift = -0.1 }},
+		{"TellingDrift NaN", func(c *Config) { c.TellingDrift = math.NaN() }},
+		{"TellingDrift Inf", func(c *Config) { c.TellingDrift = math.Inf(1) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

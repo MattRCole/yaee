@@ -59,11 +59,12 @@ const (
 // RNG streams. Each stream, entity, and step gets its own generator, so
 // adding a draw in one place never changes another.
 const (
-	streamFounding uint64 = 1
-	streamHarvest  uint64 = 2
-	streamNaming   uint64 = 3
-	streamMyth     uint64 = 4
-	streamPatch    uint64 = 5
+	streamFounding     uint64 = 1
+	streamHarvest      uint64 = 2
+	streamNaming       uint64 = 3
+	streamMyth         uint64 = 4
+	streamPatch        uint64 = 5
+	streamTellingDrift uint64 = 6
 )
 
 // Settlement is one inhabited place: an agent at the coarse level.
@@ -187,6 +188,8 @@ type Engine struct {
 	travel         []TravelEdge
 	tellings       []Telling
 	nextTelling    int
+	records        []Record
+	nextRecord     int
 }
 
 // Config returns the configuration of the engine.
@@ -481,6 +484,22 @@ func (e *Engine) emit(ev Event) EventID {
 	ev.Branch = e.branch
 	ev.Seq = e.seq
 	e.events = append(e.events, cloneEvent(ev))
+	// Automatic record: a durable chronicle entry for any recorded event.
+	if ev.Recorded {
+		e.nextRecord++
+		author := ""
+		if len(ev.Subjects) > 0 {
+			author = ev.Subjects[0]
+		}
+		e.records = append(e.records, Record{
+			ID:        fmt.Sprintf("record-%04d", e.nextRecord),
+			EventID:   ev.ID,
+			EventType: ev.Type,
+			Author:    author,
+			Medium:    "chronicle",
+			AsOf:      ev.Time,
+		})
+	}
 	return ev.ID
 }
 

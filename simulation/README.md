@@ -12,7 +12,7 @@ changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
 
 ## Status
 
-The module is at version `0.8.0-alpha`. It has the simulation kernel and the
+The module is at version `0.9.0-alpha`. It has the simulation kernel and the
 first subsistence slice, a mechanism scheduler, a plural entity and relation
 store with a relation lifecycle, a first-class belief store, information
 transport with tellings, river/lake/freshwater hydrology, and ecology-driven
@@ -128,8 +128,8 @@ The journal is the truth layer. A settlement's record is the set of events
 that were recorded when they happened (`Event.Recorded`). A belief is what a
 settlement holds, kept separately from truth and allowed to be stale or wrong.
 No query changes state: only `Advance`, `Override`, `Materialize`, `Branch`,
-`AddEntity`, `AddRelation`, `EndRelation`, and `SetBelief` do, and each journals
-what it did.
+`AddEntity`, `AddRelation`, `EndRelation`, `SetBelief`, `Tell`, and `AddRecord`
+do, and each journals what it did.
 
 ## Model
 
@@ -140,7 +140,8 @@ what it did.
 | `Settlement` | One inhabited place: population, food stock, capacity, literacy, beliefs, event references. |
 | `Entity` | A thing with stable identity: settlement, person, people, polity, institution, or another kind. Not tied to territory. |
 | `Relation` | A typed, time-scoped edge between entities (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or another kind), with strength 0 to 1. |
-| `Belief` | One proposition held by one entity: holder, proposition, numeric/label value, confidence, source, as-of day, provenance. |
+| `Belief` | One proposition held by one entity: holder, proposition, numeric/label value, confidence, uncertainty, source, as-of day, provenance, accounts. |
+| `Record` | One durable record of an event: id, event, author, medium, claim, numeric, label, as-of day. |
 | `TravelEdge` | One directed edge of the overland transport graph: endpoints, great-circle distance, travel days. |
 | `Telling` | One hop of news between settlements: origin event, sender, receiver, proposition/label/numeric, confidence, channel, hops, sent and arrival days, delivery state, event IDs. |
 | `RiverMap` | Sample-level river network from a yaee world: counts and `RiverSegment`s with lat/lon, drainage area, Strahler order, and downstream receiver. |
@@ -166,7 +167,8 @@ what it did.
 | `mechanisms.go` | `Phase`, `MechanismInfo`, the mechanism registry, `Mechanisms()`, and the built-in mechanisms |
 | `entity.go` | `Entity`, `Relation`, entity/relation queries, `AddEntity`, `AddRelation`, `EndRelation` |
 | `belief.go` | `Belief`, `BeliefQuery`, `Beliefs`, `Belief`, `QueryBeliefs`, `SetBelief` |
-| `transport.go` | `TravelEdge`, `Telling`, `TellingQuery`, `TravelEdges`, `Tellings`, `QueryTellings`, and the travel graph |
+| `transport.go` | `TravelEdge`, `Telling`, `TellingQuery`, `TravelEdges`, `Tellings`, `QueryTellings`, `Tell`, and the travel graph |
+| `records.go` | `Record`, `RecordQuery`, `Records`, `QueryRecords`, `AddRecord`, and `ErrInvalidRecord` |
 | `rivers.go` | `RiverMap`, `RiverSegment`, `NewRiverMap`, Strahler order, and the drainage attribute constants |
 | `lakes.go` | `LakeMap`, `LakeSegment`, `NewLakeMap`, and the lake attribute constants |
 | `engine.go` | `Engine`, `New`, `Settlement`, `Snapshot`, `Advance`, step, subsistence, update helpers |
@@ -184,6 +186,7 @@ what it did.
 | `docs/level-contract.md` | How coarse and fine levels refine each other |
 | `docs/event-schema.md` | Event schema, event types, recording and belief rules |
 | `docs/query-contract.md` | Views, queries, facts, gaps, causal chains |
+| `docs/records-contract.md` | Records, automatic vs GM, queries, validation, limits |
 | `docs/artifact.md` | Simulation artifact byte layout and validation |
 
 ## Public API
@@ -245,10 +248,14 @@ held, ok := eng.Belief("settlement-0001", simulation.PropositionPopulation)
 allBeliefs := eng.QueryBeliefs(simulation.BeliefQuery{AsOf: 365})
 set, err := eng.SetBelief(polity.ID, "sacred_mountain", "dead_god", 0, 0.6)
 
-// Transport and tellings.
+// Transport, tellings, records, and belief aggregation.
 edges := eng.TravelEdges()
 tellings := eng.Tellings()
 late := eng.QueryTellings(simulation.TellingQuery{To: "settlement-0001", ArrivedBy: 730})
+sent, err := eng.Tell("settlement-0001", "sacred_mountain", "dead_god", 0, 0.9)
+records := eng.QueryRecords(simulation.RecordQuery{EventType: simulation.EventFamine})
+heldBelief, ok := eng.Belief("settlement-0001", simulation.PropositionPopulation)
+_ = heldBelief.Uncertainty // +/- error bar of the aggregated reports
 
 // The exact sample-level river and lake maps of a world (need erosion's
 // attributes).
@@ -361,6 +368,7 @@ writes an artifact. Every other `Config` field keeps its `DefaultConfig` value.
 | `-travel-neighbors` | int | 3 | nearest settlements joined per settlement; 0 disables transport |
 | `-telling-max-hops` | int | 2 | maximum hops a telling may travel |
 | `-telling-decay` | float64 | 0.85 | confidence multiplier per relay hop |
+| `-telling-drift` | float64 | 0.25 | relative standard deviation of numeric drift per relay hop |
 | `-famine-fear-penalty` | float64 | 0.5 | share of growth removed at full `famine_nearby` confidence |
 | `-lake-min-depth` | float64 | 0.01 | least lake depth for a lake sample, km |
 
@@ -457,6 +465,30 @@ this settlement), `-to` (only edges to this settlement).
 | `-sent-by-days` | int64 | 0 | only tellings sent at or before this day; 0 means now |
 | `-arrived-by-days` | int64 | 0 | only tellings that arrived at or before this day |
 
+`tell`: `-in`, `-out`, `-from`, `-proposition` (all required), `-label`
+(default empty), `-numeric` (float64, default 0), `-confidence` (float64,
+default 0.5). It calls `Tell`, saves, and prints the created tellings as JSON.
+
+`records` lists records from an artifact as JSON.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `-in` | string | required | simulation artifact |
+| `-event` | string | all | event id |
+| `-type` | string | all | event type |
+| `-author` | string | all | author entity id |
+| `-medium` | string | all | medium |
+| `-as-of-days` | int64 | 0 | records written at or before this day; 0 means now |
+
+`add-record`: `-in`, `-out`, `-event`, `-medium` (all required), `-author`,
+`-claim`, `-numeric` (float64, default 0), `-label`. It calls `AddRecord`, saves,
+and prints the record.
+
+`advance`: `-in`, `-out` (required), `-steps` (int, default 1). It calls
+`Advance(steps)` and saves the artifact, printing the branch, time, and event
+count. This is how you advance an artifact after GM edits such as `tell`,
+`override`, or `set-belief`.
+
 `rivers` reads a yaee datafile (not an artifact) and writes the sample-level river map as JSON.
 
 | Flag | Type | Default | Meaning |
@@ -489,7 +521,7 @@ this settlement), `-to` (only edges to this settlement).
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.8.0-alpha`.
+`version` prints `0.9.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -507,16 +539,18 @@ The same world, config, and command sequence give the same artifact bytes on
 the same CPU architecture; ARM and AMD may differ in floating-point rounding,
 as everywhere in this repository.
 
-The artifact records `simulation_version` (`0.8.0-alpha`), `format_version`
-(`7`), the mechanism schedule, the full `Config`, the embedded `Substrate`
+The artifact records `simulation_version` (`0.9.0-alpha`), `format_version`
+(`8`), the mechanism schedule, the full `Config`, the embedded `Substrate`
 (including `Biome`, `Flora`, `Fauna`, `FloraAttribute`, `FaunaAttribute`, and
 its `Hash`), the `Branch` name, the `time_days`, the event sequence, every
-`Entity`, `Relation`, `Belief`, and `Telling`, every `Event`, every
-`Settlement`, every `Snapshot` (including the beliefs in force at its time),
-and every `Patch`. `Read` validates all of them (including the ecology fields)
-and rebuilds the transport graph from the settlement positions. The exact
-layout is in `docs/artifact.md`; the ecology rules are in
-`docs/ecology-contract.md`.
+`Entity`, `Relation`, `Belief` (with its `Accounts`, `Uncertainty`, and
+error-bar inputs), `Telling`, and `Record`, every `Event`, every `Settlement`,
+every `Snapshot` (including the beliefs in force at its time), and every
+`Patch`. `Read` validates all of them (including ecology, belief-account, and
+record fields) and rebuilds the transport graph from the settlement positions.
+The exact layout is in `docs/artifact.md`; the belief, telling, and record
+rules are in `docs/query-contract.md`, `docs/information-contract.md`, and
+`docs/records-contract.md`.
 
 ## Development
 
@@ -534,9 +568,10 @@ biome classification and ranges, flora/fauna derivation and overrides,
 ecology-driven capacity, the no-climate/no-hydrology fallback, a deterministic
 100-year run, mechanism order and no-op invariance, entity/relation
 invariants, relation lifecycle and as-of queries, first-class beliefs and
-their snapshots, transport graph and telling delivery, belief-driven
+their snapshots, transport graph and telling delivery, numeric drift, belief
+account aggregation and error bars, records (automatic and GM), belief-driven
 decisions, river and lake maps and their aggregation in the substrate combined
 with ecology, determinism, invariants, causal chains, query views and gaps,
-artifact round trips and errors (including corrupt ecology fields), branch
-isolation, override journaling, and materialization conservation and surprise
-budgets.
+artifact round trips and errors (including corrupt ecology, belief, and record
+fields), branch isolation, override journaling, and materialization
+conservation and surprise budgets.

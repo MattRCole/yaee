@@ -20,11 +20,11 @@ Constants:
 | Name | Value |
 |---|---|
 | `ArtifactMagic` | `SIMU` |
-| `ArtifactFormatVersion` | `7` |
-| `Version` (`simulation_version`) | `0.8.0-alpha` |
+| `ArtifactFormatVersion` | `8` |
+| `Version` (`simulation_version`) | `0.9.0-alpha` |
 
 A reader **must** reject a file whose `magic` is not `SIMU` and a file whose
-`format_version` is not `7`. A reader should ignore unknown members if a
+`format_version` is not `8`. A reader should ignore unknown members if a
 newer writer adds them, but must not assume the meaning of a member absent
 from this document.
 
@@ -33,8 +33,8 @@ from this document.
 | JSON member | Type | Meaning |
 |---|---|---|
 | `magic` | string | Must be `SIMU` |
-| `format_version` | integer | Must be 7 |
-| `simulation_version` | string | Version of the simulation module that wrote it, `0.8.0-alpha` today |
+| `format_version` | integer | Must be 8 |
+| `simulation_version` | string | Version of the simulation module that wrote it, `0.9.0-alpha` today |
 | `mechanisms` | array | The mechanisms in run order (section 3) |
 | `config` | object | The full `Config` (section 4) |
 | `substrate` | object | The static `Substrate` (section 5), including the cell table |
@@ -46,10 +46,12 @@ from this document.
 | `next_relation` | integer | Next generated relation counter |
 | `next_belief` | integer | Next generated belief counter |
 | `next_telling` | integer | Next generated telling counter |
+| `next_record` | integer | Next generated record counter |
 | `entities` | array | Entities in creation order (section 6) |
 | `relations` | array | Relations in creation order (section 7) |
 | `beliefs` | array | Current first-class beliefs in creation order (section 8) |
 | `tellings` | array | Tellings, delivered or in transit, in creation order (section 9) |
+| `records` | array | Records in creation order (section 9a) |
 | `events` | array | Every `Event` in the branch's journal, in sequence order (section 10) |
 | `settlements` | array | Current `Settlement` state (section 11) |
 | `snapshots` | array | `Snapshot` state at time 0 and after every step (section 12) |
@@ -196,15 +198,21 @@ An array of first-class `Belief` objects in creation order. Each has:
 |---|---|---|---|
 | `id` | string | always | Unique ID, `belief-%04d` |
 | `holder` | string | always | Entity ID holding the belief |
-| `proposition` | string | always | What the belief is about; built-ins use `population` and `famine_cause` |
+| `proposition` | string | always | What the belief is about; built-ins use `population`, `famine_cause`, and `famine_nearby` |
 | `numeric` | number | omitted when 0 | Numeric content |
 | `label` | string | omitted when empty | Categorical content |
 | `confidence` | number | always | 0 to 1 |
-| `source` | string | always | `founding`, `census`, `observation`, `myth`, `gm` |
+| `uncertainty` | number | omitted when 0 | confidence-weighted population standard deviation of accounts |
+| `source` | string | always | `founding`, `census`, `observation`, `myth`, `gm`, `telling` |
 | `as_of_days` | integer | always | When the belief was last updated |
 | `provenance` | string[] | omitted when empty | Event IDs the belief derives from |
+| `accounts` | array | always | One entry per report; never empty |
 
 One holder has at most one belief per proposition. Snapshots carry the beliefs in force at their time, so as-of belief queries read the snapshot rather than the current `beliefs` array.
+
+### 8a. `BeliefAccount`
+
+Each account has: `telling` (omitted when empty), `origin_event` (omitted when empty), `event` (omitted when empty), `label` (omitted when empty), `numeric` (omitted when 0), `confidence` (always), `received_days` (always).
 
 ## 9. `tellings`
 
@@ -213,11 +221,11 @@ An array of `Telling` objects in creation order (see [information-contract.md](i
 | JSON member | Type | Presence | Meaning |
 |---|---|---|---|
 | `id` | string | always | Unique ID, `telling-%04d` |
-| `origin_event` | string | omitted when empty | Event that started the telling |
+| `origin_event` | string | omitted when empty | Event that started the telling (empty for a GM telling) |
 | `from`, `to` | string | always | Sending and receiving settlement IDs |
-| `proposition` | string | always | What is asserted, `famine_nearby` in slice 1 |
-| `label` | string | omitted when empty | `famine` in slice 1 |
-| `numeric` | number | omitted when 0 | Origin famine deaths in slice 1 |
+| `proposition` | string | always | What is asserted; `famine_nearby` for famine news, any proposition for `Tell` |
+| `label` | string | omitted when empty | Categorical content, e.g. `famine` |
+| `numeric` | number | omitted when 0 | Numeric content, e.g. famine deaths or a drifted value |
 | `confidence` | number | always | Confidence of this hop, 0 to 1 |
 | `channel` | string | always | `overland` |
 | `hops` | integer | always | Edges traversed, at least 1 |
@@ -226,6 +234,10 @@ An array of `Telling` objects in creation order (see [information-contract.md](i
 | `sent_event`, `arrived_event` | string | omitted when empty | Journal event IDs for this hop |
 
 The transport graph itself is not stored; `Read` rebuilds it from the settlement positions and the config.
+
+### 9a. `records`
+
+An array of `Record` objects in creation order. Each has: `id` (always), `event_id` (always), `event_type` (always), `author` (omitted when empty), `medium` (always), `claim` (omitted when empty), `numeric` (omitted when 0), `label` (omitted when empty), `as_of_days` (always).
 
 ## 10. `events`
 
@@ -287,7 +299,7 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
 1. The bytes decode as one JSON value and have no trailing non-whitespace data;
    otherwise the error wraps `ErrCorrupt`.
 2. `magic == "SIMU"`; otherwise `ErrNotArtifact`.
-3. `format_version == 7`; otherwise `ErrUnsupportedVersion`.
+3. `format_version == 8`; otherwise `ErrUnsupportedVersion`.
 4. `mechanisms` equals this build's registered mechanisms in count, name,
    phase, and stream; otherwise `ErrMechanismMismatch`.
 5. `Config.Validate()` passes; otherwise `ErrCorrupt`.
@@ -310,12 +322,17 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
     `ErrCorrupt`.
 13. Every top-level belief has a non-empty unique `id`, a holder that is an
     entity in the artifact, a non-empty `proposition`, a finite `numeric`, and
-    `confidence` in `[0, 1]`; the same holds for every belief in every
-    snapshot; otherwise `ErrCorrupt`.
+    `confidence` in `[0, 1]`, a finite non-negative `uncertainty`, and a
+    non-empty `accounts` array; each account has a `confidence` in `[0, 1]` and
+    a finite `numeric`; the same holds for every belief in every snapshot;
+    otherwise `ErrCorrupt`.
 14. Every telling has a non-empty unique `id`, endpoints that are entities in
     the artifact, a non-empty `proposition` and `channel`, `confidence` finite
     in `[0, 1]`, at least 1 hop, and `arrives_days > sent_days`; otherwise
     `ErrCorrupt`.
+15. Every record has a non-empty unique `id`, a non-empty `medium`, an
+    `event_id` that exists among the artifact's events, and an `author` that is
+    empty or an entity in the artifact; otherwise `ErrCorrupt`.
 
 All errors wrap one of the sentinels `ErrNotArtifact`, `ErrUnsupportedVersion`,
 `ErrMechanismMismatch`, or `ErrCorrupt`, so `errors.Is` works.

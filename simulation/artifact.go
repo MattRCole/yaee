@@ -17,9 +17,9 @@ const (
 	ArtifactMagic = "SIMU"
 	// ArtifactFormatVersion is the format version Write produces and Read
 	// accepts.
-	ArtifactFormatVersion = 7
+	ArtifactFormatVersion = 8
 	// Version is the simulation module version recorded in artifacts.
-	Version = "0.8.0-alpha"
+	Version = "0.9.0-alpha"
 )
 
 // ErrMechanismMismatch means the mechanisms recorded in the artifact differ
@@ -43,10 +43,12 @@ type artifact struct {
 	NextRelation      int               `json:"next_relation"`
 	NextBelief        int               `json:"next_belief"`
 	NextTelling       int               `json:"next_telling"`
+	NextRecord        int               `json:"next_record"`
 	Entities          []Entity          `json:"entities"`
 	Relations         []Relation        `json:"relations"`
 	Beliefs           []Belief          `json:"beliefs"`
 	Tellings          []Telling         `json:"tellings"`
+	Records           []Record          `json:"records"`
 	Events            []Event           `json:"events"`
 	Settlements       []Settlement      `json:"settlements"`
 	Snapshots         []Snapshot        `json:"snapshots"`
@@ -74,6 +76,10 @@ func (e *Engine) Write(w io.Writer) error {
 	if tellings == nil {
 		tellings = []Telling{}
 	}
+	records := e.records
+	if records == nil {
+		records = []Record{}
+	}
 	a := artifact{
 		Magic:             ArtifactMagic,
 		FormatVersion:     ArtifactFormatVersion,
@@ -89,10 +95,12 @@ func (e *Engine) Write(w io.Writer) error {
 		NextRelation:      e.nextRelation,
 		NextBelief:        e.nextBelief,
 		NextTelling:       e.nextTelling,
+		NextRecord:        e.nextRecord,
 		Entities:          entities,
 		Relations:         relations,
 		Beliefs:           beliefs,
 		Tellings:          tellings,
+		Records:           records,
 		Events:            e.events,
 		Settlements:       e.settlements,
 		Snapshots:         e.snapshots,
@@ -192,6 +200,13 @@ func Read(r io.Reader) (*Engine, error) {
 	if err := checkTellingList(a.Tellings, entityIDs); err != nil {
 		return nil, err
 	}
+	eventIDs := make(map[EventID]bool, len(a.Events))
+	for _, ev := range a.Events {
+		eventIDs[ev.ID] = true
+	}
+	if err := checkRecordList(a.Records, entityIDs, eventIDs); err != nil {
+		return nil, err
+	}
 	patches := a.Patches
 	if patches == nil {
 		patches = make(map[string]*Patch)
@@ -212,6 +227,10 @@ func Read(r io.Reader) (*Engine, error) {
 	if tellings == nil {
 		tellings = []Telling{}
 	}
+	records := a.Records
+	if records == nil {
+		records = []Record{}
+	}
 	eng := &Engine{
 		cfg:            a.Config,
 		sub:            a.Substrate,
@@ -224,6 +243,7 @@ func Read(r io.Reader) (*Engine, error) {
 		nextRelation:   a.NextRelation,
 		nextBelief:     a.NextBelief,
 		nextTelling:    a.NextTelling,
+		nextRecord:     a.NextRecord,
 		events:         a.Events,
 		settlements:    a.Settlements,
 		snapshots:      a.Snapshots,
@@ -232,6 +252,7 @@ func Read(r io.Reader) (*Engine, error) {
 		relations:      relations,
 		beliefs:        beliefs,
 		tellings:       tellings,
+		records:        records,
 	}
 	eng.travel = buildTravelGraph(eng.settlements, eng.sub.RadiusKm, eng.cfg)
 	return eng, nil
@@ -321,6 +342,44 @@ func checkBeliefList(beliefs []Belief, entityIDs map[string]bool, where string) 
 		}
 		if math.IsNaN(b.Confidence) || math.IsInf(b.Confidence, 0) || b.Confidence < 0 || b.Confidence > 1 {
 			return fmt.Errorf("%w: %s %q has confidence %v outside [0, 1]", ErrCorrupt, where, b.ID, b.Confidence)
+		}
+		if math.IsNaN(b.Uncertainty) || math.IsInf(b.Uncertainty, 0) || b.Uncertainty < 0 {
+			return fmt.Errorf("%w: %s %q has uncertainty %v; uncertainty must be finite and non-negative", ErrCorrupt, where, b.ID, b.Uncertainty)
+		}
+		if len(b.Accounts) == 0 {
+			return fmt.Errorf("%w: %s %q has no accounts", ErrCorrupt, where, b.ID)
+		}
+		for j, a := range b.Accounts {
+			if math.IsNaN(a.Confidence) || math.IsInf(a.Confidence, 0) || a.Confidence < 0 || a.Confidence > 1 {
+				return fmt.Errorf("%w: %s %q account %d has confidence %v outside [0, 1]", ErrCorrupt, where, b.ID, j, a.Confidence)
+			}
+			if math.IsNaN(a.Numeric) || math.IsInf(a.Numeric, 0) {
+				return fmt.Errorf("%w: %s %q account %d has a non-finite numeric value", ErrCorrupt, where, b.ID, j)
+			}
+		}
+	}
+	return nil
+}
+
+// checkRecordList validates the record list.
+func checkRecordList(records []Record, entityIDs map[string]bool, eventIDs map[EventID]bool) error {
+	ids := make(map[string]bool, len(records))
+	for i, rec := range records {
+		if rec.ID == "" {
+			return fmt.Errorf("%w: record %d has an empty id", ErrCorrupt, i)
+		}
+		if ids[rec.ID] {
+			return fmt.Errorf("%w: duplicate record id %q", ErrCorrupt, rec.ID)
+		}
+		ids[rec.ID] = true
+		if rec.Medium == "" {
+			return fmt.Errorf("%w: record %q has an empty medium", ErrCorrupt, rec.ID)
+		}
+		if !eventIDs[rec.EventID] {
+			return fmt.Errorf("%w: record %q references unknown event %q", ErrCorrupt, rec.ID, rec.EventID)
+		}
+		if rec.Author != "" && !entityIDs[rec.Author] {
+			return fmt.Errorf("%w: record %q names an unknown author %q", ErrCorrupt, rec.ID, rec.Author)
 		}
 	}
 	return nil

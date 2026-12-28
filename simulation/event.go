@@ -32,6 +32,7 @@ const (
 	EventBeliefSet           EventType = "belief_set"
 	EventTellingSent         EventType = "telling_sent"
 	EventTellingArrived      EventType = "telling_arrived"
+	EventRecordAdded         EventType = "record_added"
 )
 
 // Evidence labels how a statement or event was established.

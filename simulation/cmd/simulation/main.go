@@ -52,6 +52,10 @@ Commands:
   set-belief  Set an entity's belief in an artifact.
   travel      List the overland transport graph as JSON.
   tellings    List tellings, sent or arrived, as JSON.
+  tell        Send a GM telling from a settlement to its neighbours.
+  records     List records from an artifact as JSON.
+  add-record  Add a GM record to an artifact.
+  advance     Run an artifact forward a number of steps and save it.
   rivers      Derive the sample-level river map from a yaee datafile as JSON.
   lakes       Derive the sample-level lake map from a yaee datafile as JSON.
   substrate   Show an artifact's substrate cells, optionally only river or lake cells, as JSON.
@@ -115,6 +119,14 @@ func run(ctx context.Context, args []string) int {
 		err = travelCommand(args[1:])
 	case "tellings":
 		err = tellingsCommand(args[1:])
+	case "tell":
+		err = tellCommand(args[1:])
+	case "records":
+		err = recordsCommand(args[1:])
+	case "add-record":
+		err = addRecordCommand(args[1:])
+	case "advance":
+		err = advanceCommand(ctx, args[1:])
 	case "rivers":
 		err = riversCommand(args[1:])
 	case "lakes":
@@ -234,6 +246,7 @@ func runCommand(ctx context.Context, args []string) error {
 	travelNeighbors := fs.Int("travel-neighbors", simulation.DefaultConfig().TravelNeighbors, "nearest settlements joined per settlement; 0 disables transport")
 	tellingMaxHops := fs.Int("telling-max-hops", simulation.DefaultConfig().TellingMaxHops, "maximum hops a telling may travel")
 	tellingDecay := fs.Float64("telling-decay", simulation.DefaultConfig().TellingDecay, "confidence multiplier per relay hop")
+	tellingDrift := fs.Float64("telling-drift", simulation.DefaultConfig().TellingDrift, "relative standard deviation of numeric drift per relay hop")
 	famineFear := fs.Float64("famine-fear-penalty", simulation.DefaultConfig().FamineFearGrowthPenalty, "share of growth removed at full famine_nearby confidence")
 	lakeMinDepth := fs.Float64("lake-min-depth", simulation.DefaultConfig().LakeMinDepthKm, "least lake depth for a lake sample, km")
 	if err := parseFlags(fs, args); err != nil {
@@ -255,6 +268,7 @@ func runCommand(ctx context.Context, args []string) error {
 	cfg.TravelNeighbors = *travelNeighbors
 	cfg.TellingMaxHops = *tellingMaxHops
 	cfg.TellingDecay = *tellingDecay
+	cfg.TellingDrift = *tellingDrift
 	cfg.FamineFearGrowthPenalty = *famineFear
 	cfg.LakeMinDepthKm = *lakeMinDepth
 	eng, err := simulation.New(w, cfg)
@@ -579,6 +593,90 @@ func setBeliefCommand(args []string) error {
 	return nil
 }
 
+func tellCommand(args []string) error {
+	fs := flag.NewFlagSet("tell", flag.ContinueOnError)
+	in := fs.String("in", "", "input simulation artifact (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	from := fs.String("from", "", "sending settlement id (required)")
+	proposition := fs.String("proposition", "", "belief proposition (required)")
+	label := fs.String("label", "", "categorical content of the telling")
+	numeric := fs.Float64("numeric", 0, "numeric content of the telling")
+	confidence := fs.Float64("confidence", 0.5, "confidence, 0 to 1")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" || *from == "" || *proposition == "" {
+		return usageError{msg: "tell needs -in, -out, -from, and -proposition"}
+	}
+	eng := loadEngine(*in)
+	ts, err := eng.Tell(*from, *proposition, *label, *numeric, *confidence)
+	if err != nil {
+		return err
+	}
+	saveEngine(eng, *out)
+	writeJSON(ts)
+	return nil
+}
+
+func recordsCommand(args []string) error {
+	fs := flag.NewFlagSet("records", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	event := fs.String("event", "", "event id")
+	typ := fs.String("type", "", "event type")
+	author := fs.String("author", "", "author entity id")
+	medium := fs.String("medium", "", "medium")
+	asOf := fs.Int64("as-of-days", 0, "records written at or before this day; 0 means now")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "records needs -in"}
+	}
+	eng := loadEngine(*in)
+	recs := eng.QueryRecords(simulation.RecordQuery{
+		EventID:   simulation.EventID(*event),
+		EventType: simulation.EventType(*typ),
+		Author:    *author,
+		Medium:    *medium,
+		AsOf:      simulation.Time(*asOf),
+	})
+	writeJSON(recs)
+	return nil
+}
+
+func addRecordCommand(args []string) error {
+	fs := flag.NewFlagSet("add-record", flag.ContinueOnError)
+	in := fs.String("in", "", "input simulation artifact (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	event := fs.String("event", "", "event id (required)")
+	medium := fs.String("medium", "", "medium (required)")
+	author := fs.String("author", "", "author entity id")
+	claim := fs.String("claim", "", "written claim")
+	numeric := fs.Float64("numeric", 0, "numeric content")
+	label := fs.String("label", "", "categorical content")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" || *event == "" || *medium == "" {
+		return usageError{msg: "add-record needs -in, -out, -event, and -medium"}
+	}
+	eng := loadEngine(*in)
+	rec, err := eng.AddRecord(simulation.Record{
+		EventID: simulation.EventID(*event),
+		Author:  *author,
+		Medium:  *medium,
+		Claim:   *claim,
+		Numeric: *numeric,
+		Label:   *label,
+	})
+	if err != nil {
+		return err
+	}
+	saveEngine(eng, *out)
+	writeJSON(rec)
+	return nil
+}
+
 func travelCommand(args []string) error {
 	fs := flag.NewFlagSet("travel", flag.ContinueOnError)
 	in := fs.String("in", "", "simulation artifact (required)")
@@ -767,6 +865,33 @@ func substrateCommand(args []string) error {
 		Cells:                    cells,
 	}
 	return writeJSONFile(view, *out)
+}
+
+func advanceCommand(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("advance", flag.ContinueOnError)
+	in := fs.String("in", "", "input simulation artifact (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	steps := fs.Int("steps", 1, "number of steps (each of Config.StepDays) to advance")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" {
+		return usageError{msg: "advance needs -in and -out"}
+	}
+	if *steps < 0 {
+		return fmt.Errorf("-steps must not be negative")
+	}
+	eng := loadEngine(*in)
+	if err := eng.Advance(ctx, *steps); err != nil {
+		return err
+	}
+	saveEngine(eng, *out)
+	writeJSON(map[string]any{
+		"branch":    eng.BranchName(),
+		"time_days": eng.Now(),
+		"events":    len(eng.Events()),
+	})
+	return nil
 }
 
 func explainCommand(args []string) error {

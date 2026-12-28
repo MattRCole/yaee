@@ -74,6 +74,8 @@ JSON names: `query`, `facts`, `gaps`. Both slices are `[]` when empty, never
 | `Provenance` | `provenance` (omitted when empty) | Event IDs the answer derives from |
 | `Explanation` | `explanation` (omitted when empty) | Short description |
 | `Gap` | `gap` (omitted when empty) | Why the view has no answer |
+| `Uncertainty` | `uncertainty` (omitted when 0) | Error bar for belief views |
+| `Reports` | `reports` (omitted when 0) | Number of accounts behind a belief |
 
 When `Gap` is non-empty, `Value` is 0 and the answer is absent, not a zero
 quantity.
@@ -217,20 +219,44 @@ and relation store yet; later mechanisms will.
 Beliefs are first-class state in `simulation/belief.go`, not fields on a settlement.
 
 ```go
+type BeliefAccount struct {
+    Telling    string  `json:"telling,omitempty"`     // telling ID, when from a telling
+    Origin     EventID `json:"origin_event,omitempty"` // origin event of the telling
+    Event      EventID `json:"event,omitempty"`       // recording event
+    Label      string  `json:"label,omitempty"`
+    Numeric    float64 `json:"numeric,omitempty"`
+    Confidence float64 `json:"confidence"`            // 0 to 1
+    Received   Time    `json:"received_days"`
+}
+
 type Belief struct {
-    ID           string    `json:"id"`            // "belief-%04d"
-    Holder       string    `json:"holder"`        // entity ID
-    Proposition  string    `json:"proposition"`   // open string; built-ins use "population" and "famine_cause"
-    Numeric      float64   `json:"numeric,omitempty"`
-    Label        string    `json:"label,omitempty"`
-    Confidence   float64   `json:"confidence"`    // 0 to 1
-    Source       string    `json:"source"`        // "founding", "census", "observation", "myth", "gm"
-    AsOf         Time      `json:"as_of_days"`
-    Provenance   []EventID `json:"provenance,omitempty"`
+    ID           string          `json:"id"`            // "belief-%04d"
+    Holder       string          `json:"holder"`        // entity ID
+    Proposition  string          `json:"proposition"`   // open string
+    Numeric      float64         `json:"numeric,omitempty"` // confidence-weighted mean of accounts
+    Label        string          `json:"label,omitempty"`   // winning label by confidence weight
+    Confidence   float64         `json:"confidence"`    // meanConfidence * labelAgreement
+    Uncertainty  float64         `json:"uncertainty,omitempty"` // confidence-weighted population std dev
+    Source       string          `json:"source"`        // "founding", "census", "observation", "myth", "gm", "telling"
+    AsOf         Time            `json:"as_of_days"`
+    Provenance   []EventID       `json:"provenance,omitempty"`
+    Accounts     []BeliefAccount `json:"accounts"`      // one per report; never empty
 }
 ```
 
 - One holder has at most one belief per proposition. Updating it keeps its `id`.
+- A belief is an aggregate of reports. Local updates (founding, census, own famine
+  observation, `SetBelief`) reset it to a single account; a telling arrival
+  appends an account. Aggregate formulas over `n` accounts:
+  - `totalW = sum(confidence)`; if `totalW <= 0`: `Numeric = 0`,
+    `Uncertainty = 0`, `Confidence = 0`, `Label` = first account's label.
+  - otherwise `Numeric = sum(w*x)/totalW`; `Uncertainty = sqrt(sum(w*(x-Numeric)^2)/totalW)`;
+    `meanConfidence = totalW / n`; label weights sum confidence per label, the
+    winning label has the greatest weight (ties by first appearance; all empty
+    labels give `""` and agreement 1); `agreement = winningWeight / totalW`
+    (or 1 when all labels empty); `Confidence = meanConfidence * agreement`.
+- In `FactQuery` with `ViewBelief`, both `population` and `famine_cause` set
+  `Uncertainty = belief.Uncertainty` and `Reports = len(belief.Accounts)`.
 - Built-in constants: `PropositionPopulation = "population"`,
   `PropositionFamineCause = "famine_cause"`, `PropositionFamineNearby =
   "famine_nearby"`; sources `BeliefSourceFounding`, `BeliefSourceCensus`,
@@ -264,10 +290,13 @@ The full contract is [information-contract.md](information-contract.md).
   keeps only delivered tellings with `Arrives <= ArrivedBy`.
 - A `famine` event causes the `information` mechanism to send `famine_nearby`
   tellings to the famine settlement's transport neighbours. A telling is
-  delivered only at a step boundary at or after `Arrives`, updating the
-  receiver's `famine_nearby` belief with source `telling` and the arrival event
-  as provenance. Relay multiplies confidence by `TellingDecay` and stops at
-  `TellingMaxHops`.
+  delivered only at a step boundary at or after `Arrives`, appending an account
+  to the receiver's belief with source `telling`. Relay multiplies confidence by
+  `TellingDecay` and stops at `TellingMaxHops`; numeric values drift on relay
+  hops (`TellingDrift`). Labels are carried verbatim.
+- `Tell(from, proposition, label, numeric, confidence)` is a GM command that sends
+  a first-hop telling for any proposition from a settlement to each of its
+  transport neighbours.
 - The `famine_nearby` belief (label `famine`) scales the settlement's growth by
   `1 - FamineFearGrowthPenalty * confidence`. This reads the belief, not the
   truth, so a GM-set belief changes the decision with no famine present.
@@ -275,11 +304,42 @@ The full contract is [information-contract.md](information-contract.md).
 ## 8. Purity
 
 `Query`, `QueryEvents`, `QueryBeliefs`, `QueryTellings`, `QueryRelations`,
-`TravelEdges`, `Tellings`, `Explain`, and the entity and relation read methods
-do not modify the engine, do not create patches, and do not emit events. Only
-commands change state: `Advance`, `Override`, `Materialize`, `Branch`,
-`AddEntity`, `AddRelation`, `EndRelation`, and `SetBelief`. Every command's
-change is journaled (see [event-schema.md](event-schema.md)).
+`TravelEdges`, `Tellings`, `Records`, `QueryRecords`, `Explain`, and the entity
+and relation read methods do not modify the engine, do not create patches, and
+do not emit events. Only commands change state: `Advance`, `Override`,
+`Materialize`, `Branch`, `AddEntity`, `AddRelation`, `EndRelation`,
+`SetBelief`, `Tell`, and `AddRecord`. Every command's change is journaled
+(see [event-schema.md](event-schema.md)).
+
+## 8a. Records
+
+`Record` is first-class state in `simulation/records.go`:
+
+```go
+type Record struct {
+    ID        string    `json:"id"`           // "record-%04d"
+    EventID   EventID   `json:"event_id"`
+    EventType EventType `json:"event_type"`
+    Author    string    `json:"author,omitempty"` // entity ID
+    Medium    string    `json:"medium"`           // "chronicle" or GM-given
+    Claim     string    `json:"claim,omitempty"`  // may differ from truth
+    Numeric   float64   `json:"numeric,omitempty"`
+    Label     string    `json:"label,omitempty"`
+    AsOf      Time      `json:"as_of_days"`
+}
+```
+
+- Automatic records: every `emit` of an event with `Recorded == true` appends a
+  `Record` with `Medium = "chronicle"`, `Author = Subjects[0]` (or empty), and
+  empty claim/numeric/label.
+- `Records() []Record` returns all records in creation order.
+- `QueryRecords(RecordQuery{EventID, EventType, Author, Medium, AsOf}) []Record`
+  filters by all non-empty fields and `AsOf <= asOf` (0 means now).
+- `AddRecord(Record) (Record, error)` is a GM command: it validates that the
+  event exists, the author is empty or an entity, and the medium is non-empty;
+  assigns the next ID, copies the event type, sets `AsOf = now`, keeps
+  claim/numeric/label, appends the record, and journals `record_added`
+  (`Recorded = false`).
 
 ## 9. Limits
 
@@ -289,6 +349,6 @@ change is journaled (see [event-schema.md](event-schema.md)).
 - No query returns the cost of materializing more detail; `Materialize` is
   explicit and separate.
 - Region and map queries for `planet-viewer` are not defined yet.
-- Tellings carry famine news only, do not drift in label or number (only
-  confidence decays), travel only over the overland graph, and cannot be sent
-  by a GM command (`SetBelief` sets a belief directly instead).
+- Tellings travel only over the overland graph. Numeric drifts on relay hops
+  (`TellingDrift`); labels are carried verbatim. `Tell` can send a telling for
+  any proposition.

@@ -23,10 +23,15 @@
 // authorities, and authority can be queried at any past time; see
 // docs/entity-contract.md.
 //
-// Beliefs are first-class state (Beliefs, Belief, QueryBeliefs, SetBelief).
-// News of a famine travels over a derived overland transport graph as Tellings
-// (TravelEdges, Tellings, QueryTellings), arrives no earlier than its travel
-// time, and updates a receiver's beliefs; see docs/information-contract.md.
+// Beliefs are first-class state (Beliefs, Belief, QueryBeliefs, SetBelief) and
+// aggregate multiple reports into Numeric, Uncertainty, and Confidence with
+// accounts; see docs/query-contract.md. News of a famine travels over a
+// derived overland transport graph as Tellings (TravelEdges, Tellings,
+// QueryTellings, Tell), arrives no earlier than its travel time, and appends
+// an account to a receiver's belief; see docs/information-contract.md.
+//
+// Durable records (Records, QueryRecords, AddRecord) are first-class state
+// distinct from truth and belief; see docs/records-contract.md.
 //
 // The substrate reads hydrology from erosion's drainage_area, receiver,
 // lake_depth, and filled_elevation attributes: NewRiverMap derives the

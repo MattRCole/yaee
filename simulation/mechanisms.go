@@ -190,7 +190,7 @@ func (informationMechanism) step(e *Engine, stepIndex uint64, target Time) {
 		}
 		deaths, _ := fieldValue(ev.After, "deaths")
 		for _, neighbour := range e.neighborsOf(origin) {
-			e.sendTelling(origin, neighbour, ev.ID, ev.ID, "famine", deaths, tellingOriginConfidence, 1, target)
+			e.sendTelling(origin, neighbour, ev.ID, ev.ID, PropositionFamineNearby, "famine", deaths, tellingOriginConfidence, 1, target)
 		}
 	}
 }
@@ -236,13 +236,64 @@ func (e *Engine) deliverTelling(i int, target Time) {
 	})
 	e.tellings[i].ArrivedEvent = arrivedEvent
 
-	// A stronger or equally confident belief already held is not overwritten,
-	// and the telling is not relayed further.
-	if had && existing.Confidence >= t.Confidence {
-		return
+	// Append an account for this telling and recompute the aggregate. Every
+	// delivered telling is recorded, even a weaker one.
+	account := BeliefAccount{
+		Telling:    t.ID,
+		Origin:     t.Origin,
+		Event:      arrivedEvent,
+		Label:      t.Label,
+		Numeric:    t.Numeric,
+		Confidence: t.Confidence,
+		Received:   target,
 	}
-	e.setBelief(t.To, t.Proposition, t.Label, t.Numeric, t.Confidence, BeliefSourceTelling, target, []EventID{arrivedEvent})
+	accounts := []BeliefAccount{}
+	if had {
+		accounts = append(accounts, existing.Accounts...)
+	}
+	accounts = append(accounts, account)
+	numeric, uncertainty, label, confidence := aggregateBelief(accounts)
 
+	provenance := []EventID{}
+	if had {
+		provenance = append(provenance, existing.Provenance...)
+	}
+	provenance = append(provenance, arrivedEvent)
+
+	if had {
+		for idx := range e.beliefs {
+			if e.beliefs[idx].Holder == t.To && e.beliefs[idx].Proposition == t.Proposition {
+				b := &e.beliefs[idx]
+				b.Label = label
+				b.Numeric = numeric
+				b.Uncertainty = uncertainty
+				b.Confidence = confidence
+				b.Source = BeliefSourceTelling
+				b.AsOf = target
+				b.Provenance = provenance
+				b.Accounts = accounts
+				break
+			}
+		}
+	} else {
+		e.nextBelief++
+		b := Belief{
+			ID:          fmt.Sprintf("belief-%04d", e.nextBelief),
+			Holder:      t.To,
+			Proposition: t.Proposition,
+			Numeric:     numeric,
+			Label:       label,
+			Confidence:  confidence,
+			Uncertainty: uncertainty,
+			Source:      BeliefSourceTelling,
+			AsOf:        target,
+			Provenance:  provenance,
+			Accounts:    accounts,
+		}
+		e.beliefs = append(e.beliefs, b)
+	}
+
+	// Relay within the hop limit and confidence floor.
 	if t.Hops >= e.cfg.TellingMaxHops {
 		return
 	}
@@ -254,7 +305,7 @@ func (e *Engine) deliverTelling(i int, target Time) {
 		if neighbour == t.From {
 			continue
 		}
-		e.sendTelling(t.To, neighbour, t.Origin, arrivedEvent, t.Label, t.Numeric, nextConfidence, t.Hops+1, target)
+		e.sendTelling(t.To, neighbour, t.Origin, arrivedEvent, t.Proposition, t.Label, t.Numeric, nextConfidence, t.Hops+1, target)
 	}
 }
 

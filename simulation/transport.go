@@ -7,7 +7,12 @@ import (
 	"fmt"
 	"math"
 	"slices"
+
+	"github.com/mattrcole/yaee/simulation/internal/cerrs"
 )
+
+// ErrInvalidTelling means a GM telling has bad arguments.
+const ErrInvalidTelling = cerrs.Error("simulation: invalid telling")
 
 // Transport and telling constants.
 const (
@@ -211,6 +216,31 @@ func buildTravelGraph(settlements []Settlement, radiusKm float64, cfg Config) []
 	return out
 }
 
+// Tell creates first-hop tellings from a settlement to each of its transport
+// neighbours, carrying the given proposition/label/numeric/confidence, and
+// journals a telling_sent event for each. It returns the created tellings.
+func (e *Engine) Tell(from, proposition, label string, numeric, confidence float64) ([]Telling, error) {
+	if _, ok := e.Settlement(from); !ok {
+		return nil, fmt.Errorf("%w: settlement %q", ErrNotFound, from)
+	}
+	if proposition == "" {
+		return nil, fmt.Errorf("%w: proposition must not be empty", ErrInvalidTelling)
+	}
+	if math.IsNaN(numeric) || math.IsInf(numeric, 0) {
+		return nil, fmt.Errorf("%w: numeric must be finite: %v", ErrInvalidTelling, numeric)
+	}
+	if math.IsNaN(confidence) || math.IsInf(confidence, 0) || confidence < 0 || confidence > 1 {
+		return nil, fmt.Errorf("%w: confidence must be between 0 and 1: %v", ErrInvalidTelling, confidence)
+	}
+	out := []Telling{}
+	for _, to := range e.neighborsOf(from) {
+		if tl, ok := e.sendTelling(from, to, "", "", proposition, label, numeric, confidence, 1, e.now); ok {
+			out = append(out, tl)
+		}
+	}
+	return out, nil
+}
+
 // travelEdge returns the directed edge from one settlement to another.
 func (e *Engine) travelEdge(from, to string) (TravelEdge, bool) {
 	for _, edge := range e.travel {
@@ -235,29 +265,41 @@ func (e *Engine) neighborsOf(id string) []string {
 
 // sendTelling creates one hop of a telling from one settlement to an adjacent
 // one, journals telling_sent, and appends the telling. It returns the telling
-// ID, or "" when there is no edge or the confidence is below minRelayConfidence.
+// and true, or false when there is no edge or the confidence is below
+// minRelayConfidence.
 //
-// origin is the event that started the telling (the famine), cause is the
-// event that triggered this hop (the famine for a first hop, the previous
-// telling_arrived for a relay), and sent is the day it leaves.
-func (e *Engine) sendTelling(from, to string, origin, cause EventID, label string, numeric, confidence float64, hops int, sent Time) string {
-	if confidence < minRelayConfidence {
-		return ""
+// origin is the event that started the telling (the famine, or empty for a GM
+// telling), cause is the event that triggered this hop (the famine for a first
+// hop, the previous telling_arrived for a relay), proposition is what it
+// asserts, and sent is the day it leaves.
+//
+// When relaying (hops >= 2), the numeric value drifts by
+// max(0, numeric * exp(TellingDrift * z)) with z from streamTellingDrift keyed
+// by the new telling's sequence number and hop count.
+func (e *Engine) sendTelling(from, to string, origin, cause EventID, proposition, label string, numeric, confidence float64, hops int, sent Time) (Telling, bool) {
+	if proposition == "" || confidence < minRelayConfidence {
+		return Telling{}, false
 	}
 	edge, ok := e.travelEdge(from, to)
 	if !ok {
-		return ""
+		return Telling{}, false
+	}
+	e.nextTelling++
+	seq := e.nextTelling
+	driftedNumeric := numeric
+	if hops >= 2 {
+		z := newStream(e.cfg.Seed, streamTellingDrift, uint64(seq), uint64(hops)).NormFloat64()
+		driftedNumeric = math.Max(0, numeric*math.Exp(e.cfg.TellingDrift*z))
 	}
 	arrives := sent + Time(edge.TravelDays)
-	e.nextTelling++
 	t := Telling{
-		ID:          fmt.Sprintf("telling-%04d", e.nextTelling),
+		ID:          fmt.Sprintf("telling-%04d", seq),
 		Origin:      origin,
 		From:        from,
 		To:          to,
-		Proposition: PropositionFamineNearby,
+		Proposition: proposition,
 		Label:       label,
-		Numeric:     numeric,
+		Numeric:     driftedNumeric,
 		Confidence:  confidence,
 		Channel:     TransportChannelOverland,
 		Hops:        hops,
@@ -284,9 +326,10 @@ func (e *Engine) sendTelling(from, to string, origin, cause EventID, label strin
 			"hops":        fmt.Sprintf("%d", hops),
 			"proposition": t.Proposition,
 			"label":       t.Label,
+			"numeric":     fmt.Sprintf("%.6f", driftedNumeric),
 		},
 	})
 	t.SentEvent = sentEvent
 	e.tellings = append(e.tellings, t)
-	return t.ID
+	return t.clone(), true
 }

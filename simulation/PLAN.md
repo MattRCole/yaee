@@ -11,7 +11,7 @@ background, not a specification.
 
 ## Status
 
-Version `0.8.0-alpha`. These milestones are done:
+Version `0.9.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
@@ -22,12 +22,14 @@ Version `0.8.0-alpha`. These milestones are done:
 6. Rivers, freshwater, and land-use substrate (0.6.0-alpha).
 7. Lakes and depressions (0.7.0-alpha).
 8. Flora, fauna, and carrying capacity (0.8.0-alpha).
+9. Records and richer tellings (0.9.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
 relation invariants, relation lifecycle and as-of queries, first-class beliefs
 and snapshot history, transport graph construction, telling travel time,
-delivery, relay decay and hop limits, belief-driven decisions, river maps,
+delivery, relay decay and hop limits, numeric drift, belief account aggregation
+and error bars, records (automatic and GM), belief-driven decisions, river maps,
 river and lake aggregation into substrate cells, biome classification,
 flora/fauna derivation and overrides, ecology-driven carrying capacity, the
 no-climate/no-hydrology fallback, deterministic runs (including 100 years),
@@ -42,10 +44,11 @@ snapshots for a given world, config, and seed are unchanged; event IDs and
 order differ. The version and artifact format version were bumped for this
 change.
 
-Next work is the vertical slices below: richer records and tellings, then
-deeper materialization and full-scale calibration. The mechanism registry,
-entity store, belief store, transport graph, and river/lake/ecology substrate
-are now in place for later mechanisms and environment inputs to plug into.
+Next work is the vertical slices below: deeper materialization and GM
+operations, then full-scale runs and calibration. The mechanism registry,
+entity store, belief store with accumulated accounts, transport graph, record
+store, and river/lake/ecology substrate are now in place for later mechanisms
+and environment inputs to plug into.
 
 ## Representing a simulation: records and projections
 
@@ -213,14 +216,14 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `1 - FamineFearGrowthPenalty * confidence`. The contract is
   `docs/information-contract.md`.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 7`, and `simulation_version: "0.8.0-alpha"`, specified in
+  `format_version: 8`, and `simulation_version: "0.9.0-alpha"`, specified in
   `docs/artifact.md`. It records the mechanism schedule, config, substrate
-  (including hydrology and ecology fields), entities, relations, beliefs,
-  tellings, and per-snapshot beliefs, and rejects an artifact whose mechanisms
-  differ from the running build (`ErrMechanismMismatch`). The transport graph
-  is derived from settlement positions and rebuilt on read; the sample-level
-  river and lake maps are derived from the yaee world and are not stored in the
-  artifact.
+  (including hydrology and ecology fields), entities, relations, beliefs (with
+  their accounts), tellings, records, and per-snapshot beliefs, and rejects an
+  artifact whose mechanisms differ from the running build
+  (`ErrMechanismMismatch`). The transport graph is derived from settlement
+  positions and rebuilt on read; the sample-level river and lake maps are
+  derived from the yaee world and are not stored in the artifact.
 
 ## Decisions
 
@@ -237,16 +240,18 @@ Settled:
 | Mechanism schedule | Mechanisms have a unique name, a phase (lower runs first; registration order breaks ties within a phase), an optional stream number, and a description. The schedule is recorded in the artifact and checked on read. |
 | Entities and membership | Entities are independent of substrate cells; membership, allegiance, authority, and territory are typed, time-scoped relations. Polities may be non-territorial, nested, or overlapping. |
 | Relation history | Relations hold on `[from_days, to_days)`; ended relations are kept, and as-of membership/authority is derived from intervals rather than from entity snapshots. |
-| Beliefs | Beliefs are first-class state keyed by `(holder, proposition)`, never fields on a settlement. Each snapshot carries the beliefs in force at its time. Sources name how the belief arose; beliefs are always labelled `uncertain` in fact queries and never promoted to truth. Mechanisms update beliefs internally; `SetBelief` is the journaled GM command. |
+| Beliefs | Beliefs are first-class state keyed by `(holder, proposition)`, never fields on a settlement. Each snapshot carries the beliefs in force at its time. A belief aggregates `BeliefAccount`s: local updates reset it to one account, and each arriving telling appends one. `Numeric` is the confidence-weighted mean, `Uncertainty` the weighted population standard deviation (the error bar), `Label` the confidence-weighted winning label, and `Confidence = meanConfidence * labelAgreement`. Sources name how the belief arose; beliefs are always labelled `uncertain` in fact queries and never promoted to truth. Mechanisms update beliefs internally; `SetBelief` is the journaled GM command. |
+| Drift and tellings | Relaying (hops >= 2) multiplies the numeric value by `exp(TellingDrift * z)` with `z` from stream 6 keyed by the new telling's sequence and hop count; labels are carried verbatim. `Tell` is the GM command for a first-hop telling of any proposition. Every delivered telling becomes an account and relays while under `TellingMaxHops` and above confidence 0.1. |
+| Records | Every `Event` with `Recorded == true` creates an automatic `Record` (`medium: "chronicle"`, author = first subject). `AddRecord` creates a GM record with a custom medium and a `Claim`/`Numeric`/`Label` that may differ from truth, journaled as `record_added` (`recorded: false`). Records are never truth. |
 | Transport graph | Slice 1 derives an undirected k-nearest-neighbour graph from settlement positions (k = `TravelNeighbors`, default 3) with great-circle distances and `TravelDays = max(1, ceil(distance / TravelSpeedKmPerDay))`, stored as directed edges. It is derived state, rebuilt on read and copied on branch. Later channels add edges or shorten travel times without changing tellings. |
-| Tellings | A telling is one hop of a claim between settlements with origin event, confidence, channel, hop count, sent/arrival days, and delivery state. Delivery happens at the first step boundary at or after `Arrives`. Confidence multiplies by `TellingDecay` per relay hop and stops at `TellingMaxHops` or confidence below 0.1. Arrival updates the receiver's belief with source `telling` unless a stronger or equal belief is already held; only an accepted telling is relayed. |
+| Tellings | A telling is one hop of a claim between settlements with origin event, confidence, channel, hop count, sent/arrival days, and delivery state. Delivery happens at the first step boundary at or after `Arrives`. Confidence multiplies by `TellingDecay` per relay hop and stops at `TellingMaxHops` or confidence below 0.1. Numeric values drift on relay hops by `TellingDrift`; labels are carried verbatim. Arrival appends an account to the receiver's belief with source `telling`; every delivered telling is appended and may relay. |
 | Belief-driven decisions | Mechanisms may read beliefs as well as truth. In slice 1, subsistence growth is scaled by `1 - FamineFearGrowthPenalty * confidence` when a settlement believes `famine_nearby` = `famine`. Reading a belief never creates a truth event. |
 | Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. Hydrology: a river sample is a land sample with `drainage_area >= Config.RiverMinDrainageKm2`; a lake sample is a land sample with `lake_depth >= Config.LakeMinDepthKm`; per-cell counts come from binning every world sample; a river or lake cell gets `Freshwater = 1`; the sample-level maps are `NewRiverMap` and `NewLakeMap`. |
 | Ecology and carrying capacity | Each cell's biome is classified deterministically from temperature, precipitation, elevation, and land fraction; flora (vegetation productivity) and fauna (wild animal resource density) are distinct 0..1 factors derived from the biome, freshwater, temperature, and precipitation, or read from optional `flora`/`fauna` attributes; capacity is `CarryingCapacityPerKm2 * HabitableAreaKm2 * (0.7*Flora + 0.3*Fauna)`, never negative and increasing in both flora and fauna. Details in `docs/ecology-contract.md`. |
 | Missing inputs | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora and fauna attributes are used when present; otherwise biome/climate derivation is used. A bare world with neither still runs and has positive capacity on habitable land. Species dynamics, depletion, and cultivation are not modelled yet. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 7, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities, relations, beliefs, tellings, events, settlements, snapshots (with beliefs), patches. |
+| Artifact | JSON object, magic `SIMU`, format version 8, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities, relations, beliefs, tellings, records, events, settlements, snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
 
 Open questions:
@@ -480,14 +485,25 @@ Done when:
   attributes, the no-climate fallback, artifact round trips, corrupt ecology
   rejection, and river/lake worlds.
 
-### 9. Records and richer tellings
+### 9. Records and richer tellings (done, 0.9.0-alpha)
 
-Build on the telling model: more kinds of news (trade, migration, religion,
-war), content drift in labels and numbers, GM-authored tellings, telling
-channels tied to terrain, roads, and technology, and first-class durable
-records (medium, author, copies, survival) beyond the `Recorded` flag. Done when
-a claim can drift as it travels, a record can be stale or forged, and a query
-shows the channel, evidence, and record provenance.
+First-class records and richer tellings: numeric drift on relay, GM-authored
+tellings, belief aggregation with accounts and error bars, and durable records.
+
+Done when:
+- Belief aggregates multiple reports with accounts, uncertainty, and
+  confidence-weighted label agreement.
+- Tellings drift numerically on relay hops; labels are carried verbatim.
+- Every delivered telling appends an account and may relay within the hop and
+  confidence limits.
+- `Tell` sends a first-hop telling for any proposition.
+- Automatic records exist for every recorded event; `AddRecord` creates GM
+  records; `QueryRecords` filters.
+- Artifact format version 8 with `next_record` and `records`; corrupt records
+  and belief accounts are rejected.
+- Two identical runs produce identical artifact bytes.
+
+Done-when list met; see docs/records-contract.md.
 
 ### 10. Materialization and GM operations
 

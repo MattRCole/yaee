@@ -4,6 +4,7 @@ package simulation
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/mattrcole/yaee/simulation/internal/cerrs"
@@ -103,6 +104,10 @@ type Config struct {
 	// must be greater than 0 and at most 1. Default 0.85.
 	TellingDecay float64 `json:"telling_decay"`
 
+	// TellingDrift is the relative standard deviation of numeric drift per
+	// relay hop. 0 disables drift. Default 0.25.
+	TellingDrift float64 `json:"telling_drift"`
+
 	// FamineFearGrowthPenalty is the share of logistic growth removed at full
 	// confidence when a settlement believes a famine is happening elsewhere
 	// ("famine_nearby"). 0 removes nothing. Default 0.5.
@@ -144,6 +149,7 @@ func DefaultConfig() Config {
 		TravelNeighbors:         3,
 		TellingMaxHops:          2,
 		TellingDecay:            0.85,
+		TellingDrift:            0.25,
 		FamineFearGrowthPenalty: 0.5,
 		RiverMinDrainageKm2:     10000,
 		LakeMinDepthKm:          0.01,
@@ -213,6 +219,9 @@ func (c Config) Validate() error {
 	}
 	if !(c.TellingDecay > 0) || c.TellingDecay > 1 {
 		problems = append(problems, "TellingDecay must be greater than 0 and at most 1")
+	}
+	if math.IsNaN(c.TellingDrift) || math.IsInf(c.TellingDrift, 0) || c.TellingDrift < 0 {
+		problems = append(problems, "TellingDrift must be finite and not negative")
 	}
 	if c.FamineFearGrowthPenalty < 0 || c.FamineFearGrowthPenalty > 1 {
 		problems = append(problems, "FamineFearGrowthPenalty must be between 0 and 1")
