@@ -28,6 +28,12 @@
 // (TravelEdges, Tellings, QueryTellings), arrives no earlier than its travel
 // time, and updates a receiver's beliefs; see docs/information-contract.md.
 //
+// The substrate reads hydrology from erosion's drainage_area and receiver
+// attributes: NewRiverMap derives the sample-level river network, and each
+// substrate cell carries land and river sample counts, river share, maximum
+// drainage area, and a freshwater factor used for settlement suitability and
+// capacity; see docs/rivers-contract.md.
+//
 // Start from DefaultConfig and a world produced by yaee:
 //
 //	cfg := simulation.DefaultConfig()

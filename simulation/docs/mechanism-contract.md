@@ -105,10 +105,12 @@ every settlement, then `settlement-fate` for every settlement. Therefore:
   because phases reorder them.
 
 Version 0.4.0-alpha added first-class beliefs and artifact format version 3.
-Version 0.5.0-alpha adds the `information` mechanism and artifact format
+Version 0.5.0-alpha added the `information` mechanism and artifact format
 version 4; the information details are in
-[information-contract.md](information-contract.md). This is recorded in
-`PLAN.md` and in the module's change notes.
+[information-contract.md](information-contract.md). Version 0.6.0-alpha adds
+river hydrology to the substrate and artifact format version 5 without
+changing the mechanism list. This is recorded in `PLAN.md` and in the module's
+change notes.
 
 ## 6. Artifact verification
 

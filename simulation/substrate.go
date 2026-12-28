@@ -31,14 +31,18 @@ const (
 )
 
 // Substrate is the static world the simulation reads: coarse cells of equal
-// latitude/longitude size, each with the terrain, climate, and habitability
-// derived from one yaee world. It is read-only after NewSubstrate returns.
+// latitude/longitude size, each with the terrain, climate, hydrology, and
+// habitability derived from one yaee world. It is read-only after NewSubstrate
+// returns.
 //
-// Slice 1 reads elevation and, when present, the temperature_c and
-// precipitation attributes written by the weather or erosion stages. When an
-// attribute is absent it uses a documented latitude/elevation fallback so a
-// bare yaee world still runs; flora, fauna, and freshwater features are not
-// modelled yet and plug in here.
+// It reads elevation and, when present, the temperature_c, precipitation,
+// drainage_area, and receiver attributes written by the weather and erosion
+// stages. When temperature or precipitation is absent it uses a documented
+// latitude/elevation fallback so a bare yaee world still runs. River samples
+// come from every world sample whose elevation is above sea level and whose
+// drainage area is at least Config.RiverMinDrainageKm2; without a drainage_area
+// attribute no sample is a river sample and the water factor falls back to
+// precipitation. Flora and fauna are not modelled yet and plug in here too.
 type Substrate struct {
 	// RadiusKm is the world's radius, in km.
 	RadiusKm float64 `json:"radius_km"`
@@ -58,6 +62,15 @@ type Substrate struct {
 	// PrecipitationAttribute is the attribute read as precipitation, or
 	// empty when the fallback was used.
 	PrecipitationAttribute string `json:"precipitation_attribute,omitempty"`
+	// DrainageAttribute is the attribute read as drainage area ("drainage_area"),
+	// or empty when the world has none.
+	DrainageAttribute string `json:"drainage_attribute,omitempty"`
+	// ReceiverAttribute is the attribute read as the downstream sample
+	// ("receiver"), or empty when the world has none.
+	ReceiverAttribute string `json:"receiver_attribute,omitempty"`
+	// RiverMinDrainageKm2 is the drainage-area threshold, in km², that made a
+	// land sample a river sample.
+	RiverMinDrainageKm2 float64 `json:"river_min_drainage_km2"`
 	// Hash is the SHA-256 of the substrate's cell table and radius, as hex.
 	Hash string `json:"hash"`
 }
@@ -84,6 +97,22 @@ type Cell struct {
 	// CoastDistanceKm is the great-circle distance to the centre of the
 	// nearest mostly-water cell, in km; 0 for a water cell.
 	CoastDistanceKm float64 `json:"coast_distance_km"`
+	// LandSamples is the number of world samples above sea level in the cell.
+	LandSamples int `json:"land_samples"`
+	// RiverSamples is the number of river samples in the cell: land samples
+	// whose drainage area is at least Config.RiverMinDrainageKm2.
+	RiverSamples int `json:"river_samples"`
+	// RiverShare is RiverSamples / LandSamples, or 0 when there are no land
+	// samples.
+	RiverShare float64 `json:"river_share"`
+	// MaxDrainageAreaKm2 is the greatest drainage area among the cell's land
+	// samples, in km²; 0 when the world has no drainage_area attribute or the
+	// cell has no land.
+	MaxDrainageAreaKm2 float64 `json:"max_drainage_area_km2"`
+	// Freshwater is the water-availability factor from 0 to 1 used for
+	// suitability: 1 when the cell contains at least one river sample, else
+	// precipitation clamped to [0, 1].
+	Freshwater float64 `json:"freshwater"`
 	// Suitability is the share of land that is habitable, 0 to 1.
 	Suitability float64 `json:"suitability"`
 	// HabitableAreaKm2 is AreaKm2 * LandFraction * Suitability.
@@ -115,6 +144,11 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 	}
 	temperature, temperatureName := findOptionalAttribute(w, attrTemperature)
 	precipitation, precipitationName := findOptionalAttribute(w, attrPrecipitation)
+	drainage, drainageName := findOptionalAttribute(w, AttrDrainageArea)
+	receiverName := ""
+	if a := w.Attribute(AttrReceiver); a != nil && a.Type == yaee.Int32 && a.Components == 1 && len(a.Int32s) == w.NumSamples() {
+		receiverName = AttrReceiver
+	}
 
 	loc, err := yaee.NewLocator(w)
 	if err != nil {
@@ -142,6 +176,9 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 		HeightAttribute:        heightName,
 		TemperatureAttribute:   temperatureName,
 		PrecipitationAttribute: precipitationName,
+		DrainageAttribute:      drainageName,
+		ReceiverAttribute:      receiverName,
+		RiverMinDrainageKm2:    cfg.RiverMinDrainageKm2,
 	}
 
 	for row := 0; row < rows; row++ {
@@ -203,9 +240,55 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 		}
 	}
 
+	// Bin every world sample into its coarse cell to count land and river
+	// samples. This reads every sample, not just the 3x3 used for the mean
+	// fields, so a thin river line is not missed between sampled points.
+	landSamples := make([]int, rows*cols)
+	riverSamples := make([]int, rows*cols)
+	maxDrainage := make([]float64, rows*cols)
+	for i, p := range w.Positions {
+		if height[i] <= 0 {
+			continue
+		}
+		lat, lon := latLonOf(p)
+		row := int(math.Floor((lat + 90) / stepLat))
+		if row < 0 {
+			row = 0
+		} else if row >= rows {
+			row = rows - 1
+		}
+		col := int(math.Floor((lon + 180) / stepLon))
+		if col < 0 {
+			col = 0
+		} else if col >= cols {
+			col = cols - 1
+		}
+		idx := row*cols + col
+		landSamples[idx]++
+		if drainage != nil {
+			d := drainage[i]
+			if d > maxDrainage[idx] {
+				maxDrainage[idx] = d
+			}
+			if d >= cfg.RiverMinDrainageKm2 {
+				riverSamples[idx]++
+			}
+		}
+	}
+
 	sub.computeCoastDistance()
 	for i := range sub.Cells {
 		c := &sub.Cells[i]
+		c.LandSamples = landSamples[i]
+		c.RiverSamples = riverSamples[i]
+		if c.LandSamples > 0 {
+			c.RiverShare = float64(c.RiverSamples) / float64(c.LandSamples)
+		}
+		c.MaxDrainageAreaKm2 = maxDrainage[i]
+		c.Freshwater = clamp01(c.Precipitation)
+		if c.RiverSamples > 0 {
+			c.Freshwater = 1
+		}
 		c.Suitability = cellSuitability(*c)
 		c.HabitableAreaKm2 = c.AreaKm2 * c.LandFraction * c.Suitability
 		c.Capacity = cfg.CarryingCapacityPerKm2 * c.HabitableAreaKm2
@@ -304,14 +387,15 @@ func (s *Substrate) computeCoastDistance() {
 }
 
 // cellSuitability is the first-slice habitability heuristic, 0 to 1: a
-// temperature window, water from precipitation, a coastal bonus, and an
-// elevation limit. It is a heuristic, not a measurement.
+// temperature window, water availability (Freshwater: 1 with a river, else
+// precipitation), a coastal bonus, and an elevation limit. It is a heuristic,
+// not a measurement.
 func cellSuitability(c Cell) float64 {
 	if c.LandFraction <= 0 {
 		return 0
 	}
 	tempFactor := smoothRamp(c.TemperatureC, -15, 5) * (1 - smoothRamp(c.TemperatureC, 30, 45))
-	waterFactor := clamp01(c.Precipitation)
+	waterFactor := clamp01(c.Freshwater)
 	coastFactor := 0.6 + 0.4*math.Exp(-c.CoastDistanceKm/500)
 	var elevFactor float64
 	switch {
@@ -416,6 +500,11 @@ func (s *Substrate) hash() string {
 		put(c.TemperatureC)
 		put(c.Precipitation)
 		put(c.CoastDistanceKm)
+		put(float64(c.LandSamples))
+		put(float64(c.RiverSamples))
+		put(c.RiverShare)
+		put(c.MaxDrainageAreaKm2)
+		put(c.Freshwater)
 		put(c.Suitability)
 		put(c.HabitableAreaKm2)
 		put(c.Capacity)

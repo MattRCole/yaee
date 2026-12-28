@@ -11,7 +11,7 @@ background, not a specification.
 
 ## Status
 
-Version `0.5.0-alpha`. These milestones are done:
+Version `0.6.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
@@ -19,15 +19,16 @@ Version `0.5.0-alpha`. These milestones are done:
 3. Entity and relation lifecycle and as-of queries (0.3.0-alpha).
 4. First-class beliefs with snapshot history (0.4.0-alpha).
 5. Information transport and tellings (0.5.0-alpha).
+6. Rivers, freshwater, and land-use substrate (0.6.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
 relation invariants, relation lifecycle and as-of queries, first-class beliefs
 and snapshot history, transport graph construction, telling travel time,
-delivery, relay decay and hop limits, belief-driven decisions, deterministic
-runs, journal invariants, causal chains, the three query views, artifact round
-trips and errors, branch isolation, overrides, and materialization conservation
-and the surprise budget.
+delivery, relay decay and hop limits, belief-driven decisions, river maps,
+river aggregation into substrate cells, deterministic runs, journal invariants,
+causal chains, the three query views, artifact round trips and errors, branch
+isolation, overrides, and materialization conservation and the surprise budget.
 
 The old 0.1.0-alpha output ordering changed: events now run in mechanism phase
 order (all settlements' subsistence events, then all censuses, then all
@@ -36,10 +37,11 @@ snapshots for a given world, config, and seed are unchanged; event IDs and
 order differ. The version and artifact format version were bumped for this
 change.
 
-Next work is the vertical slices below: freshwater and land-use in the
-substrate, then flora, fauna, and carrying capacity, then richer records and
-tellings. The mechanism registry, entity store, belief store, and transport
-graph are now in place for every later social mechanism to plug into.
+Next work is the vertical slices below: flora, fauna, and carrying capacity,
+then richer records and tellings, then deeper materialization and full-scale
+calibration. The mechanism registry, entity store, belief store, transport
+graph, and river substrate are now in place for later mechanisms and
+environment inputs to plug into.
 
 ## Representing a simulation: records and projections
 
@@ -111,10 +113,18 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `yaee.NewLocator`. Each cell reads 3x3 nearest samples for elevation and,
   when present, `temperature_c` and `precipitation`. When absent, it uses the
   documented fallbacks `30 - 55 sin²(lat) - 6.5 max(elev,0)` and
-  `0.5 + 0.5 cos(2 lat)`. Suitability is a heuristic product of temperature,
-  water, coast proximity, and elevation; capacity is
+  `0.5 + 0.5 cos(2 lat)`. It also bins every world sample into its cell to
+  count `LandSamples`, `RiverSamples` (land samples with `drainage_area >=
+  Config.RiverMinDrainageKm2`), `RiverShare`, and `MaxDrainageAreaKm2`, and
+  sets `Freshwater` to 1 for a cell with a river sample, else clamped
+  precipitation. Suitability is a heuristic product of temperature,
+  freshwater, coast proximity, and elevation; capacity is
   `CarryingCapacityPerKm2 * AreaKm2 * LandFraction * Suitability`. The
-  substrate records a SHA-256 `Hash` of its cells and radius.
+  substrate records a SHA-256 `Hash` of its cells and radius, and records which
+  height, climate, and drainage attributes it used. The sample-level river map
+  (`rivers.go`) derives `RiverSegment`s with lat/lon, drainage area, Strahler
+  order, and downstream receiver from `drainage_area` and `receiver`; see
+  `docs/rivers-contract.md`.
 - **Mechanisms** (`mechanisms.go`): a mechanism has a unique name, a `Phase`
   (lower runs first), an optional RNG stream number, and a step function.
   `orderedMechanisms` sorts stably by phase; `Engine` snapshots the ordered
@@ -189,11 +199,13 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `1 - FamineFearGrowthPenalty * confidence`. The contract is
   `docs/information-contract.md`.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 4`, and `simulation_version: "0.5.0-alpha"`, specified in
-  `docs/artifact.md`. It records the mechanism schedule, entities, relations,
-  beliefs, tellings, and per-snapshot beliefs, and rejects an artifact whose
-  mechanisms differ from the running build (`ErrMechanismMismatch`). The
-  transport graph is derived from settlement positions and rebuilt on read.
+  `format_version: 5`, and `simulation_version: "0.6.0-alpha"`, specified in
+  `docs/artifact.md`. It records the mechanism schedule, config, substrate
+  (including hydrology fields), entities, relations, beliefs, tellings, and
+  per-snapshot beliefs, and rejects an artifact whose mechanisms differ from the
+  running build (`ErrMechanismMismatch`). The transport graph is derived from
+  settlement positions and rebuilt on read; the sample-level river map is
+  derived from the yaee world and is not stored in the artifact.
 
 ## Decisions
 
@@ -214,11 +226,11 @@ Settled:
 | Transport graph | Slice 1 derives an undirected k-nearest-neighbour graph from settlement positions (k = `TravelNeighbors`, default 3) with great-circle distances and `TravelDays = max(1, ceil(distance / TravelSpeedKmPerDay))`, stored as directed edges. It is derived state, rebuilt on read and copied on branch. Later channels add edges or shorten travel times without changing tellings. |
 | Tellings | A telling is one hop of a claim between settlements with origin event, confidence, channel, hop count, sent/arrival days, and delivery state. Delivery happens at the first step boundary at or after `Arrives`. Confidence multiplies by `TellingDecay` per relay hop and stops at `TellingMaxHops` or confidence below 0.1. Arrival updates the receiver's belief with source `telling` unless a stronger or equal belief is already held; only an accepted telling is relayed. |
 | Belief-driven decisions | Mechanisms may read beliefs as well as truth. In slice 1, subsistence growth is scaled by `1 - FamineFearGrowthPenalty * confidence` when a settlement believes `famine_nearby` = `famine`. Reading a belief never creates a truth event. |
-| Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. |
+| Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. Hydrology: a river sample is a land sample with `drainage_area >= Config.RiverMinDrainageKm2`; per-cell counts come from binning every world sample; a river cell gets `Freshwater = 1`; the sample-level river map is `NewRiverMap`. |
 | Missing inputs in slice 1 | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora, fauna, and freshwater features are not modelled yet. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 4, embedding the mechanism schedule, config, substrate, branch, time, entities, relations, beliefs, tellings, events, settlements, snapshots (with beliefs), patches. |
+| Artifact | JSON object, magic `SIMU`, format version 5, embedding the mechanism schedule, config, substrate (with river fields), branch, time, entities, relations, beliefs, tellings, events, settlements, snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
 
 Open questions:
@@ -370,14 +382,30 @@ Done when:
 - `travel` and `tellings` commands and `TravelEdges`/`Tellings`/`QueryTellings`
   read it; the artifact format validator rejects bad tellings.
 
-### 6. Freshwater and land-use substrate
+### 6. Rivers, freshwater, and land-use substrate (done, 0.6.0-alpha)
 
-Add water features to the substrate: rivers and lakes from erosion's
-`drainage_area`/`receiver` attributes when present, groundwater proxies, and
-habitable-area refinement from them. Settlements should site on water and
-agriculture should depend on it. Done when the substrate exposes per-cell
-freshwater and the siting test shows settlements prefer it and the result is
-deterministic.
+Add exact hydrology to the substrate using erosion's `drainage_area` and
+`receiver` attributes, plus a sample-level river map.
+
+Done when:
+
+- `NewRiverMap` derives every river sample (land sample with drainage area at
+  least the threshold), its lat/lon, drainage area, Strahler order, and
+  downstream receiver; missing attributes return `ErrNoRiverData` and invalid
+  values or cycles return `ErrInvalidRiverData`.
+- `NewSubstrate` bins every world sample into coarse cells to count land and
+  river samples, so a thin river is not missed between the 3x3 mean samples;
+  cells expose `LandSamples`, `RiverSamples`, `RiverShare`,
+  `MaxDrainageAreaKm2`, and `Freshwater`.
+- A cell with a river sample has `Freshwater = 1` and higher suitability and
+  capacity; a world without hydrology has zero river fields and the old
+  precipitation-based water factor.
+- Substrate hash includes the new fields; artifact round trips keep them;
+  `Config.RiverMinDrainageKm2` is validated (must be greater than 0).
+- `simulation rivers` derives the sample-level map from a yaee datafile, and
+  `simulation substrate` shows the artifact's cells with `-rivers-only`.
+- On the 25 km eroded world, the default threshold finds 26,969 river samples
+  across 942,059 samples and 719 river cells across 2,592 substrate cells.
 
 ### 7. Flora, fauna, and carrying capacity
 

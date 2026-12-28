@@ -52,6 +52,8 @@ Commands:
   set-belief  Set an entity's belief in an artifact.
   travel      List the overland transport graph as JSON.
   tellings    List tellings, sent or arrived, as JSON.
+  rivers      Derive the sample-level river map from a yaee datafile as JSON.
+  substrate   Show an artifact's substrate cells, optionally only river cells, as JSON.
   materialize Materialize a settlement's fine detail in an artifact.
   override    Apply a GM override to an artifact.
   branch      Fork an artifact onto a new branch.
@@ -72,7 +74,7 @@ Exit status:
 // 2; every other error exits with status 1.
 type usageError struct{ msg string }
 
-func (e usageError) Error() string { return e.msg }
+func (e usageError) Error() string { return "simulation: " + e.msg }
 
 // errHelp means the command's -help flag was given.
 var errHelp = errors.New("help requested")
@@ -112,6 +114,10 @@ func run(ctx context.Context, args []string) int {
 		err = travelCommand(args[1:])
 	case "tellings":
 		err = tellingsCommand(args[1:])
+	case "rivers":
+		err = riversCommand(args[1:])
+	case "substrate":
+		err = substrateCommand(args[1:])
 	case "materialize":
 		err = materializeCommand(args[1:])
 	case "override":
@@ -131,7 +137,7 @@ func run(ctx context.Context, args []string) int {
 		if errors.Is(err, errHelp) {
 			return exitOK
 		}
-		fmt.Fprintln(os.Stderr, "simulation:", err)
+		fmt.Fprintln(os.Stderr, err)
 		var ue usageError
 		if errors.As(err, &ue) {
 			return exitUsage
@@ -618,6 +624,100 @@ func tellingsCommand(args []string) error {
 	})
 	writeJSON(ts)
 	return nil
+}
+
+// writeJSONFile writes v as indented JSON to path, or to standard output when
+// path is empty.
+func writeJSONFile(v any, path string) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if path == "" {
+		_, err = os.Stdout.Write(data)
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+func riversCommand(args []string) error {
+	fs := flag.NewFlagSet("rivers", flag.ContinueOnError)
+	in := fs.String("in", "", "input yaee datafile (required)")
+	out := fs.String("out", "", "output JSON file; empty means standard output")
+	minDrainage := fs.Float64("min-drainage-km2", simulation.DefaultConfig().RiverMinDrainageKm2, "least drainage area for a river sample, km²")
+	summaryOnly := fs.Bool("summary-only", false, "omit the segments and print only the counts")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "rivers needs -in"}
+	}
+	w := loadWorld(*in)
+	rm, err := simulation.NewRiverMap(w, *minDrainage)
+	if err != nil {
+		return err
+	}
+	if *summaryOnly {
+		summary := struct {
+			Samples        int     `json:"samples"`
+			LandSamples    int     `json:"land_samples"`
+			MinDrainageKm2 float64 `json:"min_drainage_km2"`
+			RiverSamples   int     `json:"river_samples"`
+		}{rm.Samples, rm.LandSamples, rm.MinDrainageKm2, rm.RiverSamples}
+		return writeJSONFile(summary, *out)
+	}
+	return writeJSONFile(rm, *out)
+}
+
+func substrateCommand(args []string) error {
+	fs := flag.NewFlagSet("substrate", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	out := fs.String("out", "", "output JSON file; empty means standard output")
+	riversOnly := fs.Bool("rivers-only", false, "only cells with at least one river sample")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "substrate needs -in"}
+	}
+	eng := loadEngine(*in)
+	sub := eng.Substrate()
+	cells := []simulation.Cell{}
+	for _, c := range sub.Cells {
+		if *riversOnly && c.RiverSamples == 0 {
+			continue
+		}
+		cells = append(cells, c)
+	}
+	view := struct {
+		RadiusKm               float64           `json:"radius_km"`
+		CellDegrees            float64           `json:"cell_degrees"`
+		Rows                   int               `json:"rows"`
+		Cols                   int               `json:"cols"`
+		HeightAttribute        string            `json:"height_attribute"`
+		TemperatureAttribute   string            `json:"temperature_attribute,omitempty"`
+		PrecipitationAttribute string            `json:"precipitation_attribute,omitempty"`
+		DrainageAttribute      string            `json:"drainage_attribute,omitempty"`
+		ReceiverAttribute      string            `json:"receiver_attribute,omitempty"`
+		RiverMinDrainageKm2    float64           `json:"river_min_drainage_km2"`
+		Hash                   string            `json:"hash"`
+		Cells                  []simulation.Cell `json:"cells"`
+	}{
+		RadiusKm:               sub.RadiusKm,
+		CellDegrees:            sub.CellDegrees,
+		Rows:                   sub.Rows,
+		Cols:                   sub.Cols,
+		HeightAttribute:        sub.HeightAttribute,
+		TemperatureAttribute:   sub.TemperatureAttribute,
+		PrecipitationAttribute: sub.PrecipitationAttribute,
+		DrainageAttribute:      sub.DrainageAttribute,
+		ReceiverAttribute:      sub.ReceiverAttribute,
+		RiverMinDrainageKm2:    sub.RiverMinDrainageKm2,
+		Hash:                   sub.Hash,
+		Cells:                  cells,
+	}
+	return writeJSONFile(view, *out)
 }
 
 func explainCommand(args []string) error {

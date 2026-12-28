@@ -39,6 +39,15 @@ func TestValidateRejectsEachField(t *testing.T) {
 		{"MaxSettlements negative", func(c *Config) { c.MaxSettlements = -1 }},
 		{"SurpriseBudget negative", func(c *Config) { c.SurpriseBudget = -0.1 }},
 		{"SurpriseBudget above one", func(c *Config) { c.SurpriseBudget = 1.1 }},
+		{"TravelSpeedKmPerDay zero", func(c *Config) { c.TravelSpeedKmPerDay = 0 }},
+		{"TravelNeighbors negative", func(c *Config) { c.TravelNeighbors = -1 }},
+		{"TellingMaxHops negative", func(c *Config) { c.TellingMaxHops = -1 }},
+		{"TellingDecay zero", func(c *Config) { c.TellingDecay = 0 }},
+		{"TellingDecay above one", func(c *Config) { c.TellingDecay = 1.1 }},
+		{"FamineFearGrowthPenalty negative", func(c *Config) { c.FamineFearGrowthPenalty = -0.1 }},
+		{"FamineFearGrowthPenalty above one", func(c *Config) { c.FamineFearGrowthPenalty = 1.1 }},
+		{"RiverMinDrainageKm2 zero", func(c *Config) { c.RiverMinDrainageKm2 = 0 }},
+		{"RiverMinDrainageKm2 negative", func(c *Config) { c.RiverMinDrainageKm2 = -1 }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

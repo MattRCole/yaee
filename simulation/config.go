@@ -107,6 +107,12 @@ type Config struct {
 	// confidence when a settlement believes a famine is happening elsewhere
 	// ("famine_nearby"). 0 removes nothing. Default 0.5.
 	FamineFearGrowthPenalty float64 `json:"famine_fear_growth_penalty"`
+
+	// RiverMinDrainageKm2 is the least drainage area, in km², for a land
+	// sample to count as a river sample. It is read from the world's
+	// drainage_area attribute (written by the erosion module) when present.
+	// Default 10000.
+	RiverMinDrainageKm2 float64 `json:"river_min_drainage_km2"`
 }
 
 // DefaultConfig returns the Earth-like configuration for a default 25 km yaee
@@ -134,6 +140,7 @@ func DefaultConfig() Config {
 		TellingMaxHops:          2,
 		TellingDecay:            0.85,
 		FamineFearGrowthPenalty: 0.5,
+		RiverMinDrainageKm2:     10000,
 	}
 }
 
@@ -203,6 +210,9 @@ func (c Config) Validate() error {
 	}
 	if c.FamineFearGrowthPenalty < 0 || c.FamineFearGrowthPenalty > 1 {
 		problems = append(problems, "FamineFearGrowthPenalty must be between 0 and 1")
+	}
+	if !(c.RiverMinDrainageKm2 > 0) {
+		problems = append(problems, "RiverMinDrainageKm2 must be greater than 0")
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("%w: %s", ErrInvalidConfig, strings.Join(problems, "; "))

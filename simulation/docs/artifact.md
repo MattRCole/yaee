@@ -20,11 +20,11 @@ Constants:
 | Name | Value |
 |---|---|
 | `ArtifactMagic` | `SIMU` |
-| `ArtifactFormatVersion` | `4` |
-| `Version` (`simulation_version`) | `0.5.0-alpha` |
+| `ArtifactFormatVersion` | `5` |
+| `Version` (`simulation_version`) | `0.6.0-alpha` |
 
 A reader **must** reject a file whose `magic` is not `SIMU` and a file whose
-`format_version` is not `4`. A reader should ignore unknown members if a
+`format_version` is not `5`. A reader should ignore unknown members if a
 newer writer adds them, but must not assume the meaning of a member absent
 from this document.
 
@@ -33,8 +33,8 @@ from this document.
 | JSON member | Type | Meaning |
 |---|---|---|
 | `magic` | string | Must be `SIMU` |
-| `format_version` | integer | Must be 4 |
-| `simulation_version` | string | Version of the simulation module that wrote it, `0.5.0-alpha` today |
+| `format_version` | integer | Must be 5 |
+| `simulation_version` | string | Version of the simulation module that wrote it, `0.6.0-alpha` today |
 | `mechanisms` | array | The mechanisms in run order (section 3) |
 | `config` | object | The full `Config` (section 4) |
 | `substrate` | object | The static `Substrate` (section 5), including the cell table |
@@ -104,6 +104,7 @@ JSON names, in order:
 | `telling_max_hops` | integer | 2 | maximum hops a telling may travel |
 | `telling_decay` | number | 0.85 | confidence multiplier per relay hop |
 | `famine_fear_growth_penalty` | number | 0.5 | share of growth removed at full `famine_nearby` confidence |
+| `river_min_drainage_km2` | number | 10000 | least drainage area for a river sample, km² |
 
 ## 5. `substrate`
 
@@ -116,17 +117,27 @@ JSON names, in order:
 | `height_attribute` | string | attribute read as elevation |
 | `temperature_attribute` | string | attribute read as temperature; omitted when the fallback was used |
 | `precipitation_attribute` | string | attribute read as precipitation; omitted when the fallback was used |
+| `drainage_attribute` | string | attribute read as drainage area (`drainage_area`); omitted when absent |
+| `receiver_attribute` | string | attribute read as downstream receiver (`receiver`); omitted when absent |
+| `river_min_drainage_km2` | number | drainage-area threshold used for river samples, km² |
 | `hash` | string | lowercase hex SHA-256 of the radius, rows, cols, and per-cell values |
 
 `Cell` members in order: `index`, `row`, `col`, `lat_deg`, `lon_deg`,
 `area_km2`, `land_fraction`, `elevation_km`, `temperature_c`, `precipitation`,
-`coast_distance_km`, `suitability`, `habitable_area_km2`, `capacity`.
+`coast_distance_km`, `land_samples`, `river_samples`, `river_share`,
+`max_drainage_area_km2`, `freshwater`, `suitability`, `habitable_area_km2`,
+`capacity`.
 
 The hash is computed over the little-endian IEEE-754 float64 bits of:
 `radius_km`, `rows`, `cols`, then for each cell in order: `index`, `lat_deg`,
 `lon_deg`, `area_km2`, `land_fraction`, `elevation_km`, `temperature_c`,
-`precipitation`, `coast_distance_km`, `suitability`, `habitable_area_km2`,
-`capacity`.
+`precipitation`, `coast_distance_km`, `land_samples`, `river_samples`,
+`river_share`, `max_drainage_area_km2`, `freshwater`, `suitability`,
+`habitable_area_km2`, `capacity`.
+
+The river fields and the sample-level river map are specified in
+[rivers-contract.md](rivers-contract.md). The sample-level river map is not
+stored in the artifact; only the per-cell aggregates are.
 
 ## 6. `entities`
 
@@ -260,7 +271,7 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
 1. The bytes decode as one JSON value and have no trailing non-whitespace data;
    otherwise the error wraps `ErrCorrupt`.
 2. `magic == "SIMU"`; otherwise `ErrNotArtifact`.
-3. `format_version == 4`; otherwise `ErrUnsupportedVersion`.
+3. `format_version == 5`; otherwise `ErrUnsupportedVersion`.
 4. `mechanisms` equals this build's registered mechanisms in count, name,
    phase, and stream; otherwise `ErrMechanismMismatch`.
 5. `Config.Validate()` passes; otherwise `ErrCorrupt`.
