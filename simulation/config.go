@@ -175,6 +175,22 @@ type Config struct {
 	// deforestation event on the transition). Must be finite, > 0, and <= 1.
 	// Default 0.5.
 	DepletionThreshold float64 `json:"depletion_threshold"`
+
+	// MigrationRate is the share of a completely unsatisfied settlement's
+	// population that may leave per step, scaled by (1 - NeedSatisfaction)
+	// and capped by a destination's spare capacity. Must be finite and in
+	// [0, 1]. Default 0.05.
+	MigrationRate float64 `json:"migration_rate"`
+
+	// SatelliteRadiusKm is the maximum great-circle distance, in km, from a
+	// parent settlement's cell centre to a satellite target cell. Must be
+	// finite and >= 0; 0 disables satellite founding. Default 1500.
+	SatelliteRadiusKm float64 `json:"satellite_radius_km"`
+
+	// SatellitePressure is the share of a satisfied settlement's effective
+	// carrying capacity at which it may found a satellite settlement. Must be
+	// finite, > 0, and <= 1. Default 0.8.
+	SatellitePressure float64 `json:"satellite_pressure"`
 }
 
 // DefaultConfig returns the Earth-like configuration for a default 25 km yaee
@@ -216,6 +232,9 @@ func DefaultConfig() Config {
 		ForestHarvestAtCapacity:   0.3,
 		GameYieldPerCapita:        0.1,
 		DepletionThreshold:        0.5,
+		MigrationRate:             0.05,
+		SatelliteRadiusKm:         1500,
+		SatellitePressure:         0.8,
 	}
 }
 
@@ -327,6 +346,15 @@ func (c Config) Validate() error {
 	}
 	if math.IsNaN(c.DepletionThreshold) || math.IsInf(c.DepletionThreshold, 0) || !(c.DepletionThreshold > 0) || c.DepletionThreshold > 1 {
 		problems = append(problems, "DepletionThreshold must be finite, greater than 0, and at most 1")
+	}
+	if math.IsNaN(c.MigrationRate) || math.IsInf(c.MigrationRate, 0) || c.MigrationRate < 0 || c.MigrationRate > 1 {
+		problems = append(problems, "MigrationRate must be finite and between 0 and 1")
+	}
+	if math.IsNaN(c.SatelliteRadiusKm) || math.IsInf(c.SatelliteRadiusKm, 0) || c.SatelliteRadiusKm < 0 {
+		problems = append(problems, "SatelliteRadiusKm must be finite and not negative")
+	}
+	if math.IsNaN(c.SatellitePressure) || math.IsInf(c.SatellitePressure, 0) || !(c.SatellitePressure > 0) || c.SatellitePressure > 1 {
+		problems = append(problems, "SatellitePressure must be finite, greater than 0, and at most 1")
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("%w: %s", ErrInvalidConfig, strings.Join(problems, "; "))

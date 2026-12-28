@@ -59,6 +59,14 @@
 // food production, Forest sets fuel production, and both scale the effective
 // carrying capacity used for growth. See docs/ecology-dynamics-contract.md.
 //
+// The migration mechanism (phase 25, after census and before settlement-fate)
+// moves people from a scarce settlement to a one-hop transport neighbour with
+// spare capacity and higher need satisfaction, and lets a satisfied settlement
+// above SatellitePressure of its effective capacity found a satellite on the
+// nearest unoccupied suitable cell within SatelliteRadiusKm. Each settlement
+// records the most recent scarcity event in LastScarcity. See
+// docs/migration-contract.md.
+//
 // Start from DefaultConfig and a world produced by yaee:
 //
 //	cfg := simulation.DefaultConfig()

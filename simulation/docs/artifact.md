@@ -20,11 +20,11 @@ Constants:
 | Name | Value |
 |---|---|
 | `ArtifactMagic` | `SIMU` |
-| `ArtifactFormatVersion` | `10` |
-| `Version` (`simulation_version`) | `0.11.0-alpha` |
+| `ArtifactFormatVersion` | `11` |
+| `Version` (`simulation_version`) | `0.12.0-alpha` |
 
 A reader **must** reject a file whose `magic` is not `SIMU` and a file whose
-`format_version` is not `10`. A reader should ignore unknown members if a
+`format_version` is not `11`. A reader should ignore unknown members if a
 newer writer adds them, but must not assume the meaning of a member absent
 from this document.
 
@@ -33,15 +33,15 @@ from this document.
 | JSON member | Type | Meaning |
 |---|---|---|
 | `magic` | string | Must be `SIMU` |
-| `format_version` | integer | Must be 10 |
-| `simulation_version` | string | Version of the simulation module that wrote it, `0.11.0-alpha` today |
+| `format_version` | integer | Must be 11 |
+| `simulation_version` | string | Version of the simulation module that wrote it, `0.12.0-alpha` today |
 | `mechanisms` | array | The mechanisms in run order (section 3) |
 | `config` | object | The full `Config` (section 4) |
 | `substrate` | object | The static `Substrate` (section 5), including the cell table |
 | `branch` | string | The branch name; `main` for a new engine |
 | `time_days` | integer | Current simulation time in days |
 | `sequence` | integer | Number of events in the journal |
-| `next_settlement` | integer | Next settlement counter |
+| `next_settlement` | integer | Next settlement counter; incremented by initial foundings and satellites |
 | `next_entity` | integer | Next generated entity counter |
 | `next_relation` | integer | Next generated relation counter |
 | `next_belief` | integer | Next generated belief counter |
@@ -69,7 +69,7 @@ has:
 |---|---|---|---|
 | `name` | string | always | Unique mechanism name |
 | `phase` | integer | always | Phase number; lower runs first |
-| `phase_name` | string | always | `ecology`, `subsistence`, `information`, `society`, `settlement`, or `phase-<n>` |
+| `phase_name` | string | always | `ecology`, `subsistence`, `information`, `society`, `migration`, `settlement`, or `phase-<n>` |
 | `stream` | integer | omitted when 0 | RNG stream number the mechanism draws from |
 | `description` | string | omitted when empty | What the mechanism does |
 
@@ -119,6 +119,9 @@ JSON names, in order:
 | `forest_harvest_at_capacity` | number | 0.3 | share of forest harvested per step at full population pressure, 0 to 1 |
 | `game_yield_per_capita` | number | 0.1 | wild food person-years per person per year at game density 1 |
 | `depletion_threshold` | number | 0.5 | share of carrying density below which a stock is depleted, > 0 and <= 1 |
+| `migration_rate` | number | 0.05 | share of a completely unsatisfied settlement's population that may leave per step, 0 to 1 |
+| `satellite_radius_km` | number | 1500 | maximum distance from a parent cell to a satellite target cell, km; 0 disables |
+| `satellite_pressure` | number | 0.8 | share of effective carrying capacity at which a satisfied settlement may found a satellite, > 0 and <= 1 |
 
 The ecological capacity weights are the constants
 `FloraCapacityWeight = 0.7` and `FaunaCapacityWeight = 0.3` in
@@ -290,12 +293,21 @@ Each entry has these members in order:
 | `abandoned` | bool | emptied |
 | `last_poor_harvest_event` | string | omitted when empty |
 | `last_famine_event` | string | omitted when empty |
+| `last_scarcity_event` | string | omitted when empty; the most recent `scarcity` event affecting the settlement |
 
 The `food_person_years` member was removed in format version 9; food is the
 first entry of `resources`. Format version 10 added `game` and `forest`, always
-written as numbers (never `null`). Resource formulas and the scarcity event are
-in [needs-contract.md](needs-contract.md); the dynamic game and forest stocks
-are in [ecology-dynamics-contract.md](ecology-dynamics-contract.md).
+written as numbers (never `null`). Format version 11 added
+`last_scarcity_event` and the `migration` mechanism with satellite founding.
+Resource formulas and the scarcity event are in
+[needs-contract.md](needs-contract.md); the dynamic game and forest stocks are
+in [ecology-dynamics-contract.md](ecology-dynamics-contract.md); migration and
+satellite founding are in [migration-contract.md](migration-contract.md).
+
+The number of settlements is not fixed after time 0: the `migration` mechanism
+can found satellites, appending to `settlements`, increasing `next_settlement`,
+and adding to later snapshots. Snapshot `settlements` arrays therefore may grow
+over time; the time-0 snapshot holds only the initial settlements.
 
 Beliefs about a settlement are not fields here: they live in the belief store (section 8) and in each snapshot's `beliefs`.
 
@@ -322,7 +334,7 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
 1. The bytes decode as one JSON value and have no trailing non-whitespace data;
    otherwise the error wraps `ErrCorrupt`.
 2. `magic == "SIMU"`; otherwise `ErrNotArtifact`.
-3. `format_version == 10`; otherwise `ErrUnsupportedVersion`.
+3. `format_version == 11`; otherwise `ErrUnsupportedVersion`.
 4. `mechanisms` equals this build's registered mechanisms in count, name,
    phase, and stream; otherwise `ErrMechanismMismatch`.
 5. `Config.Validate()` passes; otherwise `ErrCorrupt`.
@@ -360,7 +372,8 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
     `resources` entries whose kinds are `food`, `water`, `fuel` in that order,
     each stock finite and non-negative, finite `game` and `forest` in `[0, 1]`,
     a finite `need_satisfaction` in `[0, 1]`, and a `scarcity` list of unique
-    known resource kinds; otherwise `ErrCorrupt`.
+    known resource kinds; otherwise `ErrCorrupt`. `last_scarcity_event` is an
+    optional event ID string and gets no extra numeric validation.
 
 All errors wrap one of the sentinels `ErrNotArtifact`, `ErrUnsupportedVersion`,
 `ErrMechanismMismatch`, or `ErrCorrupt`, so `errors.Is` works.

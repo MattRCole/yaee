@@ -24,6 +24,10 @@ const (
 	// PhaseSociety is where censuses, records, beliefs, and institutions
 	// run.
 	PhaseSociety Phase = 20
+	// PhaseMigration is where people move from scarce settlements to
+	// neighbours with room and satellites are founded under population
+	// pressure.
+	PhaseMigration Phase = 25
 	// PhaseSettlement is where settlement-level outcomes such as
 	// abandonment run.
 	PhaseSettlement Phase = 30
@@ -40,6 +44,8 @@ func (p Phase) String() string {
 		return "information"
 	case PhaseSociety:
 		return "society"
+	case PhaseMigration:
+		return "migration"
 	case PhaseSettlement:
 		return "settlement"
 	default:
@@ -131,6 +137,7 @@ func init() {
 	registerMechanism(subsistenceMechanism{})
 	registerMechanism(informationMechanism{})
 	registerMechanism(censusMechanism{})
+	registerMechanism(migrationMechanism{})
 	registerMechanism(settlementFateMechanism{})
 }
 
@@ -432,6 +439,245 @@ func (censusMechanism) step(e *Engine, stepIndex uint64, target Time) {
 			Detail:     map[string]string{"settlement": s.ID},
 		})
 		e.setBelief(s.ID, PropositionPopulation, "", belief, 0.95, BeliefSourceCensus, target, []EventID{censusID})
+	}
+}
+
+// migrationMechanism moves people from scarce settlements to neighbouring
+// settlements with spare capacity and a higher need satisfaction, and founds
+// satellite settlements on suitable unoccupied cells when a satisfied
+// settlement comes under population pressure. It draws no random numbers of
+// its own; a satellite's literacy uses the founding stream keyed by the new
+// settlement's index and the next step.
+type migrationMechanism struct{}
+
+func (migrationMechanism) info() MechanismInfo {
+	return MechanismInfo{
+		Name:        "migration",
+		Phase:       PhaseMigration,
+		Description: "Moves people from scarce settlements to neighbours with room and founds satellite settlements under population pressure.",
+	}
+}
+
+func (migrationMechanism) step(e *Engine, stepIndex uint64, target Time) {
+	cfg := e.cfg
+	n := len(e.settlements)
+
+	// 1. Migration between existing settlements, in founding order.
+	for i := 0; i < n; i++ {
+		src := &e.settlements[i]
+		if src.Abandoned || src.Population <= 0 || src.NeedSatisfaction >= 1 {
+			continue
+		}
+
+		// Pick the one-hop neighbour with the most spare capacity that is
+		// better off than the source. Ties go to the lower settlement index.
+		bestIdx := -1
+		bestSpare := 0.0
+		for _, neighbourID := range e.neighborsOf(src.ID) {
+			j := e.settlementIndex(neighbourID)
+			if j < 0 || j == i {
+				continue
+			}
+			dst := &e.settlements[j]
+			if dst.Abandoned || dst.Population <= 0 || dst.Population >= dst.Capacity {
+				continue
+			}
+			if dst.NeedSatisfaction <= src.NeedSatisfaction {
+				continue
+			}
+			spare := dst.Capacity - dst.Population
+			if spare <= 0 {
+				continue
+			}
+			if bestIdx < 0 || spare > bestSpare || (spare == bestSpare && j < bestIdx) {
+				bestIdx = j
+				bestSpare = spare
+			}
+		}
+		if bestIdx < 0 {
+			continue
+		}
+
+		dst := &e.settlements[bestIdx]
+		srcPopBefore := src.Population
+		dstPopBefore := dst.Population
+		srcNeed := src.NeedSatisfaction
+		dstNeed := dst.NeedSatisfaction
+		srcID := src.ID
+		dstID := dst.ID
+		cause := src.LastScarcity
+
+		wanted := math.Floor(src.Population * cfg.MigrationRate * (1 - src.NeedSatisfaction))
+		migrants := math.Min(wanted, math.Floor(dst.Capacity-dst.Population))
+		if migrants < 1 {
+			continue
+		}
+
+		src.Population -= migrants
+		if src.Population < 0 {
+			src.Population = 0
+		}
+		dst.Population += migrants
+		if dst.Population < 0 {
+			dst.Population = 0
+		}
+		if p, ok := e.patches[srcID]; ok {
+			reconcilePatch(p, src.Population)
+		}
+		if p, ok := e.patches[dstID]; ok {
+			reconcilePatch(p, dst.Population)
+		}
+
+		e.emit(Event{
+			Time:     target,
+			Type:     EventMigration,
+			Subjects: []string{srcID, dstID},
+			Before: []Field{
+				{Name: "from_population", Value: srcPopBefore},
+				{Name: "to_population", Value: dstPopBefore},
+			},
+			After: []Field{
+				{Name: "from_population", Value: src.Population},
+				{Name: "to_population", Value: dst.Population},
+				{Name: "migrants", Value: migrants},
+			},
+			Cause:      cause,
+			Reason:     "population left a scarce settlement for one with more room",
+			Importance: 0.4,
+			Recorded:   src.Literate || dst.Literate,
+			Evidence:   Derived,
+			Detail: map[string]string{
+				"from":                   srcID,
+				"to":                     dstID,
+				"migrants":               fmt.Sprintf("%.6f", migrants),
+				"from_need_satisfaction": fmt.Sprintf("%.6f", srcNeed),
+				"to_need_satisfaction":   fmt.Sprintf("%.6f", dstNeed),
+			},
+		})
+	}
+
+	// 2. Satellite founding. Only settlements that existed at the start of the
+	// mechanism are considered, in founding order; each may found at most one
+	// satellite per step.
+	occupied := make(map[int]bool, len(e.settlements))
+	for i := range e.settlements {
+		occupied[e.settlements[i].Cell] = true
+	}
+	foundedAny := false
+	for i := 0; i < n; i++ {
+		if cfg.SatelliteRadiusKm <= 0 {
+			break
+		}
+		src := &e.settlements[i]
+		if src.Abandoned || src.Population <= 0 || src.NeedSatisfaction < 1 {
+			continue
+		}
+		effCap := e.effectiveCapacity(src)
+		if effCap <= 0 || src.Population < cfg.SatellitePressure*effCap {
+			continue
+		}
+
+		parentCell := e.sub.Cells[src.Cell]
+		origin := latLonVec(parentCell.Lat, parentCell.Lon)
+		targetIdx := -1
+		bestDist := math.Inf(1)
+		for ci := range e.sub.Cells {
+			c := &e.sub.Cells[ci]
+			if c.LandFraction <= 0 || c.Capacity <= 0 || c.Capacity < cfg.MinimumCapacity {
+				continue
+			}
+			if occupied[c.Index] {
+				continue
+			}
+			d := greatCircleKm(origin, latLonVec(c.Lat, c.Lon), e.sub.RadiusKm)
+			if d > cfg.SatelliteRadiusKm {
+				continue
+			}
+			if targetIdx < 0 || d < bestDist {
+				targetIdx = ci
+				bestDist = d
+			}
+		}
+		if targetIdx < 0 {
+			continue
+		}
+
+		targetCell := e.sub.Cells[targetIdx]
+		satPop := math.Max(1, math.Floor(targetCell.Capacity*initialPopulationShare))
+		if src.Population <= satPop {
+			continue
+		}
+
+		parentID := src.ID
+		src.Population -= satPop
+		if src.Population < 0 {
+			src.Population = 0
+		}
+		if p, ok := e.patches[parentID]; ok {
+			reconcilePatch(p, src.Population)
+		}
+
+		e.nextSettlement++
+		newID := fmt.Sprintf("settlement-%04d", e.nextSettlement)
+		name := settlementName(cfg.Seed, uint64(e.nextSettlement-1))
+		literate := newStream(cfg.Seed, streamFounding, uint64(e.nextSettlement-1), uint64(stepIndex+1)).Float64() < cfg.LiteracyRate
+		settlement := Settlement{
+			ID:         newID,
+			Name:       name,
+			Cell:       targetCell.Index,
+			Lat:        targetCell.Lat,
+			Lon:        targetCell.Lon,
+			Population: satPop,
+			Resources: newResourceStocks(func(kind ResourceKind) float64 {
+				switch kind {
+				case ResourceFood:
+					return satPop * initialFoodYears
+				case ResourceWater:
+					return satPop * cfg.WaterConsumptionPerCapita
+				case ResourceFuel:
+					return satPop * cfg.FuelConsumptionPerCapita
+				}
+				return 0
+			}),
+			Game:             clamp01(targetCell.Fauna),
+			Forest:           clamp01(targetCell.Flora),
+			NeedSatisfaction: 1,
+			Capacity:         targetCell.Capacity,
+			Literate:         literate,
+			Founded:          target,
+		}
+		e.entities = append(e.entities, Entity{
+			ID:      newID,
+			Kind:    EntitySettlement,
+			Name:    name,
+			Created: target,
+		})
+		e.setBelief(newID, PropositionPopulation, "", math.Round(satPop), 0.9, BeliefSourceFounding, target, nil)
+		e.settlements = append(e.settlements, settlement)
+		occupied[targetCell.Index] = true
+		foundedAny = true
+		e.emit(Event{
+			Time:       target,
+			Type:       EventSettlementFounded,
+			Subjects:   []string{newID},
+			After:      []Field{{Name: "population", Value: satPop}, {Name: "capacity", Value: targetCell.Capacity}},
+			Reason:     "population pressure founds a satellite settlement",
+			Importance: 0.3,
+			Recorded:   literate && 0.3 >= recordImportance,
+			Evidence:   Derived,
+			Detail: map[string]string{
+				"name":     name,
+				"cell":     fmt.Sprintf("%d", targetCell.Index),
+				"literate": fmt.Sprintf("%t", literate),
+				"lat_deg":  fmt.Sprintf("%.6f", targetCell.Lat),
+				"lon_deg":  fmt.Sprintf("%.6f", targetCell.Lon),
+				"source":   "satellite",
+				"parent":   parentID,
+			},
+		})
+	}
+	if foundedAny {
+		e.travel = buildTravelGraph(e.settlements, e.sub.RadiusKm, e.cfg)
 	}
 }
 

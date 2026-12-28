@@ -88,6 +88,18 @@ func TestValidateRejectsEachField(t *testing.T) {
 		{"DepletionThreshold above one", func(c *Config) { c.DepletionThreshold = 1.1 }},
 		{"DepletionThreshold NaN", func(c *Config) { c.DepletionThreshold = math.NaN() }},
 		{"DepletionThreshold Inf", func(c *Config) { c.DepletionThreshold = math.Inf(1) }},
+		{"MigrationRate negative", func(c *Config) { c.MigrationRate = -0.1 }},
+		{"MigrationRate above one", func(c *Config) { c.MigrationRate = 1.1 }},
+		{"MigrationRate NaN", func(c *Config) { c.MigrationRate = math.NaN() }},
+		{"MigrationRate Inf", func(c *Config) { c.MigrationRate = math.Inf(1) }},
+		{"SatelliteRadiusKm negative", func(c *Config) { c.SatelliteRadiusKm = -1 }},
+		{"SatelliteRadiusKm NaN", func(c *Config) { c.SatelliteRadiusKm = math.NaN() }},
+		{"SatelliteRadiusKm Inf", func(c *Config) { c.SatelliteRadiusKm = math.Inf(1) }},
+		{"SatellitePressure zero", func(c *Config) { c.SatellitePressure = 0 }},
+		{"SatellitePressure negative", func(c *Config) { c.SatellitePressure = -0.1 }},
+		{"SatellitePressure above one", func(c *Config) { c.SatellitePressure = 1.1 }},
+		{"SatellitePressure NaN", func(c *Config) { c.SatellitePressure = math.NaN() }},
+		{"SatellitePressure Inf", func(c *Config) { c.SatellitePressure = math.Inf(1) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -68,9 +68,11 @@ settlement's base carrying capacity in persons, including any materialization
 revision. Stocks can never leave `[0, 1]` or exceed the cell's carrying
 density when starting at or below it.
 
-The step order for one settlement is therefore: `ecology` (phase 5) updates
-the stocks, `subsistence` (phase 10) produces and consumes from them,
-`information` (15), `census` (20), and `settlement-fate` (30).
+The step order is therefore: `ecology` (phase 5) updates the stocks,
+`subsistence` (phase 10) produces and consumes from them, `information` (15),
+`census` (20), `migration` (25), and `settlement-fate` (30). Migration moves
+people between settlements but carries no game or forest stocks (see
+[migration-contract.md](migration-contract.md)).
 
 ## 3. Depletion events
 
@@ -194,12 +196,13 @@ Command flags for `simulation run`:
 
 ## 6. Artifact and validation
 
-- Module `Version` is `0.11.0-alpha` and `ArtifactFormatVersion` is `10`.
+- Module `Version` is `0.12.0-alpha` and `ArtifactFormatVersion` is `11`.
 - `Settlement` JSON members are, in order: `id`, `name`, `cell`, `lat_deg`,
   `lon_deg`, `population`, `resources`, `game`, `forest`, `need_satisfaction`,
   `scarcity` (omitted when empty), `capacity_persons`, `literate`,
   `founded_days`, `abandoned`, `last_poor_harvest_event` (omitted when empty),
-  `last_famine_event` (omitted when empty).
+  `last_famine_event` (omitted when empty), `last_scarcity_event` (omitted when
+  empty).
 - `Read` rejects with `ErrCorrupt` any top-level settlement or snapshot
   settlement whose `game` or `forest` is NaN, infinite, or outside `[0, 1]`.
 
@@ -217,10 +220,12 @@ snapshot values, and corrupt artifact rejection.
 
 ## 8. Limits
 
-- Game and forest live on the settlement, not on the substrate cell. While
-  there is at most one settlement per cell this is equivalent to per-cell
-  stocks; if several settlements ever share a cell or resources move between
-  settlements (migration, trade, conflict), this model must be revisited.
+- Game and forest live on the settlement, not on the substrate cell. Satellite
+  founding only targets unoccupied cells, so each founded settlement has its
+  own cell; migration (see [migration-contract.md](migration-contract.md)) moves
+  people without carrying game or forest stocks. If several settlements ever
+  share a cell or stocks move between settlements (trade, conflict), this model
+  must be revisited.
 - There are no weather, drought, fire, disease, or other stochastic
   environmental shocks to the stocks yet; regeneration is deterministic.
 - Wild game and forest are aggregate densities, not species or age classes.

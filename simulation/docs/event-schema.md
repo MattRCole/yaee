@@ -62,17 +62,22 @@ Constants used below: `recordImportance = 0.2`;
 ### `settlement_founded`
 
 Written once per initial settlement at time 0, in founding order (capacity
-descending, then cell index ascending).
+descending, then cell index ascending), and again for each satellite founded
+by the `migration` mechanism at the step's end time.
 
 - `before`: omitted.
 - `after`: `population` (initial population), `capacity` (persons).
 - `cause`: empty.
-- `reason`: `habitable cell above the minimum carrying capacity`.
+- `reason`: `habitable cell above the minimum carrying capacity` for an
+  initial settlement, or `population pressure founds a satellite settlement`
+  for a satellite.
 - `importance`: 0.3.
 - `recorded`: `Literate && 0.3 >= 0.2`, i.e. `Literate`.
 - `evidence`: `derived`.
 - `detail`: `name`, `cell` (decimal integer), `literate` (`true`/`false`),
-  `lat_deg`, `lon_deg` (six decimal places).
+  `lat_deg`, `lon_deg` (six decimal places). For a satellite, also
+  `source` = `satellite` and `parent` = the parent settlement ID; see
+  [migration-contract.md](migration-contract.md).
 
 Initial population is `max(1, floor(capacity * 0.02))`, food is
 `population * initialFoodYears` (1 year), water is
@@ -80,6 +85,10 @@ Initial population is `max(1, floor(capacity * 0.02))`, food is
 `population * FuelConsumptionPerCapita`, `NeedSatisfaction` is 1,
 `Scarcity` is empty, and `Literate` is
 `newStream(Seed, 1, foundingIndex, 0).Float64() < LiteracyRate`.
+A satellite's literate draw is
+`newStream(Seed, 1, newSettlementIndex, stepIndex+1).Float64() < LiteracyRate`,
+and it has the same resource and ecology founding values as an initial
+settlement.
 
 ### `overhunting`
 
@@ -198,8 +207,37 @@ demand_r)` (1 when `demand_r <= 0`).
   `deaths` (floats formatted with `%.6f`).
 - Side effect: `Settlement.Scarcity` ends the step holding every resource with
   `satisfaction_r < 1`, in fixed order, or nil when none.
+  `Settlement.LastScarcity` is set to the ID of the last `scarcity` event
+  emitted for the settlement in the step (resource order food, water, fuel).
 - The production, demand, capacity, satisfaction, and death formulas are in
   [needs-contract.md](needs-contract.md).
+
+### `migration`
+
+Written by the `migration` mechanism for each active source settlement with
+`Population > 0` and `NeedSatisfaction < 1` that moves people to a one-hop
+transport neighbour that is not abandoned, has `Population > 0`, has spare
+capacity (`Population < Capacity`), and has `NeedSatisfaction` strictly greater
+than the source's. The destination is the candidate with the greatest spare
+capacity; ties go to the lower settlement index. The exact formula and
+selection rules are in [migration-contract.md](migration-contract.md).
+
+- `subjects`: `[source settlement ID, destination settlement ID]`.
+- `before`: `from_population` (source before), `to_population` (destination
+  before).
+- `after`: `from_population` (source after), `to_population` (destination
+  after), `migrants` (people moved).
+- `cause`: the source's `LastScarcity` event ID, or empty when none.
+- `reason`: `population left a scarce settlement for one with more room`.
+- `importance`: 0.4.
+- `recorded`: `src.Literate || dst.Literate`.
+- `evidence`: `derived`.
+- `detail`: `from`, `to` (settlement IDs); `migrants`,
+  `from_need_satisfaction`, `to_need_satisfaction` (floats formatted
+  `%.6f`).
+- Side effects: source population decreases and destination population
+  increases by `migrants`; materialized patches for both are reconciled. No
+  resources move.
 
 ### `settlement_abandoned`
 
@@ -378,7 +416,7 @@ Written by `AddRecord`.
 
 ## 3. Order of events
 
-Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `ecology` events for every settlement, then all `subsistence` events for every settlement, then all `information` events (deliveries first, then new famine news), then all `census` events, then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order. Within one settlement's ecology update the order is `overhunting`, then `deforestation`; because the ecology phase runs before subsistence, those events precede that settlement's subsistence events in a step. Within one settlement's subsistence step the order is `poor_harvest` (if any), `famine` (if food shortfall), then `scarcity` events in resource order food, water, fuel for transitions only. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism. Version 0.10.0-alpha added the `scarcity` event type and multi-resource needs. Version 0.11.0-alpha added the `ecology` mechanism and the `overhunting` and `deforestation` event types.
+Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `ecology` events for every settlement, then all `subsistence` events for every settlement, then all `information` events (deliveries first, then new famine news), then all `census` events, then all `migration` events (migrations first, then satellite foundings), then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order (for migration, the settlement count is fixed at the start of the mechanism, so newly founded satellites are not visited again in the same step). Within one settlement's ecology update the order is `overhunting`, then `deforestation`; because the ecology phase runs before subsistence, those events precede that settlement's subsistence events in a step. Within one settlement's subsistence step the order is `poor_harvest` (if any), `famine` (if food shortfall), then `scarcity` events in resource order food, water, fuel for transitions only. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism. Version 0.10.0-alpha added the `scarcity` event type and multi-resource needs. Version 0.11.0-alpha added the `ecology` mechanism and the `overhunting` and `deforestation` event types. Version 0.12.0-alpha added the `migration` mechanism, the `migration` event type, and satellite `settlement_founded` events.
 
 ## 4. Recording rules
 
@@ -388,6 +426,8 @@ Events are emitted in the order the mechanisms run in a step, which is phase ord
   && importance >= 0.2` (the depletion events and scarcity, importance 0.5,
   are therefore recorded iff literate). Non-literate settlements record
   nothing.
+- `migration` is recorded when either the source or the destination is
+  literate (`src.Literate || dst.Literate`); `importance` is 0.4.
 - GM commands (`patch_materialized`, `estimate_revised`, `override_applied`)
   set `Recorded = true`; `branch_created`, `entity_added`, `relation_added`,
   `relation_ended`, `belief_set`, and `telling_sent` set `Recorded = false`.
@@ -416,7 +456,7 @@ Stream numbers:
 
 | Stream | Number | Entity | Step | Used for |
 |---|---|---|---|---|
-| founding | 1 | founding index (0-based) | 0 | literacy draw |
+| founding | 1 | founding index (0-based) | 0 for initial founding; `stepIndex+1` for a satellite | literacy draw |
 | harvest | 2 | settlement index (0-based, founding order) | step index (`now / StepDays`) | harvest index via `NormFloat64()` |
 | naming | 3 | founding index | 0 | cosmetic settlement name |
 | myth | 4 | settlement index | step index | mythic famine cause |

@@ -260,6 +260,9 @@ func runCommand(ctx context.Context, args []string) error {
 	forestHarvestAtCapacity := fs.Float64("forest-harvest-at-capacity", simulation.DefaultConfig().ForestHarvestAtCapacity, "share of forest harvested per step at full population pressure, 0 to 1")
 	gameYield := fs.Float64("game-yield", simulation.DefaultConfig().GameYieldPerCapita, "wild food produced per person per year at game density 1, person-years")
 	depletionThreshold := fs.Float64("depletion-threshold", simulation.DefaultConfig().DepletionThreshold, "share of carrying density below which a stock is depleted, > 0 and <= 1")
+	migrationRate := fs.Float64("migration-rate", simulation.DefaultConfig().MigrationRate, "share of a completely unsatisfied settlement's population that may leave per step, 0 to 1")
+	satelliteRadiusKm := fs.Float64("satellite-radius-km", simulation.DefaultConfig().SatelliteRadiusKm, "maximum distance from a parent settlement to a satellite target cell, km; 0 disables")
+	satellitePressure := fs.Float64("satellite-pressure", simulation.DefaultConfig().SatellitePressure, "share of effective carrying capacity at which a satisfied settlement may found a satellite, > 0 and <= 1")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -293,6 +296,9 @@ func runCommand(ctx context.Context, args []string) error {
 	cfg.ForestHarvestAtCapacity = *forestHarvestAtCapacity
 	cfg.GameYieldPerCapita = *gameYield
 	cfg.DepletionThreshold = *depletionThreshold
+	cfg.MigrationRate = *migrationRate
+	cfg.SatelliteRadiusKm = *satelliteRadiusKm
+	cfg.SatellitePressure = *satellitePressure
 	eng, err := simulation.New(w, cfg)
 	if err != nil {
 		return err

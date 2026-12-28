@@ -25,7 +25,7 @@ func (p probeMechanism) step(e *Engine, stepIndex uint64, target Time) {
 
 func TestMechanismsList(t *testing.T) {
 	got := Mechanisms()
-	wantNames := []string{"ecology", "subsistence", "information", "census", "settlement-fate"}
+	wantNames := []string{"ecology", "subsistence", "information", "census", "migration", "settlement-fate"}
 	if len(got) != len(wantNames) {
 		t.Fatalf("got %d mechanisms, want %d", len(got), len(wantNames))
 	}
@@ -48,6 +48,13 @@ func TestMechanismsList(t *testing.T) {
 	}
 	if got[1].Stream != streamHarvest {
 		t.Fatalf("subsistence stream = %d, want %d", got[1].Stream, streamHarvest)
+	}
+	mig := got[4]
+	if mig.Name != "migration" || mig.Phase != PhaseMigration || int(mig.Phase) != 25 || mig.PhaseName != "migration" || mig.Stream != 0 {
+		t.Fatalf("migration mechanism = %+v, want phase 25 named migration and stream 0", mig)
+	}
+	if PhaseMigration.String() != "migration" {
+		t.Fatalf("PhaseMigration.String() = %q, want migration", PhaseMigration.String())
 	}
 }
 

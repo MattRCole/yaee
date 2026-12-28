@@ -41,6 +41,8 @@ order. `Settlement.NeedSatisfaction` (`need_satisfaction`) is the least
 resource satisfaction of the last step, in `[0, 1]` (1 at founding).
 `Settlement.Scarcity` (`scarcity`, omitted when empty) lists the resources
 whose available supply was below demand in the last step, in fixed order.
+`Settlement.LastScarcity` (`last_scarcity_event`, omitted when empty) is the ID
+of the most recent `scarcity` event affecting the settlement.
 
 ## 2. Config fields
 
@@ -222,7 +224,10 @@ Exact fields:
 | `detail` | `settlement`, `resource` (kind string), `stock_before`, `stock_after`, `production`, `demand`, `satisfaction`, `deaths` — floats formatted with `%.6f` |
 
 `Settlement.Scarcity` is set to every resource with `satisfaction_r < 1` this
-step, in fixed order, or `nil` when none.
+step, in fixed order, or `nil` when none. `Settlement.LastScarcity` is set to
+the ID of the last `scarcity` event emitted for the settlement in the step (in
+resource order food, water, fuel) and is kept across later steps until the next
+scarcity event.
 
 Event order within one settlement's step: `poor_harvest` (if any), `famine`
 (if food shortfall), then `scarcity` events in resource order (food, water,
@@ -234,8 +239,8 @@ fuel) for transitions only.
 `lon_deg`, `population`, `resources`, `game`, `forest`, `need_satisfaction`,
 `scarcity` (omitted when empty), `capacity_persons`, `literate`,
 `founded_days`, `abandoned`, `last_poor_harvest_event` (omitted when empty),
-`last_famine_event` (omitted when empty). `food_person_years` no longer
-exists.
+`last_famine_event` (omitted when empty), `last_scarcity_event` (omitted when
+empty). `food_person_years` no longer exists.
 
 `resources` is always present and never `null`: an array of objects
 `{"kind": <kind>, "stock_person_years": <number>}`. `need_satisfaction` is
@@ -269,7 +274,10 @@ branch.
   for food, fuel, and effective capacity; their limits (per-cell equivalence,
   no weather shocks, no cultivation, no species-level ecology) are in
   [ecology-dynamics-contract.md](ecology-dynamics-contract.md).
-- There is no migration, trade, or redistribution of resources between
+- Migration between settlements exists (see
+  [migration-contract.md](migration-contract.md)) but carries no resources:
+  people move while food, water, fuel, game, and forest stay with the
+  settlement. There is no trade or other redistribution of resources between
   settlements.
 - There are no institutions, technology, conflict, or other mechanisms that
   consume or produce resources.

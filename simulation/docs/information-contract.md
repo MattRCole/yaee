@@ -183,6 +183,8 @@ update beliefs through the same rules as famine news.
   not change travel times yet.
 - Label drift: labels are carried verbatim; only numeric values drift.
 - Tellings between non-settlement entities (peoples, guilds, polities).
-- Trade, migration, or any other flow on the transport graph.
+- Trade or any other flow of goods on the transport graph. Migration reads
+  the one-hop neighbour set to choose a destination but carries no resources
+  (see [migration-contract.md](migration-contract.md)).
 - Per-origin deduplication: every delivered telling is appended as an account;
   relay is bounded by `TellingMaxHops` and the 0.1 confidence floor.

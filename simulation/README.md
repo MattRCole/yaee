@@ -12,12 +12,13 @@ changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
 
 ## Status
 
-The module is at version `0.11.0-alpha`. It has the simulation kernel and the
+The module is at version `0.12.0-alpha`. It has the simulation kernel and the
 subsistence slice, a mechanism scheduler, a plural entity and relation store
 with a relation lifecycle, a first-class belief store, information transport
 with tellings, river/lake/freshwater hydrology, ecology-driven carrying
-capacity in the substrate, multi-resource needs with scarcity, and dynamic
-game and forest stocks with over-hunting and deforestation:
+capacity in the substrate, multi-resource needs with scarcity, dynamic game
+and forest stocks with over-hunting and deforestation, and migration between
+settlements with satellite founding:
 
 - a static `Substrate` read from a yaee world (coarse lat/lon cells with land
   fraction, elevation, temperature, precipitation, coastal distance, land,
@@ -25,10 +26,11 @@ game and forest stocks with over-hunting and deforestation:
   lake depth, freshwater, biome, flora, fauna, suitability, habitable area,
   and carrying capacity);
 - initial `Settlement`s founded on habitable cells, each registered as an
-  `Entity` of kind `settlement`;
+  `Entity` of kind `settlement`, plus satellite settlements founded later
+  under population pressure (so the settlement count can grow after time 0);
 - an ordered mechanism schedule (phases; see `docs/mechanism-contract.md`) with
-  five built-in mechanisms: `ecology`, `subsistence`, `information`, `census`,
-  and `settlement-fate`;
+  six built-in mechanisms: `ecology`, `subsistence`, `information`, `census`,
+  `migration`, and `settlement-fate`;
 - a sample-level river map derived from erosion's `drainage_area` and
   `receiver` attributes (Strahler order, downstream receiver, lat/lon), plus
   per-cell river aggregation that raises freshwater and carrying capacity on
@@ -59,10 +61,12 @@ game and forest stocks with over-hunting and deforestation:
 - a yearly step in which each settlement has a seeded harvest, produces and
   consumes food, water, and fuel, stores each up to `StorageYears`, can suffer
   a famine, can suffer water/fuel scarcity deaths and a `scarcity` event on
-  each transition into scarcity, grows logistically toward an effective capacity
-  scaled by dynamic stocks and `NeedSatisfaction`, can hold a mythic or
-  empirical belief about a famine, gets a census if literate, and can be
-  abandoned;
+  each transition into scarcity (recording the latest in `LastScarcity`), grows
+  logistically toward an effective capacity scaled by dynamic stocks and
+  `NeedSatisfaction`, can hold a mythic or empirical belief about a famine,
+  gets a census if literate, can send migrants to a better-off neighbour with
+  spare capacity, can found a satellite settlement under population pressure,
+  and can be abandoned;
 - an entity and relation store where membership, allegiance, authority, and
   territorial control are typed, time-scoped relations, so a people or polity
   may have no territory and a place may be controlled by several entities;
@@ -90,17 +94,21 @@ game and forest stocks with over-hunting and deforestation:
 - a JSON simulation artifact with a versioned magic header;
 - the `cmd/simulation` development command.
 
+Migration moves people (not resources) between one-hop transport neighbours
+and can found satellites on suitable unoccupied cells; its rules, events, and
+limits are in `docs/migration-contract.md`.
 Deliberately not modelled yet: species-level ecology, cultivation, planting or
-game management, weather/fire/disease shocks to game and forest, spatial
-competition between neighbouring settlements, aquifers, reservoirs as
-artificial structures, migration, trade, institutions as behaviour, conflict,
+game management, weather/fire/disease shocks to game and forest, small-scale
+spatial competition between neighbouring settlements, aquifers, reservoirs as
+artificial structures, trade, institutions as behaviour, conflict,
 technology, language, and multiple materialization levels. The substrate is
 the seam where environment inputs arrive; `Substrate` falls back to
 latitude/elevation and precipitation formulas when the climate attributes are
 absent and derives flora and fauna from the biome when their attributes are
 absent. See `PLAN.md` for the slice list,
-`docs/needs-contract.md` for the needs model, and
-`docs/ecology-dynamics-contract.md` for the dynamic game and forest stocks.
+`docs/needs-contract.md` for the needs model,
+`docs/ecology-dynamics-contract.md` for the dynamic game and forest stocks, and
+`docs/migration-contract.md` for migration and satellite founding.
 
 ## Inputs
 
@@ -207,6 +215,7 @@ do, and each journals what it did.
 | `docs/ecology-contract.md` | Biome classification, flora/fauna derivation, ecological capacity factor, and ecology fields |
 | `docs/ecology-dynamics-contract.md` | Dynamic settlement game and forest stocks, the `ecology` mechanism, depletion events, effective capacity, and config fields |
 | `docs/needs-contract.md` | Resource kinds, needs formulas, scarcity events, deaths, growth, and validation |
+| `docs/migration-contract.md` | Migration between settlements, satellite founding, config fields, events, and limits |
 | `docs/level-contract.md` | How coarse and fine levels refine each other |
 | `docs/event-schema.md` | Event schema, event types, recording and belief rules |
 | `docs/query-contract.md` | Views, queries, facts, gaps, causal chains |
@@ -222,6 +231,12 @@ Configuration:
 ```go
 cfg := simulation.DefaultConfig() // Earth-like, 5 degree cells, 365 day steps
 cfg.Seed = 42
+cfg.MigrationRate = 0.05       // share of a fully unsatisfied settlement's
+                                // population that may leave per step
+cfg.SatelliteRadiusKm = 1500  // max distance from parent to a satellite cell;
+                                // 0 disables satellite founding
+cfg.SatellitePressure = 0.8   // share of effective capacity that triggers
+                                // satellite founding
 err := cfg.Validate()
 ```
 
@@ -314,10 +329,16 @@ for _, s := range eng.Settlements() {
     _ = s.Forest           // 0 to 1, dynamic forest/wood density
     _ = s.NeedSatisfaction // 0 to 1, least satisfaction of the last step
     _ = s.Scarcity         // []ResourceKind, omitted when none
+    _ = s.LastScarcity     // most recent scarcity event ID, omitted when none
 }
 scarcityEvents := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventScarcity})
 overhunting := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventOverhunting})
 deforestation := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventDeforestation})
+// Settlements can grow after time 0 as satellites are founded.
+migrations := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventMigration})
+foundings := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventSettlementFounded})
+_ = migrations
+_ = foundings
 ```
 
 Saving and loading:
@@ -422,6 +443,9 @@ writes an artifact. Every other `Config` field keeps its `DefaultConfig` value.
 | `-forest-harvest-at-capacity` | float64 | 0.3 | share of forest stock harvested per step at population equal to capacity, 0 to 1 |
 | `-game-yield` | float64 | 0.1 | wild food produced per person per year at game density 1, person-years |
 | `-depletion-threshold` | float64 | 0.5 | share of carrying density below which a game/forest stock is depleted, > 0 and <= 1 |
+| `-migration-rate` | float64 | 0.05 | share of a completely unsatisfied settlement's population that may leave per step, 0 to 1 |
+| `-satellite-radius-km` | float64 | 1500 | maximum distance from a parent settlement to a satellite target cell, km; 0 disables satellite founding |
+| `-satellite-pressure` | float64 | 0.8 | share of effective carrying capacity at which a satisfied settlement may found a satellite, > 0 and <= 1 |
 
 `query`
 
@@ -572,7 +596,7 @@ count. This is how you advance an artifact after GM edits such as `tell`,
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.11.0-alpha`.
+`version` prints `0.12.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -590,8 +614,9 @@ The same world, config, and command sequence give the same artifact bytes on
 the same CPU architecture; ARM and AMD may differ in floating-point rounding,
 as everywhere in this repository.
 
-The artifact records `simulation_version` (`0.11.0-alpha`), `format_version`
-(`10`), the mechanism schedule (including `ecology` before `subsistence`), the
+The artifact records `simulation_version` (`0.12.0-alpha`), `format_version`
+(`11`), the mechanism schedule (including `ecology` before `subsistence` and
+`migration` between `census` and `settlement-fate`), the
 full `Config`, the embedded `Substrate`
 (including `Biome`, `Flora`, `Fauna`, `FloraAttribute`, `FaunaAttribute`, and
 its `Hash`), the `Branch` name, the `time_days`, the event sequence, every
@@ -631,7 +656,11 @@ resource artifact validation (`needs_test.go`), dynamic game/forest founding,
 regeneration, harvest pressure, depletion event transitions and recovery,
 wild-food and forest-fuel production, effective-capacity growth, stock
 determinism/round trip/branch/snapshot isolation, and corrupt stock validation
-(`ecology_dynamics_test.go`), determinism, invariants, causal chains, query
+(`ecology_dynamics_test.go`), migration amounts, selection, causes and
+recording, satellite founding guards, satellite fields/entities/beliefs/events
+and travel-graph rebuild, multi-step satellite determinism, round trips, and
+growing snapshots, and `last_scarcity_event` tracking (`migration_test.go`),
+determinism, invariants, causal chains, query
 views and gaps, artifact round trips and errors (including corrupt ecology,
 belief, record, resource, and game/forest fields), branch isolation, override
 journaling, and materialization conservation and surprise budgets.

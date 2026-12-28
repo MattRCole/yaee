@@ -11,7 +11,7 @@ background, not a specification.
 
 ## Status
 
-Version `0.11.0-alpha`. These milestones are done:
+Version `0.12.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
@@ -25,6 +25,7 @@ Version `0.11.0-alpha`. These milestones are done:
 9. Records and richer tellings (0.9.0-alpha).
 10. Needs, resources, and scarcity (0.10.0-alpha).
 11. Dynamic game and forest stocks (0.11.0-alpha).
+12. Migration and satellite founding (0.12.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
@@ -41,7 +42,10 @@ resource determinism and isolation, resource artifact validation, dynamic
 game/forest founding, regeneration, harvest pressure, depletion event
 transitions and recovery, wild-food and forest-fuel production,
 effective-capacity growth, stock determinism/round trip/branch/snapshot
-isolation, dynamic stock artifact validation, deterministic runs (including
+isolation, dynamic stock artifact validation, migration amounts, selection,
+causes and recording, satellite founding and guards, multi-step satellite
+determinism, round trips, and growing snapshots, `last_scarcity_event`
+tracking, deterministic runs (including
 100 years), journal invariants, causal chains, the three query views, artifact
 round trips and errors, branch isolation, overrides, and materialization
 conservation and the surprise budget.
@@ -56,8 +60,9 @@ change.
 Next work is the vertical slices below: deeper materialization and GM
 operations, then full-scale runs and calibration. The mechanism registry,
 entity store, belief store with accumulated accounts, transport graph, record
-store, multi-resource needs, and river/lake/ecology substrate are now in place
-for later mechanisms and environment inputs to plug into.
+store, multi-resource needs, river/lake/ecology substrate, dynamic stocks, and
+migration/satellite founding are now in place for later mechanisms and
+environment inputs to plug into.
 
 ## Representing a simulation: records and projections
 
@@ -155,8 +160,8 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   (lower runs first), an optional RNG stream number, and a step function.
   `orderedMechanisms` sorts stably by phase; `Engine` snapshots the ordered
   list. Built in: `ecology` (phase 5, stream 0), `subsistence` (phase 10,
-  stream 2), `information` (phase 15), `census` (phase 20), and
-  `settlement-fate` (phase 30). The contract is
+  stream 2), `information` (phase 15), `census` (phase 20), `migration`
+  (phase 25, stream 0), and `settlement-fate` (phase 30). The contract is
   `docs/mechanism-contract.md`.
 - **Founding**: candidates are cells with capacity at least
   `MinimumCapacity`, sorted by capacity descending then cell index; at most
@@ -219,6 +224,29 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   every `CensusYears` from the last census (`target - population belief's
   as_of_days >= CensusYears * 365`): journals a census and updates the
   population belief in the first-class belief store.
+- **Migration mechanism**: for each active settlement with `Population > 0`
+  and `NeedSatisfaction < 1`, in founding order, finds the one-hop transport
+  neighbour with the most spare capacity (`Capacity - Population`) that is not
+  abandoned, has positive population, and has strictly higher
+  `NeedSatisfaction`; moves `min(floor(population * MigrationRate * (1 -
+  NeedSatisfaction)), floor(spare))` people when at least 1, reconciles both
+  patches, and journals a `migration` event with cause `LastScarcity` and
+  `Recorded = src.Literate || dst.Literate`. Then, for each settlement existing
+  at the start of the step, in founding order, a satisfied settlement
+  (`NeedSatisfaction >= 1`, active, positive population) with
+  `Population >= SatellitePressure * effectiveCapacity` (effective capacity > 0)
+  and `SatelliteRadiusKm > 0` founds at most one satellite on the nearest
+  unoccupied suitable cell (`LandFraction > 0`, `Capacity >= MinimumCapacity`,
+  `Capacity > 0`, not any settlement's cell, within `SatelliteRadiusKm` of the
+  parent cell centre; ties lowest cell index): `satPop = max(1,
+  floor(cell.Capacity * 0.02))` leaves the parent (skipped when parent
+  `Population <= satPop`), creates the next `settlement-%04d` with founding
+  resources, `Game`/`Forest`/`Capacity` from the cell, `NeedSatisfaction = 1`,
+  `Founded = target`, a founding population belief (confidence 0.9), and a
+  `settlement_founded` event with `detail.source = "satellite"` and
+  `detail.parent`; literacy uses the founding stream keyed by the new index and
+  `stepIndex+1`. The transport graph is rebuilt when any satellite is founded.
+  Details are in `docs/migration-contract.md`.
 - **Settlement-fate mechanism**: for active settlements whose population fell
   below 1 person: empties and abandons them, deletes any patch, and journals
   the abandonment with the same step's famine as cause when there was one.
@@ -258,7 +286,7 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `1 - FamineFearGrowthPenalty * confidence`. The contract is
   `docs/information-contract.md`.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 10`, and `simulation_version: "0.11.0-alpha"`, specified in
+  `format_version: 11`, and `simulation_version: "0.12.0-alpha"`, specified in
   `docs/artifact.md`. It records the mechanism schedule, config, substrate
   (including hydrology and ecology fields), entities, relations, beliefs (with
   their accounts), tellings, records, and per-snapshot beliefs, and rejects an
@@ -293,9 +321,10 @@ Settled:
 | Ecology and carrying capacity | Each cell's biome is classified deterministically from temperature, precipitation, elevation, and land fraction; flora (vegetation productivity) and fauna (wild animal resource density) are distinct 0..1 factors derived from the biome, freshwater, temperature, and precipitation, or read from optional `flora`/`fauna` attributes; capacity is `CarryingCapacityPerKm2 * HabitableAreaKm2 * (0.7*Flora + 0.3*Fauna)`, never negative and increasing in both flora and fauna. Details in `docs/ecology-contract.md`. |
 | Missing inputs | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora and fauna attributes are used when present; otherwise biome/climate derivation is used. A bare world with neither still runs and has positive capacity on habitable land. Species-level dynamics and cultivation are not modelled yet. |
 | Dynamic game and forest | Each settlement carries `Game` and `Forest`, 0..1, founded at the cell's `Fauna`/`Flora`. The `ecology` mechanism (phase 5, before `subsistence`) regenerates each toward the cell carrying density (`GameRegeneration`/`ForestRegeneration`) and harvests by `pressure * GameHarvestAtCapacity`/`ForestHarvestAtCapacity`, where `pressure = clamp01(population / max(1, capacity))`. `overhunting`/`deforestation` fire only on a transition below `carry * DepletionThreshold`. Game adds wild food (`GameYieldPerCapita`), forest sets the fuel supply factor, and both set the effective-capacity ratio for growth (`ecology-dynamics-contract.md`). |
+| Migration and satellites | The `migration` mechanism (phase 25, after `census` and before `settlement-fate`, stream 0) moves people from an active settlement with `NeedSatisfaction < 1` and positive population to the one-hop transport neighbour with the most spare capacity that is better satisfied, by `min(floor(pop * MigrationRate * (1 - NeedSatisfaction)), floor(spare))` people, reconciling patches. A satisfied settlement at or above `SatellitePressure * effectiveCapacity` founds at most one satellite per step on the nearest unoccupied cell with `LandFraction > 0` and `Capacity >= MinimumCapacity` within `SatelliteRadiusKm`: `satPop = max(1, floor(cell.Capacity * 0.02))` leaves the parent, and the new settlement gets the next ID, founding resources/belief, and an entity; the transport graph is rebuilt. Defaults: `MigrationRate` 0.05, `SatelliteRadiusKm` 1500, `SatellitePressure` 0.8. Details in `docs/migration-contract.md`. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 10, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities, relations, beliefs, tellings, records, events, settlements (with `resources`, `game`, `forest`, `need_satisfaction`, `scarcity`), snapshots (with beliefs), patches. |
+| Artifact | JSON object, magic `SIMU`, format version 11, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities, relations, beliefs, tellings, records, events, settlements (with `resources`, `game`, `forest`, `need_satisfaction`, `scarcity`, `last_scarcity_event`), snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
 
 Open questions:
@@ -320,9 +349,10 @@ Open questions:
 - What is the JSON/query schema for regions and map overlays for
   `planet-viewer`?
 - Dynamic game and forest stocks now live on each settlement (equivalent to
-  per-cell stocks while there is one settlement per cell). When several
-  settlements share a cell or resources move between settlements (migration,
-  trade, conflict), should the stocks move to the substrate cells or stay
+  per-cell stocks while there is one settlement per cell; satellites always
+  found on unoccupied cells and migration carries no stocks). When several
+  settlements share a cell or stocks move between settlements (trade,
+  conflict), should the stocks move to the substrate cells or stay
   per-settlement? When do weather shocks and cultivation enter?
 - Are separate preference weights per resource needed, or is the minimum
   satisfaction (`NeedSatisfaction`) enough for growth and mortality?
@@ -633,14 +663,58 @@ Done when:
   `docs/event-schema.md`, `docs/mechanism-contract.md`, README, `doc.go`, and
   this plan).
 
-### 12. Materialization and GM operations
+### 12. Migration and satellite founding (done, 0.12.0-alpha)
+
+Let people move between settlements and found satellites so the settlement
+network can grow from a step, not only from `New`.
+
+Done when:
+
+- `Settlement` carries `LastScarcity` (`last_scarcity_event`, omitted when
+  empty), set to the last `scarcity` event emitted for it in a step, and
+  `effectiveCapacity(s)` is shared by `stepSubsistence` and satellite founding.
+- `PhaseMigration` (`25`, string `migration`) and the `migration` mechanism
+  (stream 0, registered after `census` and before `settlement-fate`) move
+  people from a scarce settlement to a better-satisfied one-hop neighbour with
+  spare capacity, choosing the most spare capacity (ties lower index), by
+  `floor(population * MigrationRate * (1 - NeedSatisfaction))` capped by spare,
+  and emit `migration` with the documented before/after fields, cause
+  `LastScarcity`, reason, importance 0.4, `Recorded = src.Literate ||
+  dst.Literate`, and detail.
+- A satisfied settlement with positive population at or above
+  `SatellitePressure * effectiveCapacity` founds at most one satellite per step
+  on the nearest unoccupied cell with `LandFraction > 0` and
+  `Capacity >= MinimumCapacity` within `SatelliteRadiusKm`: the parent loses
+  `max(1, floor(cell.Capacity * 0.02))`, the new `settlement-%04d` gets
+  founding resources, `Game`/`Forest`/`Capacity` from the cell,
+  `NeedSatisfaction = 1`, `Founded = target`, an entity, a founding population
+  belief, and a `settlement_founded` event with `detail.source = "satellite"`
+  and `detail.parent`; the transport graph is rebuilt when a satellite is
+  founded.
+- `Config` adds and validates `MigrationRate` (0.05), `SatelliteRadiusKm`
+  (1500), and `SatellitePressure` (0.8), with `simulation run` flags
+  `-migration-rate`, `-satellite-radius-km`, and `-satellite-pressure`.
+- Artifact format version 11 and module version `0.12.0-alpha`;
+  `last_scarcity_event` round-trips, snapshots carry the growing settlement
+  list, and `Read`/`Branch`/`Write` preserve the new settlement, entity,
+  belief, and travel graph.
+- `migration_test.go` proves migration amounts, conservation, selection,
+  event fields/cause/recorded, no movement when satisfied, satellite founding
+  and all guards, exact satellite fields/entity/belief/event, travel graph
+  rebuild, determinism, byte-identical round trip, and sequential IDs.
+- Documentation: `docs/migration-contract.md` (plus updates to `docs/artifact.md`,
+  `docs/event-schema.md`, `docs/mechanism-contract.md`,
+  `docs/needs-contract.md`, `docs/ecology-dynamics-contract.md`,
+  `docs/information-contract.md`, README, `doc.go`, and this plan).
+
+### 13. Materialization and GM operations
 
 Multiple levels (settlement, locality, scene), event-refinement budgets, the
 repair ladder, and branch/rewind operations with the bill shown before applying.
 Done when the same history can be queried at coarse and fine levels without
 contradictions, and every revision is journaled with a cause.
 
-### 13. Full-scale runs and calibration
+### 14. Full-scale runs and calibration
 
 Run on the 25 km default world over a long history, measure runtime, artifact
 size, and memory, and calibrate mechanisms against the research notes'
@@ -656,5 +730,6 @@ calibration checks and stays within the stated storage budget.
   `docs/entity-contract.md`, `docs/level-contract.md`, `docs/event-schema.md`,
   `docs/query-contract.md`, `docs/artifact.md`, `docs/rivers-contract.md`,
   `docs/lakes-contract.md`, `docs/ecology-contract.md`,
-  `docs/ecology-dynamics-contract.md`, `docs/needs-contract.md`) in step with
+  `docs/ecology-dynamics-contract.md`, `docs/needs-contract.md`,
+  `docs/migration-contract.md`) in step with
   the code.

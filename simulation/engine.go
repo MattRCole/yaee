@@ -111,6 +111,8 @@ type Settlement struct {
 	LastPoorHarvest EventID `json:"last_poor_harvest_event,omitempty"`
 	// LastFamine is the most recent famine event affecting it.
 	LastFamine EventID `json:"last_famine_event,omitempty"`
+	// LastScarcity is the most recent scarcity event affecting it.
+	LastScarcity EventID `json:"last_scarcity_event,omitempty"`
 }
 
 // clone returns a deep copy of s: its resource stocks and scarcity list do not
@@ -399,6 +401,28 @@ type resourceStep struct {
 	deaths       float64
 }
 
+// effectiveCapacity returns the carrying capacity implied by the settlement's
+// dynamic game and forest stocks relative to its cell's carrying densities:
+// s.Capacity * ratio, where
+//
+//	ratio = clamp01((FloraCapacityWeight*clamp01(s.Forest) +
+//	                  FaunaCapacityWeight*clamp01(s.Game)) /
+//	                 (FloraCapacityWeight*clamp01(cell.Flora) +
+//	                  FaunaCapacityWeight*clamp01(cell.Fauna)))
+//
+// and ratio is 1 when the denominator is 0. It never changes s.Capacity.
+func (e *Engine) effectiveCapacity(s *Settlement) float64 {
+	cell := e.sub.Cells[s.Cell]
+	carryForest := clamp01(cell.Flora)
+	carryGame := clamp01(cell.Fauna)
+	denom := FloraCapacityWeight*carryForest + FaunaCapacityWeight*carryGame
+	ratio := 1.0
+	if denom > 0 {
+		ratio = clamp01((FloraCapacityWeight*clamp01(s.Forest) + FaunaCapacityWeight*clamp01(s.Game)) / denom)
+	}
+	return s.Capacity * ratio
+}
+
 // stepSubsistence runs one subsistence year for one settlement: harvest,
 // resource stocks (food, water, fuel), famine, scarcity, growth, and patch
 // reconciliation. Census and abandonment are later mechanisms.
@@ -583,7 +607,7 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 		if rs.kind == ResourceFood {
 			cause = famineID
 		}
-		e.emit(Event{
+		s.LastScarcity = e.emit(Event{
 			Time:     target,
 			Type:     EventScarcity,
 			Subjects: []string{s.ID},
@@ -620,14 +644,7 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 	// game and forest stocks, scaled by the least resource satisfaction of
 	// the step and slowed by a famine_nearby belief. The substrate's base
 	// capacity is never overwritten.
-	carryForest := clamp01(cell.Flora)
-	carryGame := clamp01(cell.Fauna)
-	denom := FloraCapacityWeight*carryForest + FaunaCapacityWeight*carryGame
-	ratio := 1.0
-	if denom > 0 {
-		ratio = clamp01((FloraCapacityWeight*clamp01(s.Forest) + FaunaCapacityWeight*clamp01(s.Game)) / denom)
-	}
-	effectiveCapacity := s.Capacity * ratio
+	effectiveCapacity := e.effectiveCapacity(s)
 	if s.Population > 0 && effectiveCapacity > 0 {
 		growth := cfg.GrowthRatePerYear * s.Population * (1 - s.Population/effectiveCapacity)
 		if growth < 0 {
