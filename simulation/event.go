@@ -30,6 +30,8 @@ const (
 	EventRelationAdded       EventType = "relation_added"
 	EventRelationEnded       EventType = "relation_ended"
 	EventBeliefSet           EventType = "belief_set"
+	EventTellingSent         EventType = "telling_sent"
+	EventTellingArrived      EventType = "telling_arrived"
 )
 
 // Evidence labels how a statement or event was established.

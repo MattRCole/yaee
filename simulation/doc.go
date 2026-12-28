@@ -23,6 +23,11 @@
 // authorities, and authority can be queried at any past time; see
 // docs/entity-contract.md.
 //
+// Beliefs are first-class state (Beliefs, Belief, QueryBeliefs, SetBelief).
+// News of a famine travels over a derived overland transport graph as Tellings
+// (TravelEdges, Tellings, QueryTellings), arrives no earlier than its travel
+// time, and updates a receiver's beliefs; see docs/information-contract.md.
+//
 // Start from DefaultConfig and a world produced by yaee:
 //
 //	cfg := simulation.DefaultConfig()

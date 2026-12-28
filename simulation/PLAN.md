@@ -11,20 +11,23 @@ background, not a specification.
 
 ## Status
 
-Version `0.4.0-alpha`. These milestones are done:
+Version `0.5.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
    (0.2.0-alpha).
 3. Entity and relation lifecycle and as-of queries (0.3.0-alpha).
 4. First-class beliefs with snapshot history (0.4.0-alpha).
+5. Information transport and tellings (0.5.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
 relation invariants, relation lifecycle and as-of queries, first-class beliefs
-and snapshot history, deterministic runs, journal invariants, causal chains,
-the three query views, artifact round trips and errors, branch isolation,
-overrides, and materialization conservation and the surprise budget.
+and snapshot history, transport graph construction, telling travel time,
+delivery, relay decay and hop limits, belief-driven decisions, deterministic
+runs, journal invariants, causal chains, the three query views, artifact round
+trips and errors, branch isolation, overrides, and materialization conservation
+and the surprise budget.
 
 The old 0.1.0-alpha output ordering changed: events now run in mechanism phase
 order (all settlements' subsistence events, then all censuses, then all
@@ -33,9 +36,10 @@ snapshots for a given world, config, and seed are unchanged; event IDs and
 order differ. The version and artifact format version were bumped for this
 change.
 
-Next work is the vertical slices below, starting with freshwater and land-use in
-the substrate, then flora, fauna, and carrying capacity. The mechanism registry
-and entity store are now in place for every later social mechanism to plug into.
+Next work is the vertical slices below: freshwater and land-use in the
+substrate, then flora, fauna, and carrying capacity, then richer records and
+tellings. The mechanism registry, entity store, belief store, and transport
+graph are now in place for every later social mechanism to plug into.
 
 ## Representing a simulation: records and projections
 
@@ -171,11 +175,25 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   as-of belief queries read snapshots. Mechanisms update beliefs internally;
   `SetBelief` is the journaled GM command and returns `ErrInvalidBelief` or
   `ErrNotFound` for bad input.
+- **Transport and tellings** (`transport.go`): the overland graph joins each
+  settlement to its `TravelNeighbors` nearest others by great-circle distance
+  with `TravelDays = max(1, ceil(distance / TravelSpeedKmPerDay))`. A `Telling`
+  is one hop with origin event, sender, receiver, proposition/label/numeric,
+  confidence, channel, hops, sent/arrival days, delivery state, and event IDs.
+  The `information` mechanism (phase 15) delivers tellings due at the step
+  boundary (journaling `telling_arrived`, updating the receiver's belief with
+  source `telling`), relays them with confidence multiplied by `TellingDecay`
+  up to `TellingMaxHops`, and sends news of each famine in the current step to
+  the origin's neighbours. The `subsistence` mechanism reads a settlement's
+  `famine_nearby` belief to scale growth by
+  `1 - FamineFearGrowthPenalty * confidence`. The contract is
+  `docs/information-contract.md`.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 3`, and `simulation_version: "0.4.0-alpha"`, specified in
+  `format_version: 4`, and `simulation_version: "0.5.0-alpha"`, specified in
   `docs/artifact.md`. It records the mechanism schedule, entities, relations,
-  beliefs, and per-snapshot beliefs, and rejects an artifact whose mechanisms
-  differ from the running build (`ErrMechanismMismatch`).
+  beliefs, tellings, and per-snapshot beliefs, and rejects an artifact whose
+  mechanisms differ from the running build (`ErrMechanismMismatch`). The
+  transport graph is derived from settlement positions and rebuilt on read.
 
 ## Decisions
 
@@ -193,11 +211,14 @@ Settled:
 | Entities and membership | Entities are independent of substrate cells; membership, allegiance, authority, and territory are typed, time-scoped relations. Polities may be non-territorial, nested, or overlapping. |
 | Relation history | Relations hold on `[from_days, to_days)`; ended relations are kept, and as-of membership/authority is derived from intervals rather than from entity snapshots. |
 | Beliefs | Beliefs are first-class state keyed by `(holder, proposition)`, never fields on a settlement. Each snapshot carries the beliefs in force at its time. Sources name how the belief arose; beliefs are always labelled `uncertain` in fact queries and never promoted to truth. Mechanisms update beliefs internally; `SetBelief` is the journaled GM command. |
+| Transport graph | Slice 1 derives an undirected k-nearest-neighbour graph from settlement positions (k = `TravelNeighbors`, default 3) with great-circle distances and `TravelDays = max(1, ceil(distance / TravelSpeedKmPerDay))`, stored as directed edges. It is derived state, rebuilt on read and copied on branch. Later channels add edges or shorten travel times without changing tellings. |
+| Tellings | A telling is one hop of a claim between settlements with origin event, confidence, channel, hop count, sent/arrival days, and delivery state. Delivery happens at the first step boundary at or after `Arrives`. Confidence multiplies by `TellingDecay` per relay hop and stops at `TellingMaxHops` or confidence below 0.1. Arrival updates the receiver's belief with source `telling` unless a stronger or equal belief is already held; only an accepted telling is relayed. |
+| Belief-driven decisions | Mechanisms may read beliefs as well as truth. In slice 1, subsistence growth is scaled by `1 - FamineFearGrowthPenalty * confidence` when a settlement believes `famine_nearby` = `famine`. Reading a belief never creates a truth event. |
 | Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. |
 | Missing inputs in slice 1 | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora, fauna, and freshwater features are not modelled yet. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 3, embedding the mechanism schedule, config, substrate, branch, time, entities, relations, beliefs, events, settlements, snapshots (with beliefs), patches. |
+| Artifact | JSON object, magic `SIMU`, format version 4, embedding the mechanism schedule, config, substrate, branch, time, entities, relations, beliefs, tellings, events, settlements, snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
 
 Open questions:
@@ -323,7 +344,33 @@ Done when:
   corrupt beliefs are rejected with `ErrCorrupt`.
 - The command has `beliefs` and `set-belief`.
 
-### 5. Freshwater and land-use substrate
+### 5. Information transport and tellings (done, 0.5.0-alpha)
+
+Give beliefs an in-world cause: news of a famine travels over a graph, arrives
+after a travel time, updates a belief, and changes a decision.
+
+Done when:
+
+- An overland transport graph is built deterministically from settlement
+  positions with k nearest neighbours and great-circle travel times; it is
+  rebuilt on read and copied on branch; `TravelNeighbors` 0 disables it.
+- A telling is first-class state with origin, endpoints, proposition, label,
+  numeric, confidence, channel, hops, sent/arrival days, delivery flag, and
+  event IDs; it survives artifact round trips while in transit.
+- A famine sends `famine_nearby` tellings to neighbours at confidence 0.8;
+  delivery happens only at or after `Arrives` (first step boundary), journals
+  `telling_arrived`, and updates the receiver's belief with source `telling`
+  and the arrival event as provenance.
+- Relay multiplies confidence by `TellingDecay`, stops at `TellingMaxHops`,
+  and never relays a telling the receiver did not accept.
+- A settlement's `famine_nearby` belief reduces its growth by
+  `FamineFearGrowthPenalty * confidence`, reading the belief not the truth:
+  setting the belief with no famine changes the population, and a penalty of 0
+  does not.
+- `travel` and `tellings` commands and `TravelEdges`/`Tellings`/`QueryTellings`
+  read it; the artifact format validator rejects bad tellings.
+
+### 6. Freshwater and land-use substrate
 
 Add water features to the substrate: rivers and lakes from erosion's
 `drainage_area`/`receiver` attributes when present, groundwater proxies, and
@@ -332,29 +379,30 @@ agriculture should depend on it. Done when the substrate exposes per-cell
 freshwater and the siting test shows settlements prefer it and the result is
 deterministic.
 
-### 6. Flora, fauna, and carrying capacity
+### 7. Flora, fauna, and carrying capacity
 
 Add biome/plant/animal resources as substrate or coarse state, with
 carrying capacity driven by them rather than the slice-1 heuristic. Done when a
 world with the same seed has different capacities from climate/biome changes,
 and the fallback remains available for worlds without those attributes.
 
-### 7. Information, records, and multi-settlement interaction
+### 8. Records and richer tellings
 
-Trade and news on a graph, records and tellings produced by mechanisms, and a
-belief that is updated by arrivals rather than directly by truth. Entities and
-relations are the actors. Done when information cannot arrive before its travel
-time, a belief can diverge from truth and change a decision, and a query
-reports the channel and evidence.
+Build on the telling model: more kinds of news (trade, migration, religion,
+war), content drift in labels and numbers, GM-authored tellings, telling
+channels tied to terrain, roads, and technology, and first-class durable
+records (medium, author, copies, survival) beyond the `Recorded` flag. Done when
+a claim can drift as it travels, a record can be stale or forged, and a query
+shows the channel, evidence, and record provenance.
 
-### 8. Materialization and GM operations
+### 9. Materialization and GM operations
 
 Multiple levels (settlement, locality, scene), event-refinement budgets, the
 repair ladder, and branch/rewind operations with the bill shown before applying.
 Done when the same history can be queried at coarse and fine levels without
 contradictions, and every revision is journaled with a cause.
 
-### 9. Full-scale runs and calibration
+### 10. Full-scale runs and calibration
 
 Run on the 25 km default world over a long history, measure runtime, artifact
 size, and memory, and calibrate mechanisms against the research notes'

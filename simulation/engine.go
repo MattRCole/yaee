@@ -184,6 +184,9 @@ type Engine struct {
 	entities       []Entity
 	relations      []Relation
 	beliefs        []Belief
+	travel         []TravelEdge
+	tellings       []Telling
+	nextTelling    int
 }
 
 // Config returns the configuration of the engine.
@@ -299,6 +302,7 @@ func New(w *yaee.World, cfg Config) (*Engine, error) {
 			},
 		})
 	}
+	e.travel = buildTravelGraph(e.settlements, sub.RadiusKm, cfg)
 	e.snapshots = append(e.snapshots, e.snapshot())
 	return e, nil
 }
@@ -431,6 +435,11 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 		}
 		foodYears := s.Food / (s.Population * cfg.ConsumptionPerCapita)
 		growth *= clamp01(foodYears)
+		// A settlement that believes a famine is happening elsewhere grows more
+		// cautiously. This reads the belief, not the truth.
+		if b, ok := e.Belief(s.ID, PropositionFamineNearby); ok && b.Label == "famine" && cfg.FamineFearGrowthPenalty > 0 {
+			growth *= 1 - cfg.FamineFearGrowthPenalty*clamp01(b.Confidence)
+		}
 		s.Population += growth
 		if s.Population > s.Capacity {
 			s.Population = s.Capacity

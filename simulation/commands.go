@@ -194,6 +194,9 @@ func (e *Engine) Branch(name string) (*Engine, error) {
 		entities:       make([]Entity, len(e.entities)),
 		relations:      make([]Relation, len(e.relations)),
 		beliefs:        make([]Belief, len(e.beliefs)),
+		travel:         append([]TravelEdge(nil), e.travel...),
+		tellings:       make([]Telling, len(e.tellings)),
+		nextTelling:    e.nextTelling,
 	}
 	for i, snap := range e.snapshots {
 		b.snapshots[i] = snap.clone()
@@ -209,6 +212,9 @@ func (e *Engine) Branch(name string) (*Engine, error) {
 	}
 	for i, bel := range e.beliefs {
 		b.beliefs[i] = bel.clone()
+	}
+	for i, tl := range e.tellings {
+		b.tellings[i] = tl.clone()
 	}
 	b.emit(Event{
 		Time:       b.now,

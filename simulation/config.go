@@ -84,28 +84,56 @@ type Config struct {
 	// HeightAttribute names the per-sample float64 attribute read as
 	// elevation. Empty tries "eroded_elevation" and then "elevation".
 	HeightAttribute string `json:"height_attribute,omitempty"`
+
+	// TravelSpeedKmPerDay is the overland speed of a telling, in km per day.
+	// It must be greater than 0. Default 30.
+	TravelSpeedKmPerDay float64 `json:"travel_speed_km_per_day"`
+
+	// TravelNeighbors is the number of nearest settlements each settlement is
+	// connected to in the transport graph. 0 makes a graph with no edges and
+	// so no tellings. Default 3.
+	TravelNeighbors int `json:"travel_neighbors"`
+
+	// TellingMaxHops is the maximum number of graph edges a telling may
+	// travel. A telling that has arrived after this many hops is not relayed.
+	// Default 2.
+	TellingMaxHops int `json:"telling_max_hops"`
+
+	// TellingDecay multiplies a telling's confidence at each relay hop. It
+	// must be greater than 0 and at most 1. Default 0.85.
+	TellingDecay float64 `json:"telling_decay"`
+
+	// FamineFearGrowthPenalty is the share of logistic growth removed at full
+	// confidence when a settlement believes a famine is happening elsewhere
+	// ("famine_nearby"). 0 removes nothing. Default 0.5.
+	FamineFearGrowthPenalty float64 `json:"famine_fear_growth_penalty"`
 }
 
 // DefaultConfig returns the Earth-like configuration for a default 25 km yaee
 // world.
 func DefaultConfig() Config {
 	return Config{
-		Seed:                   1,
-		StepDays:               DaysPerYear,
-		CellDegrees:            5,
-		CarryingCapacityPerKm2: 2,
-		MinimumCapacity:        5000,
-		GrowthRatePerYear:      0.02,
-		ConsumptionPerCapita:   1,
-		YieldPerCapita:         1.05,
-		HarvestMean:            1,
-		HarvestStdDev:          0.25,
-		PoorHarvestThreshold:   0.75,
-		StorageYears:           3,
-		LiteracyRate:           0.5,
-		CensusYears:            10,
-		MaxSettlements:         0,
-		SurpriseBudget:         0.05,
+		Seed:                    1,
+		StepDays:                DaysPerYear,
+		CellDegrees:             5,
+		CarryingCapacityPerKm2:  2,
+		MinimumCapacity:         5000,
+		GrowthRatePerYear:       0.02,
+		ConsumptionPerCapita:    1,
+		YieldPerCapita:          1.05,
+		HarvestMean:             1,
+		HarvestStdDev:           0.25,
+		PoorHarvestThreshold:    0.75,
+		StorageYears:            3,
+		LiteracyRate:            0.5,
+		CensusYears:             10,
+		MaxSettlements:          0,
+		SurpriseBudget:          0.05,
+		TravelSpeedKmPerDay:     30,
+		TravelNeighbors:         3,
+		TellingMaxHops:          2,
+		TellingDecay:            0.85,
+		FamineFearGrowthPenalty: 0.5,
 	}
 }
 
@@ -160,6 +188,21 @@ func (c Config) Validate() error {
 	}
 	if c.SurpriseBudget < 0 || c.SurpriseBudget > 1 {
 		problems = append(problems, "SurpriseBudget must be between 0 and 1")
+	}
+	if !(c.TravelSpeedKmPerDay > 0) {
+		problems = append(problems, "TravelSpeedKmPerDay must be greater than 0")
+	}
+	if c.TravelNeighbors < 0 {
+		problems = append(problems, "TravelNeighbors must not be negative")
+	}
+	if c.TellingMaxHops < 0 {
+		problems = append(problems, "TellingMaxHops must not be negative")
+	}
+	if !(c.TellingDecay > 0) || c.TellingDecay > 1 {
+		problems = append(problems, "TellingDecay must be greater than 0 and at most 1")
+	}
+	if c.FamineFearGrowthPenalty < 0 || c.FamineFearGrowthPenalty > 1 {
+		problems = append(problems, "FamineFearGrowthPenalty must be between 0 and 1")
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("%w: %s", ErrInvalidConfig, strings.Join(problems, "; "))

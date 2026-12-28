@@ -16,6 +16,8 @@ const (
 	// PhaseSubsistence is where production, consumption, food stocks,
 	// famine, and population growth run.
 	PhaseSubsistence Phase = 10
+	// PhaseInformation is where tellings are delivered and sent.
+	PhaseInformation Phase = 15
 	// PhaseSociety is where censuses, records, beliefs, and institutions
 	// run.
 	PhaseSociety Phase = 20
@@ -29,6 +31,8 @@ func (p Phase) String() string {
 	switch p {
 	case PhaseSubsistence:
 		return "subsistence"
+	case PhaseInformation:
+		return "information"
 	case PhaseSociety:
 		return "society"
 	case PhaseSettlement:
@@ -119,6 +123,7 @@ func mechanismInfos(ms []mechanism) []MechanismInfo {
 
 func init() {
 	registerMechanism(subsistenceMechanism{})
+	registerMechanism(informationMechanism{})
 	registerMechanism(censusMechanism{})
 	registerMechanism(settlementFateMechanism{})
 }
@@ -143,6 +148,113 @@ func (subsistenceMechanism) step(e *Engine, stepIndex uint64, target Time) {
 			continue
 		}
 		e.stepSubsistence(i, s, stepIndex, target)
+	}
+}
+
+// informationMechanism delivers due tellings, updates receivers' beliefs,
+// relays within TellingMaxHops, and sends news of famines that happened in the
+// current step over the transport graph.
+type informationMechanism struct{}
+
+func (informationMechanism) info() MechanismInfo {
+	return MechanismInfo{
+		Name:        "information",
+		Phase:       PhaseInformation,
+		Description: "Delivers arrived tellings, updates receivers' famine_nearby beliefs, relays within TellingMaxHops, and sends news of new famines over the transport graph.",
+	}
+}
+
+func (informationMechanism) step(e *Engine, stepIndex uint64, target Time) {
+	// Deliver tellings that have had time to arrive. Tellings appended during
+	// delivery are relays and have Arrives > target, so the bound is safe.
+	n := len(e.tellings)
+	for i := 0; i < n; i++ {
+		if e.tellings[i].Delivered || e.tellings[i].Arrives > target {
+			continue
+		}
+		e.deliverTelling(i, target)
+	}
+
+	// Send news of the famines that subsistence produced this step. A hop
+	// limit of 0 means no telling may travel at all.
+	if e.cfg.TellingMaxHops < 1 {
+		return
+	}
+	for _, ev := range e.events {
+		if ev.Type != EventFamine || ev.Time != target || len(ev.Subjects) == 0 {
+			continue
+		}
+		origin := ev.Subjects[0]
+		if _, ok := e.Settlement(origin); !ok {
+			continue
+		}
+		deaths, _ := fieldValue(ev.After, "deaths")
+		for _, neighbour := range e.neighborsOf(origin) {
+			e.sendTelling(origin, neighbour, ev.ID, ev.ID, "famine", deaths, tellingOriginConfidence, 1, target)
+		}
+	}
+}
+
+// deliverTelling delivers one due telling: it journals telling_arrived, updates
+// the receiver's belief if it is new or stronger, and relays it within
+// TellingMaxHops.
+func (e *Engine) deliverTelling(i int, target Time) {
+	t := e.tellings[i]
+	e.tellings[i].Delivered = true
+	recv, ok := e.Settlement(t.To)
+	recorded := ok && recv.Literate
+
+	existing, had := e.Belief(t.To, t.Proposition)
+	var before []Field
+	if had {
+		before = []Field{{Name: "confidence", Value: existing.Confidence}}
+	}
+	arrivedEvent := e.emit(Event{
+		Time:       target,
+		Type:       EventTellingArrived,
+		Subjects:   []string{t.To},
+		Before:     before,
+		After:      []Field{{Name: "confidence", Value: t.Confidence}},
+		Cause:      t.SentEvent,
+		Reason:     "a telling arrived from " + t.From,
+		Importance: tellingArrivedImportance,
+		Recorded:   recorded,
+		Evidence:   Derived,
+		Detail: map[string]string{
+			"telling":      t.ID,
+			"from":         t.From,
+			"to":           t.To,
+			"origin_event": string(t.Origin),
+			"proposition":  t.Proposition,
+			"label":        t.Label,
+			"confidence":   fmt.Sprintf("%.6f", t.Confidence),
+			"hops":         fmt.Sprintf("%d", t.Hops),
+			"channel":      t.Channel,
+			"sent_days":    fmt.Sprintf("%d", t.Sent),
+			"arrives_days": fmt.Sprintf("%d", t.Arrives),
+		},
+	})
+	e.tellings[i].ArrivedEvent = arrivedEvent
+
+	// A stronger or equally confident belief already held is not overwritten,
+	// and the telling is not relayed further.
+	if had && existing.Confidence >= t.Confidence {
+		return
+	}
+	e.setBelief(t.To, t.Proposition, t.Label, t.Numeric, t.Confidence, BeliefSourceTelling, target, []EventID{arrivedEvent})
+
+	if t.Hops >= e.cfg.TellingMaxHops {
+		return
+	}
+	nextConfidence := t.Confidence * e.cfg.TellingDecay
+	if nextConfidence < minRelayConfidence {
+		return
+	}
+	for _, neighbour := range e.neighborsOf(t.To) {
+		if neighbour == t.From {
+			continue
+		}
+		e.sendTelling(t.To, neighbour, t.Origin, arrivedEvent, t.Label, t.Numeric, nextConfidence, t.Hops+1, target)
 	}
 }
 

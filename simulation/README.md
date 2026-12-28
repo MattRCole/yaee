@@ -12,9 +12,10 @@ changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
 
 ## Status
 
-The module is at version `0.4.0-alpha`. It has the simulation kernel and the
+The module is at version `0.5.0-alpha`. It has the simulation kernel and the
 first subsistence slice, a mechanism scheduler, a plural entity and relation
-store with a relation lifecycle, and a first-class belief store:
+store with a relation lifecycle, a first-class belief store, and information
+transport with tellings:
 
 - a static `Substrate` read from a yaee world (coarse lat/lon cells with land
   fraction, elevation, temperature, precipitation, coastal distance,
@@ -36,6 +37,15 @@ store with a relation lifecycle, and a first-class belief store:
   confidence, source, as-of day, provenance), snapshotted at every time, with
   GM `SetBelief` and as-of `QueryBeliefs`; beliefs never live as fields on a
   settlement and are never promoted to truth;
+- an overland transport graph between settlements (each settlement joined to its
+  `TravelNeighbors` nearest settlements by great-circle distance, at
+  `TravelSpeedKmPerDay`) and first-class `Telling`s: news of a famine travels
+  along the graph, arrives no earlier than its travel time, updates the
+  receiver's `famine_nearby` belief at the first step boundary at or after
+  arrival, and relays with confidence decay up to `TellingMaxHops`;
+- a belief used in a decision: a settlement that believes a famine is happening
+  nearby grows more cautiously (`FamineFearGrowthPenalty`), reading the belief,
+  not the truth;
 - an append-only journal of `Event`s;
 - pure queries for truth, record, and belief, with gaps reported rather than
   hidden;
@@ -100,6 +110,8 @@ No query changes state: only `Advance`, `Override`, `Materialize`, `Branch`,
 | `Entity` | A thing with stable identity: settlement, person, people, polity, institution, or another kind. Not tied to territory. |
 | `Relation` | A typed, time-scoped edge between entities (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or another kind), with strength 0 to 1. |
 | `Belief` | One proposition held by one entity: holder, proposition, numeric/label value, confidence, source, as-of day, provenance. |
+| `TravelEdge` | One directed edge of the overland transport graph: endpoints, great-circle distance, travel days. |
+| `Telling` | One hop of news between settlements: origin event, sender, receiver, proposition/label/numeric, confidence, channel, hops, sent and arrival days, delivery state, event IDs. |
 | `MechanismInfo` | The name, phase, stream, and description of one registered mechanism. |
 | `Event` | One immutable journal entry: id, branch, sequence, time, type, subjects, before/after fields, cause, contributors, reason, importance, recorded flag, evidence, detail. |
 | `Snapshot` | The authoritative settlement state at one time, plus total population. |
@@ -120,6 +132,7 @@ No query changes state: only `Advance`, `Override`, `Materialize`, `Branch`,
 | `mechanisms.go` | `Phase`, `MechanismInfo`, the mechanism registry, `Mechanisms()`, and the built-in mechanisms |
 | `entity.go` | `Entity`, `Relation`, entity/relation queries, `AddEntity`, `AddRelation`, `EndRelation` |
 | `belief.go` | `Belief`, `BeliefQuery`, `Beliefs`, `Belief`, `QueryBeliefs`, `SetBelief` |
+| `transport.go` | `TravelEdge`, `Telling`, `TellingQuery`, `TravelEdges`, `Tellings`, `QueryTellings`, and the travel graph |
 | `engine.go` | `Engine`, `New`, `Settlement`, `Snapshot`, `Advance`, step, subsistence, update helpers |
 | `commands.go` | `Materialize`, `Override`, `Branch` |
 | `query.go` | `Query`, `QueryEvents`, `Explain` and their types |
@@ -128,6 +141,7 @@ No query changes state: only `Advance`, `Override`, `Materialize`, `Branch`,
 | `cmd/simulation` | The development command |
 | `docs/mechanism-contract.md` | Mechanism registration, phases, streams, and step order |
 | `docs/entity-contract.md` | Entities, typed relations, validity intervals, and as-of queries |
+| `docs/information-contract.md` | Transport graph, tellings, delivery, relay decay, arrival and belief rules |
 | `docs/level-contract.md` | How coarse and fine levels refine each other |
 | `docs/event-schema.md` | Event schema, event types, recording and belief rules |
 | `docs/query-contract.md` | Views, queries, facts, gaps, causal chains |
@@ -191,6 +205,11 @@ past := eng.QueryRelations(simulation.RelationQuery{
 held, ok := eng.Belief("settlement-0001", simulation.PropositionPopulation)
 allBeliefs := eng.QueryBeliefs(simulation.BeliefQuery{AsOf: 365})
 set, err := eng.SetBelief(polity.ID, "sacred_mountain", "dead_god", 0, 0.6)
+
+// Transport and tellings.
+edges := eng.TravelEdges()
+tellings := eng.Tellings()
+late := eng.QueryTellings(simulation.TellingQuery{To: "settlement-0001", ArrivedBy: 730})
 ```
 
 Saving and loading:
@@ -242,6 +261,11 @@ go run ./cmd/simulation beliefs -in ../tmp/sim.json -holder settlement-0001 -as-
 go run ./cmd/simulation set-belief -in ../tmp/sim.json -out ../tmp/sim-bel.json \
   -holder settlement-0001 -proposition sacred_mountain -label dead_god -confidence 0.6
 
+# Inspect the transport graph and tellings.
+go run ./cmd/simulation travel -in ../tmp/sim.json
+go run ./cmd/simulation tellings -in ../tmp/sim.json -proposition famine_nearby
+go run ./cmd/simulation log -in ../tmp/sim.json -type telling_arrived | head
+
 # Materialize a settlement, override it, or fork the history.
 go run ./cmd/simulation materialize -in ../tmp/sim.json -out ../tmp/sim-mat.json \
   -settlement settlement-0001
@@ -264,6 +288,11 @@ writes an artifact. Every other `Config` field keeps its `DefaultConfig` value.
 | `-cell-degrees` | float64 | 5 | side of one coarse substrate cell, degrees |
 | `-max-settlements` | int | 0 | cap on initial settlements; 0 means no cap |
 | `-literacy-rate` | float64 | 0.5 | share of literate settlements |
+| `-travel-speed` | float64 | 30 | overland telling speed, km/day |
+| `-travel-neighbors` | int | 3 | nearest settlements joined per settlement; 0 disables transport |
+| `-telling-max-hops` | int | 2 | maximum hops a telling may travel |
+| `-telling-decay` | float64 | 0.85 | confidence multiplier per relay hop |
+| `-famine-fear-penalty` | float64 | 0.5 | share of growth removed at full `famine_nearby` confidence |
 
 `query`
 
@@ -343,12 +372,27 @@ ended relation.
 `-label` (default empty), `-numeric` (float64, default 0), `-confidence`
 (float64, default 0.5). It writes `belief_set` and prints the belief.
 
+`travel` lists the directed overland transport graph as JSON (`From`, `To`,
+`DistanceKm`, `TravelDays`). Flags: `-in` (required), `-from` (only edges from
+this settlement), `-to` (only edges to this settlement).
+
+`tellings` lists tellings from an artifact as JSON.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `-in` | string | required | simulation artifact |
+| `-from` | string | all | sending settlement id |
+| `-to` | string | all | receiving settlement id |
+| `-proposition` | string | all | what the telling is about |
+| `-sent-by-days` | int64 | 0 | only tellings sent at or before this day; 0 means now |
+| `-arrived-by-days` | int64 | 0 | only tellings that arrived at or before this day |
+
 `explain`: `-in` (required), `-event` (required).
 `materialize`: `-in`, `-out`, `-settlement` (all required).
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.4.0-alpha`.
+`version` prints `0.5.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -369,9 +413,10 @@ as everywhere in this repository.
 The artifact records `simulation_version`, `format_version`, the mechanism
 schedule, the full `Config`, the embedded `Substrate` with its `Hash`, the
 `Branch` name, the `time_days`, the event sequence, every `Entity`,
-`Relation`, and `Belief`, every `Event`, every `Settlement`, every `Snapshot`
-(including the beliefs in force at its time), and every `Patch`. `Read`
-validates all of them. The exact layout is in `docs/artifact.md`.
+`Relation`, `Belief`, and `Telling`, every `Event`, every `Settlement`, every
+`Snapshot` (including the beliefs in force at its time), and every `Patch`.
+`Read` validates all of them and rebuilds the transport graph from the
+settlement positions. The exact layout is in `docs/artifact.md`.
 
 ## Development
 
@@ -387,6 +432,7 @@ no tectonic motion) and a famine-prone config so that a full run takes
 milliseconds. They cover config validation, substrate coverage and attributes,
 mechanism order and no-op invariance, entity/relation invariants, relation
 lifecycle and as-of queries, first-class beliefs and their snapshots,
-determinism, invariants, causal chains, query views and gaps, artifact round
-trips and errors, branch isolation, override journaling, and materialization
+transport graph and telling delivery, belief-driven decisions, determinism,
+invariants, causal chains, query views and gaps, artifact round trips and
+errors, branch isolation, override journaling, and materialization
 conservation and surprise budgets.

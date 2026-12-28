@@ -120,6 +120,8 @@ Written when a settlement's food stock goes below zero in a step.
     `wandering_spirits`) chosen by
     `newStream(Seed, 4, settlementIndex, stepIndex).IntN(5)` with confidence
     0.4; source `myth`.
+  
+  In the same step, the `information` mechanism also sends `famine_nearby` tellings from the famine settlement to its transport neighbours (see [information-contract.md](information-contract.md)).
 
 ### `settlement_abandoned`
 
@@ -261,9 +263,34 @@ Written by `SetBelief`.
 - `evidence`: `observed`.
 - `detail`: `holder`, `proposition`, `label`.
 
+### `telling_sent`
+
+Written by the `information` mechanism for each hop of a telling (the first hop of famine news, or a relay). The details are in [information-contract.md](information-contract.md).
+
+- `subjects`: `[from settlement ID, to settlement ID]`.
+- `after`: `confidence`, `arrives_days`.
+- `cause`: the famine event for a first hop, or the previous `telling_arrived` event for a relay.
+- `reason`: `news was sent to a neighbouring settlement`.
+- `importance`: 0.2; `recorded`: false; `evidence`: `derived`.
+- `detail`: `telling`, `from`, `to`, `channel` (`overland`), `distance_km`, `travel_days`, `hops`, `proposition`, `label`.
+
+### `telling_arrived`
+
+Written by the `information` mechanism when a telling is delivered at a step boundary at or after its `arrives_days`.
+
+- `subjects`: `[receiving settlement ID]`.
+- `before`: `confidence` of the receiver's old belief, omitted when there was none.
+- `after`: `confidence` carried by the telling.
+- `cause`: the telling's `sent_event` ID.
+- `reason`: `a telling arrived from <from settlement ID>`.
+- `importance`: 0.25; `recorded`: `receiver.Literate`; `evidence`: `derived`.
+- `detail`: `telling`, `from`, `to`, `origin_event`, `proposition`, `label`, `confidence` (six decimals), `hops`, `channel`, `sent_days`, `arrives_days`.
+
+Side effect: if the receiver does not already hold a belief of that proposition with equal or greater confidence, the belief is set to the telling's proposition, label, numeric value, and confidence, with source `telling`, `as_of_days` equal to the delivery step's target time, and provenance `[arrival event ID]`. Only an accepted telling is relayed.
+
 ## 3. Order of events
 
-Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `subsistence` events for every settlement, then all `census` events, then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order. In version 0.1.0-alpha the three were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed.
+Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `subsistence` events for every settlement, then all `information` events (deliveries first, then new famine news), then all `census` events, then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism.
 
 ## 4. Recording rules
 
@@ -273,7 +300,8 @@ Events are emitted in the order the mechanisms run in a step, which is phase ord
   settlements record nothing.
 - GM commands (`patch_materialized`, `estimate_revised`, `override_applied`)
   set `Recorded = true`; `branch_created`, `entity_added`, `relation_added`,
-  `relation_ended`, and `belief_set` set `Recorded = false`.
+  `relation_ended`, `belief_set`, and `telling_sent` set `Recorded = false`.
+  `telling_arrived` is recorded iff the receiving settlement is literate.
 - The record view (`View == Record`) is exactly the projection over events whose
   `Recorded` is true.
 

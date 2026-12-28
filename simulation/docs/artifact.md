@@ -20,11 +20,11 @@ Constants:
 | Name | Value |
 |---|---|
 | `ArtifactMagic` | `SIMU` |
-| `ArtifactFormatVersion` | `3` |
-| `Version` (`simulation_version`) | `0.4.0-alpha` |
+| `ArtifactFormatVersion` | `4` |
+| `Version` (`simulation_version`) | `0.5.0-alpha` |
 
 A reader **must** reject a file whose `magic` is not `SIMU` and a file whose
-`format_version` is not `3`. A reader should ignore unknown members if a
+`format_version` is not `4`. A reader should ignore unknown members if a
 newer writer adds them, but must not assume the meaning of a member absent
 from this document.
 
@@ -33,8 +33,8 @@ from this document.
 | JSON member | Type | Meaning |
 |---|---|---|
 | `magic` | string | Must be `SIMU` |
-| `format_version` | integer | Must be 3 |
-| `simulation_version` | string | Version of the simulation module that wrote it, `0.4.0-alpha` today |
+| `format_version` | integer | Must be 4 |
+| `simulation_version` | string | Version of the simulation module that wrote it, `0.5.0-alpha` today |
 | `mechanisms` | array | The mechanisms in run order (section 3) |
 | `config` | object | The full `Config` (section 4) |
 | `substrate` | object | The static `Substrate` (section 5), including the cell table |
@@ -45,13 +45,15 @@ from this document.
 | `next_entity` | integer | Next generated entity counter |
 | `next_relation` | integer | Next generated relation counter |
 | `next_belief` | integer | Next generated belief counter |
+| `next_telling` | integer | Next generated telling counter |
 | `entities` | array | Entities in creation order (section 6) |
 | `relations` | array | Relations in creation order (section 7) |
 | `beliefs` | array | Current first-class beliefs in creation order (section 8) |
-| `events` | array | Every `Event` in the branch's journal, in sequence order (section 9) |
-| `settlements` | array | Current `Settlement` state (section 10) |
-| `snapshots` | array | `Snapshot` state at time 0 and after every step (section 11) |
-| `patches` | object | Map from settlement ID to `Patch` (section 12); `{}` when none |
+| `tellings` | array | Tellings, delivered or in transit, in creation order (section 9) |
+| `events` | array | Every `Event` in the branch's journal, in sequence order (section 10) |
+| `settlements` | array | Current `Settlement` state (section 11) |
+| `snapshots` | array | `Snapshot` state at time 0 and after every step (section 12) |
+| `patches` | object | Map from settlement ID to `Patch` (section 13); `{}` when none |
 
 The artifact does not embed the yaee datafile. It embeds the derived substrate
 and its SHA-256 `hash`, so it can be queried and advanced on its own.
@@ -97,6 +99,11 @@ JSON names, in order:
 | `max_settlements` | integer | 0 | cap on initial settlements; 0 means no cap |
 | `surprise_budget` | number | 0.05 | largest share of capacity one materialization may revise |
 | `height_attribute` | string | omitted | height attribute override; omitted when empty |
+| `travel_speed_km_per_day` | number | 30 | overland speed of tellings, km/day |
+| `travel_neighbors` | integer | 3 | nearest settlements joined per settlement; 0 disables transport |
+| `telling_max_hops` | integer | 2 | maximum hops a telling may travel |
+| `telling_decay` | number | 0.85 | confidence multiplier per relay hop |
+| `famine_fear_growth_penalty` | number | 0.5 | share of growth removed at full `famine_nearby` confidence |
 
 ## 5. `substrate`
 
@@ -172,7 +179,28 @@ An array of first-class `Belief` objects in creation order. Each has:
 
 One holder has at most one belief per proposition. Snapshots carry the beliefs in force at their time, so as-of belief queries read the snapshot rather than the current `beliefs` array.
 
-## 9. `events`
+## 9. `tellings`
+
+An array of `Telling` objects in creation order (see [information-contract.md](information-contract.md)). Each has:
+
+| JSON member | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | string | always | Unique ID, `telling-%04d` |
+| `origin_event` | string | omitted when empty | Event that started the telling |
+| `from`, `to` | string | always | Sending and receiving settlement IDs |
+| `proposition` | string | always | What is asserted, `famine_nearby` in slice 1 |
+| `label` | string | omitted when empty | `famine` in slice 1 |
+| `numeric` | number | omitted when 0 | Origin famine deaths in slice 1 |
+| `confidence` | number | always | Confidence of this hop, 0 to 1 |
+| `channel` | string | always | `overland` |
+| `hops` | integer | always | Edges traversed, at least 1 |
+| `sent_days`, `arrives_days` | integer | always | Day sent and earliest arrival day |
+| `delivered` | bool | always | Whether the receiver has processed it |
+| `sent_event`, `arrived_event` | string | omitted when empty | Journal event IDs for this hop |
+
+The transport graph itself is not stored; `Read` rebuilds it from the settlement positions and the config.
+
+## 10. `events`
 
 Each event is an array entry with these members in order (omitted when empty:
 `subjects`, `before`, `after`, `cause`, `contributors`, `reason`, `detail`):
@@ -188,7 +216,7 @@ Each `Field` is `{"name": string, "value": number}`.
 The event types, their `before`/`after` fields, and their recording and
 belief rules are specified in [event-schema.md](event-schema.md).
 
-## 10. `settlements`
+## 11. `settlements`
 
 Each entry has these members in order:
 
@@ -209,7 +237,7 @@ Each entry has these members in order:
 
 Beliefs about a settlement are not fields here: they live in the belief store (section 8) and in each snapshot's `beliefs`.
 
-## 11. `snapshots`
+## 12. `snapshots`
 
 Each entry: `time_days` (integer), `sequence` (integer), `settlements` (array
 of `Settlement`), `beliefs` (array of `Belief`), `total_population` (number).
@@ -217,7 +245,7 @@ of `Settlement`), `beliefs` (array of `Belief`), `total_population` (number).
 The first snapshot is at time 0; one is appended after each step. The last
 snapshot's `time_days` **must** equal the top-level `time_days`.
 
-## 12. `patches`
+## 13. `patches`
 
 An object keyed by settlement ID. Each `Patch` has `settlement` (string),
 `created_at_days` (integer), and `households` (array of `Household`).
@@ -225,14 +253,14 @@ An object keyed by settlement ID. Each `Patch` has `settlement` (string),
 Each `Household` has `id` (integer, 1-based within the patch), `members`
 (integer), and `workers` (integer).
 
-## 13. Validation on read
+## 14. Validation on read
 
 `Read` checks, in this order:
 
 1. The bytes decode as one JSON value and have no trailing non-whitespace data;
    otherwise the error wraps `ErrCorrupt`.
 2. `magic == "SIMU"`; otherwise `ErrNotArtifact`.
-3. `format_version == 3`; otherwise `ErrUnsupportedVersion`.
+3. `format_version == 4`; otherwise `ErrUnsupportedVersion`.
 4. `mechanisms` equals this build's registered mechanisms in count, name,
    phase, and stream; otherwise `ErrMechanismMismatch`.
 5. `Config.Validate()` passes; otherwise `ErrCorrupt`.
@@ -253,11 +281,15 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
     entity in the artifact, a non-empty `proposition`, a finite `numeric`, and
     `confidence` in `[0, 1]`; the same holds for every belief in every
     snapshot; otherwise `ErrCorrupt`.
+14. Every telling has a non-empty unique `id`, endpoints that are entities in
+    the artifact, a non-empty `proposition` and `channel`, `confidence` finite
+    in `[0, 1]`, at least 1 hop, and `arrives_days > sent_days`; otherwise
+    `ErrCorrupt`.
 
 All errors wrap one of the sentinels `ErrNotArtifact`, `ErrUnsupportedVersion`,
 `ErrMechanismMismatch`, or `ErrCorrupt`, so `errors.Is` works.
 
-## 14. Determinism
+## 15. Determinism
 
 `Write` is deterministic for equal engine state: no clock is read, maps are
 encoded with sorted keys, and all slices are in deterministic (creation,

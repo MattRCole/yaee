@@ -50,6 +50,8 @@ Commands:
   end-relation End an active relation in an artifact.
   beliefs     List beliefs held at a time as JSON.
   set-belief  Set an entity's belief in an artifact.
+  travel      List the overland transport graph as JSON.
+  tellings    List tellings, sent or arrived, as JSON.
   materialize Materialize a settlement's fine detail in an artifact.
   override    Apply a GM override to an artifact.
   branch      Fork an artifact onto a new branch.
@@ -106,6 +108,10 @@ func run(ctx context.Context, args []string) int {
 		err = beliefsCommand(args[1:])
 	case "set-belief":
 		err = setBeliefCommand(args[1:])
+	case "travel":
+		err = travelCommand(args[1:])
+	case "tellings":
+		err = tellingsCommand(args[1:])
 	case "materialize":
 		err = materializeCommand(args[1:])
 	case "override":
@@ -215,6 +221,11 @@ func runCommand(ctx context.Context, args []string) error {
 	cellDegrees := fs.Float64("cell-degrees", 5, "side of one coarse substrate cell, degrees")
 	maxSettlements := fs.Int("max-settlements", 0, "cap on initial settlements; 0 means no cap")
 	literacy := fs.Float64("literacy-rate", 0.5, "share of literate settlements")
+	travelSpeed := fs.Float64("travel-speed", simulation.DefaultConfig().TravelSpeedKmPerDay, "overland telling speed, km/day")
+	travelNeighbors := fs.Int("travel-neighbors", simulation.DefaultConfig().TravelNeighbors, "nearest settlements joined per settlement; 0 disables transport")
+	tellingMaxHops := fs.Int("telling-max-hops", simulation.DefaultConfig().TellingMaxHops, "maximum hops a telling may travel")
+	tellingDecay := fs.Float64("telling-decay", simulation.DefaultConfig().TellingDecay, "confidence multiplier per relay hop")
+	famineFear := fs.Float64("famine-fear-penalty", simulation.DefaultConfig().FamineFearGrowthPenalty, "share of growth removed at full famine_nearby confidence")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -230,6 +241,11 @@ func runCommand(ctx context.Context, args []string) error {
 	cfg.CellDegrees = *cellDegrees
 	cfg.MaxSettlements = *maxSettlements
 	cfg.LiteracyRate = *literacy
+	cfg.TravelSpeedKmPerDay = *travelSpeed
+	cfg.TravelNeighbors = *travelNeighbors
+	cfg.TellingMaxHops = *tellingMaxHops
+	cfg.TellingDecay = *tellingDecay
+	cfg.FamineFearGrowthPenalty = *famineFear
 	eng, err := simulation.New(w, cfg)
 	if err != nil {
 		return err
@@ -549,6 +565,58 @@ func setBeliefCommand(args []string) error {
 	}
 	saveEngine(eng, *out)
 	writeJSON(b)
+	return nil
+}
+
+func travelCommand(args []string) error {
+	fs := flag.NewFlagSet("travel", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	from := fs.String("from", "", "only edges from this settlement")
+	to := fs.String("to", "", "only edges to this settlement")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "travel needs -in"}
+	}
+	eng := loadEngine(*in)
+	edges := []simulation.TravelEdge{}
+	for _, edge := range eng.TravelEdges() {
+		if *from != "" && edge.From != *from {
+			continue
+		}
+		if *to != "" && edge.To != *to {
+			continue
+		}
+		edges = append(edges, edge)
+	}
+	writeJSON(edges)
+	return nil
+}
+
+func tellingsCommand(args []string) error {
+	fs := flag.NewFlagSet("tellings", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	from := fs.String("from", "", "sending settlement id")
+	to := fs.String("to", "", "receiving settlement id")
+	proposition := fs.String("proposition", "", "what the telling is about")
+	sentBy := fs.Int64("sent-by-days", 0, "only tellings sent at or before this day; 0 means now")
+	arrivedBy := fs.Int64("arrived-by-days", 0, "only tellings that arrived at or before this day")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "tellings needs -in"}
+	}
+	eng := loadEngine(*in)
+	ts := eng.QueryTellings(simulation.TellingQuery{
+		From:        *from,
+		To:          *to,
+		Proposition: *proposition,
+		SentBy:      simulation.Time(*sentBy),
+		ArrivedBy:   simulation.Time(*arrivedBy),
+	})
+	writeJSON(ts)
 	return nil
 }
 

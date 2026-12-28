@@ -251,18 +251,30 @@ func TestFamineAndCausalChain(t *testing.T) {
 		t.Fatalf("famine %s does not list abandonment %s as a consequence", fam.ID, abandoned.ID)
 	}
 
-	// The first famine's consequences are the events whose cause is it.
+	// The first famine's consequences are its transitive descendants: each
+	// has a cause in the chain up to it.
 	famineChain, err := eng.Explain(famine.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(famineChain.Consequences) == 0 {
+		t.Fatal("the first famine has no consequences; expected tellings")
+	}
+	causes := map[EventID]bool{famine.ID: true}
 	for _, ev := range famineChain.Consequences {
 		if ev.ID == famine.ID {
 			t.Fatal("the famine is in its own consequences")
 		}
-		if ev.Cause != famine.ID {
-			t.Fatalf("consequence %s has cause %q, want %q", ev.ID, ev.Cause, famine.ID)
+		linked := causes[ev.Cause]
+		for _, c := range ev.Contributors {
+			if causes[c] {
+				linked = true
+			}
 		}
+		if !linked {
+			t.Fatalf("consequence %s has cause %q, not an earlier event in the chain", ev.ID, ev.Cause)
+		}
+		causes[ev.ID] = true
 	}
 	if lastCause := famineChain.Causes[len(famineChain.Causes)-1]; lastCause.ID != famine.Cause || lastCause.Type != EventPoorHarvest {
 		t.Fatalf("innermost cause = %s (%s), want the poor harvest %s", lastCause.ID, lastCause.Type, famine.Cause)

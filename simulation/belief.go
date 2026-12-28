@@ -19,6 +19,9 @@ const (
 	PropositionPopulation = "population"
 	// PropositionFamineCause is a settlement's belief about what caused its last famine.
 	PropositionFamineCause = "famine_cause"
+	// PropositionFamineNearby is a settlement's belief, from a telling, that a
+	// famine happened elsewhere. Its label is "famine".
+	PropositionFamineNearby = "famine_nearby"
 )
 
 // Belief sources used by the built-in mechanisms and commands.
@@ -33,6 +36,9 @@ const (
 	BeliefSourceMyth = "myth"
 	// BeliefSourceGM is a belief set by a GM command.
 	BeliefSourceGM = "gm"
+	// BeliefSourceTelling is a belief that arrived from another settlement as
+	// a telling.
+	BeliefSourceTelling = "telling"
 )
 
 // Belief is one proposition held by one entity. Beliefs are authoritative state:

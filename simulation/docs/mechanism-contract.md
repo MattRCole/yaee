@@ -59,17 +59,19 @@ name.
 | Constant | Value | String | Purpose |
 |---|---|---|---|
 | `PhaseSubsistence` | 10 | `subsistence` | production, consumption, food stocks, famine, growth |
+| `PhaseInformation` | 15 | `information` | delivery, relay, and sending of tellings |
 | `PhaseSociety` | 20 | `society` | censuses, records, beliefs, institutions |
 | `PhaseSettlement` | 30 | `settlement` | abandonment and other settlement-level outcomes |
 
 A mechanism may use its own phase number; the ordering is always by phase
 number and then registration order.
 
-## 4. Built-in mechanisms in 0.4.0-alpha
+## 4. Built-in mechanisms in 0.5.0-alpha
 
 | Name | Phase | Stream | What it does | Events |
 |---|---|---|---|---|
-| `subsistence` | `PhaseSubsistence` (10) | `streamHarvest` (2) | For each active settlement with positive population: draw the harvest index, emit `poor_harvest` below `PoorHarvestThreshold`, update food production/consumption/storage, emit `famine` and update the `famine_cause` belief on a deficit, apply logistic growth, reconcile any materialized patch | `poor_harvest`, `famine` |
+| `subsistence` | `PhaseSubsistence` (10) | `streamHarvest` (2) | For each active settlement with positive population: draw the harvest index, emit `poor_harvest` below `PoorHarvestThreshold`, update food production/consumption/storage, emit `famine` and update the `famine_cause` belief on a deficit, apply logistic growth (scaled down by a `famine_nearby` belief), reconcile any materialized patch | `poor_harvest`, `famine` |
+| `information` | `PhaseInformation` (15) | none (0) | Deliver undelivered tellings whose `Arrives <= target` (emit `telling_arrived`, update the receiver's belief, relay within `TellingMaxHops` with `TellingDecay`), then for each famine event at `target` send `famine_nearby` tellings to the famine settlement's neighbours with confidence 0.8 and hops 1 | `telling_sent`, `telling_arrived` |
 | `census` | `PhaseSociety` (20) | none (0) | For each active literate settlement with positive population whose census is due (`target - belief as-of >= CensusYears * Year`): emit a census and update the `population` belief in the first-class belief store | `census` |
 | `settlement-fate` | `PhaseSettlement` (30) | none (0) | For each active settlement whose population is below 1: set it to 0, mark it abandoned, delete its patch, and emit an abandonment with the step's famine as cause when there was one | `settlement_abandoned` |
 
@@ -102,9 +104,11 @@ every settlement, then `settlement-fate` for every settlement. Therefore:
 - event IDs and the order of events in the journal change for a given seed,
   because phases reorder them.
 
-Version 0.4.0-alpha adds first-class beliefs and artifact format version 3;
-the mechanism list is unchanged. This is recorded in `PLAN.md` and in the
-module's change notes.
+Version 0.4.0-alpha added first-class beliefs and artifact format version 3.
+Version 0.5.0-alpha adds the `information` mechanism and artifact format
+version 4; the information details are in
+[information-contract.md](information-contract.md). This is recorded in
+`PLAN.md` and in the module's change notes.
 
 ## 6. Artifact verification
 

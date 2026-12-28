@@ -232,9 +232,10 @@ type Belief struct {
 
 - One holder has at most one belief per proposition. Updating it keeps its `id`.
 - Built-in constants: `PropositionPopulation = "population"`,
-  `PropositionFamineCause = "famine_cause"`; sources `BeliefSourceFounding`,
-  `BeliefSourceCensus`, `BeliefSourceObservation`, `BeliefSourceMyth`,
-  `BeliefSourceGM`.
+  `PropositionFamineCause = "famine_cause"`, `PropositionFamineNearby =
+  "famine_nearby"`; sources `BeliefSourceFounding`, `BeliefSourceCensus`,
+  `BeliefSourceObservation`, `BeliefSourceMyth`, `BeliefSourceGM`,
+  `BeliefSourceTelling`.
 - `Beliefs() []Belief` returns all current beliefs in creation order.
 - `Belief(holder, proposition string) (Belief, bool)` returns one current belief.
 - `QueryBeliefs(BeliefQuery{Holder, Proposition, AsOf}) []Belief` reads the
@@ -249,15 +250,38 @@ type Belief struct {
 - Every snapshot holds the beliefs in force at its time, so as-of belief queries
   use the same snapshot mechanism as other views.
 
-## 7. Purity
+## 7. Tellings and transport
 
-`Query`, `QueryEvents`, `QueryBeliefs`, `Explain`, and the entity and relation
-read methods do not modify the engine, do not create patches, and do not emit
-events. Only commands change state: `Advance`, `Override`, `Materialize`,
-`Branch`, `AddEntity`, `AddRelation`, `EndRelation`, and `SetBelief`. Every
-command's change is journaled (see [event-schema.md](event-schema.md)).
+The full contract is [information-contract.md](information-contract.md).
 
-## 8. Limits
+- `TravelEdges() []TravelEdge` returns the directed overland graph in
+  deterministic order (`From`, then `To`), each edge with `DistanceKm` and
+  `TravelDays = max(1, ceil(distance / TravelSpeedKmPerDay))`.
+- `Tellings() []Telling` returns every telling, delivered or in transit, in
+  creation order.
+- `QueryTellings(TellingQuery{From, To, Proposition, SentBy, ArrivedBy})
+  []Telling` filters. `SentBy` 0 means current time; `ArrivedBy` greater than 0
+  keeps only delivered tellings with `Arrives <= ArrivedBy`.
+- A `famine` event causes the `information` mechanism to send `famine_nearby`
+  tellings to the famine settlement's transport neighbours. A telling is
+  delivered only at a step boundary at or after `Arrives`, updating the
+  receiver's `famine_nearby` belief with source `telling` and the arrival event
+  as provenance. Relay multiplies confidence by `TellingDecay` and stops at
+  `TellingMaxHops`.
+- The `famine_nearby` belief (label `famine`) scales the settlement's growth by
+  `1 - FamineFearGrowthPenalty * confidence`. This reads the belief, not the
+  truth, so a GM-set belief changes the decision with no famine present.
+
+## 8. Purity
+
+`Query`, `QueryEvents`, `QueryBeliefs`, `QueryTellings`, `QueryRelations`,
+`TravelEdges`, `Tellings`, `Explain`, and the entity and relation read methods
+do not modify the engine, do not create patches, and do not emit events. Only
+commands change state: `Advance`, `Override`, `Materialize`, `Branch`,
+`AddEntity`, `AddRelation`, `EndRelation`, and `SetBelief`. Every command's
+change is journaled (see [event-schema.md](event-schema.md)).
+
+## 9. Limits
 
 - Only the two fact properties above exist; there is no generic fact schema yet.
 - `AsOf` selects whole snapshots; there is no event-level replay to an
@@ -265,6 +289,6 @@ command's change is journaled (see [event-schema.md](event-schema.md)).
 - No query returns the cost of materializing more detail; `Materialize` is
   explicit and separate.
 - Region and map queries for `planet-viewer` are not defined yet.
-- Beliefs are not yet updated by tellings arriving over a travel graph; the
-  next information slice adds that, and `Belief.Source` and `Provenance` are
-  where a telling will be named.
+- Tellings carry famine news only, do not drift in label or number (only
+  confidence decays), travel only over the overland graph, and cannot be sent
+  by a GM command (`SetBelief` sets a belief directly instead).

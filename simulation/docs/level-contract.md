@@ -120,6 +120,7 @@ Every level must state what it may get wrong. Slice 1:
 | Beliefs | May be stale, mythic, or wrong | Always labelled `uncertain`; population belief kept at last census; famine belief is mythic for non-literate settlements |
 | Records | May be missing | Only literate settlements record, and only events with importance at least 0.2; missing records return gaps |
 | Harvest | Stochastic approximation of annual conditions | One seeded draw per settlement and step; no spatial correlation yet |
+| Beliefs driving decisions | A `famine_nearby` belief can reduce growth even when the report is exaggerated or mythic | Growth multiplier `1 - FamineFearGrowthPenalty * confidence`, capped by a config value in `[0, 1]`; arrival is journaled as telling events |
 
 ## 6. Contract for adding a finer level
 

@@ -25,7 +25,7 @@ func (p probeMechanism) step(e *Engine, stepIndex uint64, target Time) {
 
 func TestMechanismsList(t *testing.T) {
 	got := Mechanisms()
-	wantNames := []string{"subsistence", "census", "settlement-fate"}
+	wantNames := []string{"subsistence", "information", "census", "settlement-fate"}
 	if len(got) != len(wantNames) {
 		t.Fatalf("got %d mechanisms, want %d", len(got), len(wantNames))
 	}

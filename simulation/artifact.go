@@ -17,9 +17,9 @@ const (
 	ArtifactMagic = "SIMU"
 	// ArtifactFormatVersion is the format version Write produces and Read
 	// accepts.
-	ArtifactFormatVersion = 3
+	ArtifactFormatVersion = 4
 	// Version is the simulation module version recorded in artifacts.
-	Version = "0.4.0-alpha"
+	Version = "0.5.0-alpha"
 )
 
 // ErrMechanismMismatch means the mechanisms recorded in the artifact differ
@@ -42,9 +42,11 @@ type artifact struct {
 	NextEntity        int               `json:"next_entity"`
 	NextRelation      int               `json:"next_relation"`
 	NextBelief        int               `json:"next_belief"`
+	NextTelling       int               `json:"next_telling"`
 	Entities          []Entity          `json:"entities"`
 	Relations         []Relation        `json:"relations"`
 	Beliefs           []Belief          `json:"beliefs"`
+	Tellings          []Telling         `json:"tellings"`
 	Events            []Event           `json:"events"`
 	Settlements       []Settlement      `json:"settlements"`
 	Snapshots         []Snapshot        `json:"snapshots"`
@@ -68,6 +70,10 @@ func (e *Engine) Write(w io.Writer) error {
 	if beliefs == nil {
 		beliefs = []Belief{}
 	}
+	tellings := e.tellings
+	if tellings == nil {
+		tellings = []Telling{}
+	}
 	a := artifact{
 		Magic:             ArtifactMagic,
 		FormatVersion:     ArtifactFormatVersion,
@@ -82,9 +88,11 @@ func (e *Engine) Write(w io.Writer) error {
 		NextEntity:        e.nextEntity,
 		NextRelation:      e.nextRelation,
 		NextBelief:        e.nextBelief,
+		NextTelling:       e.nextTelling,
 		Entities:          entities,
 		Relations:         relations,
 		Beliefs:           beliefs,
+		Tellings:          tellings,
 		Events:            e.events,
 		Settlements:       e.settlements,
 		Snapshots:         e.snapshots,
@@ -178,6 +186,9 @@ func Read(r io.Reader) (*Engine, error) {
 			return nil, err
 		}
 	}
+	if err := checkTellingList(a.Tellings, entityIDs); err != nil {
+		return nil, err
+	}
 	patches := a.Patches
 	if patches == nil {
 		patches = make(map[string]*Patch)
@@ -194,7 +205,11 @@ func Read(r io.Reader) (*Engine, error) {
 	if beliefs == nil {
 		beliefs = []Belief{}
 	}
-	return &Engine{
+	tellings := a.Tellings
+	if tellings == nil {
+		tellings = []Telling{}
+	}
+	eng := &Engine{
 		cfg:            a.Config,
 		sub:            a.Substrate,
 		mechanisms:     orderedMechanisms(mechanismRegistry),
@@ -205,6 +220,7 @@ func Read(r io.Reader) (*Engine, error) {
 		nextEntity:     a.NextEntity,
 		nextRelation:   a.NextRelation,
 		nextBelief:     a.NextBelief,
+		nextTelling:    a.NextTelling,
 		events:         a.Events,
 		settlements:    a.Settlements,
 		snapshots:      a.Snapshots,
@@ -212,7 +228,42 @@ func Read(r io.Reader) (*Engine, error) {
 		entities:       entities,
 		relations:      relations,
 		beliefs:        beliefs,
-	}, nil
+		tellings:       tellings,
+	}
+	eng.travel = buildTravelGraph(eng.settlements, eng.sub.RadiusKm, eng.cfg)
+	return eng, nil
+}
+
+// checkTellingList validates the telling list: unique non-empty IDs, known
+// endpoints, a non-empty proposition and channel, a finite confidence in
+// [0, 1], at least one hop, and an arrival after the sending day.
+func checkTellingList(tellings []Telling, entityIDs map[string]bool) error {
+	ids := make(map[string]bool, len(tellings))
+	for i, tl := range tellings {
+		if tl.ID == "" {
+			return fmt.Errorf("%w: telling %d has an empty id", ErrCorrupt, i)
+		}
+		if ids[tl.ID] {
+			return fmt.Errorf("%w: duplicate telling id %q", ErrCorrupt, tl.ID)
+		}
+		ids[tl.ID] = true
+		if tl.From == "" || !entityIDs[tl.From] || tl.To == "" || !entityIDs[tl.To] {
+			return fmt.Errorf("%w: telling %q names an unknown settlement", ErrCorrupt, tl.ID)
+		}
+		if tl.Proposition == "" || tl.Channel == "" {
+			return fmt.Errorf("%w: telling %q has an empty proposition or channel", ErrCorrupt, tl.ID)
+		}
+		if math.IsNaN(tl.Confidence) || math.IsInf(tl.Confidence, 0) || tl.Confidence < 0 || tl.Confidence > 1 {
+			return fmt.Errorf("%w: telling %q has confidence %v outside [0, 1]", ErrCorrupt, tl.ID, tl.Confidence)
+		}
+		if tl.Hops < 1 {
+			return fmt.Errorf("%w: telling %q has %d hops", ErrCorrupt, tl.ID, tl.Hops)
+		}
+		if tl.Arrives <= tl.Sent {
+			return fmt.Errorf("%w: telling %q arrives at %d, not after it was sent at %d", ErrCorrupt, tl.ID, tl.Arrives, tl.Sent)
+		}
+	}
+	return nil
 }
 
 // checkBeliefList validates a belief list: unique non-empty IDs, a known holder
