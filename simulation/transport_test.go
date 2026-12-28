@@ -207,9 +207,8 @@ func TestTellingArrivesAfterTravelTime(t *testing.T) {
 	if len(b.Provenance) == 0 || b.Provenance[0] != firstArrival.ID {
 		t.Fatalf("receiver belief provenance = %v, want [%s]", b.Provenance, firstArrival.ID)
 	}
-	recv, _ := eng.Settlement(arrived.To)
-	if firstArrival.Recorded != recv.Literate {
-		t.Fatalf("telling_arrived recorded = %v, receiver literate = %v", firstArrival.Recorded, recv.Literate)
+	if firstArrival.Recorded != eng.isLiterate(arrived.To) {
+		t.Fatalf("telling_arrived recorded = %v, receiver literate = %v", firstArrival.Recorded, eng.isLiterate(arrived.To))
 	}
 }
 

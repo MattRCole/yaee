@@ -20,6 +20,7 @@ slices and maps with `omitempty` are omitted.
 | `Time` | `time_days` | int64 | always | Simulation time in days since the start |
 | `Type` | `type` | string | always | One of the event types below |
 | `Subjects` | `subjects` | string[] | omitted when empty | Affected entity IDs, in order |
+| `Author` | `author` | string | omitted when empty | Entity ID of the chronicle institution that recorded the event, when resolved at emit time |
 | `Before` | `before` | Field[] | omitted when empty | Changed state before the event |
 | `After` | `after` | Field[] | omitted when empty | Changed state after the event |
 | `Cause` | `cause` | string | omitted when empty | ID of the event that directly caused this one |
@@ -49,6 +50,13 @@ slices and maps with `omitempty` are omitted.
   `heuristic` (uncertain inference), `uncertain` (plausible, not proven).
   Slice 1 events use `observed` or `derived`; query results for beliefs use
   `uncertain`.
+- `Author` is filled by `emit` for a recorded event with a subject when the
+  subject has an active chronicle chain at `e.now`: `Author` becomes the
+  chronicle institution ID. The census mechanism sets it explicitly. Events at
+  settlements without an active chronicle chain keep an empty `Author`; GM
+  commands that are recorded at a literate settlement get its chronicle
+  institution. Automatic records use `Event.Author` when non-empty, otherwise
+  `Event.Subjects[0]`.
 
 ## 2. Event types
 
@@ -72,23 +80,29 @@ by the `migration` mechanism at the step's end time.
   initial settlement, or `population pressure founds a satellite settlement`
   for a satellite.
 - `importance`: 0.3.
-- `recorded`: `Literate && 0.3 >= 0.2`, i.e. `Literate`.
+- `recorded`: `isLiterate(settlementID) && 0.3 >= 0.2`, i.e. the settlement has
+  an active chronicle chain (for an initial settlement, `literate` from the
+  seeded founding draw; for a satellite, its own seeded draw).
 - `evidence`: `derived`.
 - `detail`: `name`, `cell` (decimal integer), `literate` (`true`/`false`),
-  `lat_deg`, `lon_deg` (six decimal places). For a satellite, also
-  `source` = `satellite` and `parent` = the parent settlement ID; see
-  [migration-contract.md](migration-contract.md).
+  `council` (council institution entity ID), `lat_deg`, `lon_deg` (six
+  decimal places), and when literate `chronicle` (chronicle institution entity
+  ID). For a satellite, also `source` = `satellite` and `parent` = the parent
+  settlement ID; see [migration-contract.md](migration-contract.md).
 
 Initial population is `max(1, floor(capacity * 0.02))`, food is
 `population * initialFoodYears` (1 year), water is
 `population * WaterConsumptionPerCapita`, fuel is
-`population * FuelConsumptionPerCapita`, `NeedSatisfaction` is 1,
-`Scarcity` is empty, and `Literate` is
-`newStream(Seed, 1, foundingIndex, 0).Float64() < LiteracyRate`.
-A satellite's literate draw is
-`newStream(Seed, 1, newSettlementIndex, stepIndex+1).Float64() < LiteracyRate`,
-and it has the same resource and ecology founding values as an initial
-settlement.
+`population * FuelConsumptionPerCapita`, `NeedSatisfaction` is 1, and
+`Scarcity` is empty. The society chain (`council`, `speaker` office and
+person; plus `chronicle`, `keeper` office and person when literate) is created
+silently before the event; the funding draw is
+`newStream(Seed, streamFounding, foundingIndex, 0).Float64() < LiteracyRate`.
+A satellite's draw is
+`newStream(Seed, streamFounding, newSettlementIndex, stepIndex+1).Float64() < LiteracyRate`,
+it founds its society chain at the step target, and it has the same resource
+and ecology founding values as an initial settlement. See
+[society-contract.md](society-contract.md).
 
 ### `overhunting`
 
@@ -105,7 +119,8 @@ below it emits a new one.
 - `cause`: empty.
 - `reason`: `game stock fell below DepletionThreshold of its carrying density`.
 - `importance`: 0.5.
-- `recorded`: `Literate && 0.5 >= 0.2`, i.e. `Literate`.
+- `recorded`: `isLiterate(settlementID) && 0.5 >= 0.2`, i.e. the settlement
+  has an active chronicle chain.
 - `evidence`: `derived`.
 - `detail`: `settlement`, `game`, `carry_game`, `harvest_share` — floats
   formatted with `%.6f`.
@@ -127,7 +142,8 @@ where `carryForest = clamp01(cell.Flora)`. Transition rules are the same as
 - `cause`: empty.
 - `reason`: `forest stock fell below DepletionThreshold of its carrying density`.
 - `importance`: 0.5.
-- `recorded`: `Literate && 0.5 >= 0.2`, i.e. `Literate`.
+- `recorded`: `isLiterate(settlementID) && 0.5 >= 0.2`, i.e. the settlement
+  has an active chronicle chain.
 - `evidence`: `derived`.
 - `detail`: `settlement`, `forest`, `carry_forest`, `harvest_share` — floats
   formatted with `%.6f`.
@@ -139,7 +155,7 @@ Written when a step's harvest index is below `PoorHarvestThreshold`.
 - `after`: `harvest`.
 - `reason`: `annual harvest index below PoorHarvestThreshold`.
 - `importance`: 0.35.
-- `recorded`: `Literate`.
+- `recorded`: `isLiterate(settlementID)`.
 - `evidence`: `derived`.
 - `detail`: `settlement`, `harvest` (six decimal places).
 - Side effect: `Settlement.LastPoorHarvest` is set to this event's ID.
@@ -161,7 +177,7 @@ separate `scarcity` events (see below) and never in the famine's `deaths`.
 - `reason`: `food stock exhausted`, or
   `food stock exhausted with no recorded poor harvest` when `cause` is empty.
 - `importance`: 0.85.
-- `recorded`: `Literate`.
+- `recorded`: `isLiterate(settlementID)`.
 - `evidence`: `derived`.
 - `detail`: `settlement`, `deaths`, `harvest` (all six decimal places for the
   floats; `harvest` is the current step's index).
@@ -170,11 +186,11 @@ separate `scarcity` events (see below) and never in the famine's `deaths`.
   [query-contract.md](query-contract.md) section 6) with `as_of_days` equal to
   the step's target time and provenance `[famine ID, cause ID]` (the cause is
   included when non-empty):
-  - literate settlement: label `poor_harvest` with confidence 0.7 when
-    `cause` is non-empty, else `unknown` with confidence 0.3; source
-    `observation`;
-  - non-literate settlement: one of the myth causes (`divine_wrath`,
-    `bad_omens`, `cursed_water`, `ancestral_displeasure`,
+  - settlement with an active chronicle chain (`isLiterate`): label
+    `poor_harvest` with confidence 0.7 when `cause` is non-empty, else
+    `unknown` with confidence 0.3; source `observation`;
+  - settlement without an active chronicle chain: one of the myth causes
+    (`divine_wrath`, `bad_omens`, `cursed_water`, `ancestral_displeasure`,
     `wandering_spirits`) chosen by
     `newStream(Seed, 4, settlementIndex, stepIndex).IntN(5)` with confidence
     0.4; source `myth`.
@@ -200,7 +216,8 @@ demand_r)` (1 when `demand_r <= 0`).
   was one; otherwise empty.
 - `reason`: `available supply below demand`.
 - `importance`: 0.5.
-- `recorded`: `Literate && 0.5 >= 0.2`, i.e. `Literate`.
+- `recorded`: `isLiterate(settlementID) && 0.5 >= 0.2`, i.e. the settlement
+  has an active chronicle chain.
 - `evidence`: `derived`.
 - `detail`: `settlement`, `resource` (`food`, `water`, or `fuel`),
   `stock_before`, `stock_after`, `production`, `demand`, `satisfaction`,
@@ -230,7 +247,7 @@ selection rules are in [migration-contract.md](migration-contract.md).
 - `cause`: the source's `LastScarcity` event ID, or empty when none.
 - `reason`: `population left a scarce settlement for one with more room`.
 - `importance`: 0.4.
-- `recorded`: `src.Literate || dst.Literate`.
+- `recorded`: `isLiterate(src.ID) || isLiterate(dst.ID)`.
 - `evidence`: `derived`.
 - `detail`: `from`, `to` (settlement IDs); `migrants`,
   `from_need_satisfaction`, `to_need_satisfaction` (floats formatted
@@ -249,31 +266,63 @@ deaths and births or at the start of a step if a previous override left it at 0.
 - `cause`: the `famine` event of the same step, or empty.
 - `reason`: `population fell below one person`.
 - `importance`: 0.9.
-- `recorded`: `Literate`.
+- `recorded`: `isLiterate(settlementID)`.
 - `evidence`: `derived`.
 - `detail`: `settlement`.
 - Side effect: `Abandoned = true`, and its materialized patch, if any, is
   deleted.
 
+### `raid`
+
+Written by the `conflict` mechanism (phase 27, stream `streamConflict` = 8)
+when a scarce settlement raids a one-hop transport neighbour for food. The
+full trigger and formula are in [society-contract.md](society-contract.md).
+
+- `subjects`: `[attacker settlement ID, defender settlement ID]`.
+- `before`: `attacker_population`, `defender_population`, `attacker_food`,
+  `defender_food` (values before the raid).
+- `after`: `attacker_population`, `defender_population`, `attacker_food`,
+  `defender_food`, `attacker_deaths`, `defender_deaths`, `loot` (all after the
+  raid).
+- `cause`: the attacker's `LastScarcity` event ID, or empty when none.
+- `reason`: `a scarce settlement raided a neighbour for food`.
+- `importance`: 0.7.
+- `recorded`: `isLiterate(attacker.ID) || isLiterate(defender.ID)`.
+- `evidence`: `derived`.
+- `detail`: `attacker`, `defender` (settlement IDs); `raiders`,
+  `attacker_deaths`, `defender_deaths`, `loot`, `attacker_satisfaction`,
+  `defender_satisfaction` (floats formatted `%.6f`);
+  `attacker_leader`, `defender_leader` (person entity ID from `speakerAt`,
+  empty when none).
+- Side effects: both settlements' populations and food stocks are updated;
+  water and fuel stocks are preserved; materialized patches for both are
+  reconciled. `NeedSatisfaction` is not recomputed until the next subsistence
+  step.
+
 ### `census`
 
-Written at the end of a step when the settlement is literate, has population
-above 0, and `targetTime - <last census belief's as_of_days> >= CensusYears * 365`
-days (a missing population belief counts as day 0).
+Written at the end of a step when the settlement has population above 0 and
+an active chronicle chain (`chronicleAt` succeeds at `e.now`), and
+`targetTime - <last census belief's as_of_days> >= CensusYears * 365` days (a
+missing population belief counts as day 0).
 
 - `after`: `population` (rounded to the nearest integer).
+- `author`: the chronicle institution ID.
 - `reason`: `periodic census`.
 - `importance`: 0.2.
-- `recorded`: true (literate and 0.2 >= 0.2).
+- `recorded`: true (the census only runs when a chronicle chain exists).
 - `evidence`: `observed`.
-- `detail`: `settlement`.
+- `detail`: `settlement`, `institution` (chronicle institution ID), `office`
+  (keeper office ID), `holder` (keeper person ID).
 - Side effects: the holder's first-class belief about proposition `population`
   is set with numeric value `round(population)`, confidence 0.95, source
   `census`, `as_of_days` = `targetTime`, and provenance `[census event ID]`.
   The event is emitted first so its ID can be recorded as that provenance.
 - Note: the census mechanism finds the last census time from that belief's
   `as_of_days`; a settlement with no population belief is treated as last
-  censused at day 0.
+  censused at day 0. If the keeper's `holds_office` relation is ended,
+  `chronicleAt` fails and no further censuses are held for that settlement;
+  its population belief stays frozen.
 
 ### `patch_materialized`
 
@@ -339,7 +388,7 @@ Written by `AddEntity`.
 - `evidence`: `observed`.
 - `detail`: `kind`, `name`.
 
-Settlement entities are created together with their `settlement_founded` event and do not get a separate `entity_added` event.
+Settlement entities and their society entities (council, speaker office/person, and for literate settlements chronicle, keeper office/person) are created together with their `settlement_founded` event and do not get separate `entity_added` or `relation_added` events.
 
 ### `relation_added`
 
@@ -399,7 +448,8 @@ Written by the `information` mechanism when a telling is delivered at a step bou
 - `after`: `confidence` carried by the telling.
 - `cause`: the telling's `sent_event` ID.
 - `reason`: `a telling arrived from <from settlement ID>`.
-- `importance`: 0.25; `recorded`: `receiver.Literate`; `evidence`: `derived`.
+- `importance`: 0.25; `recorded`: `isLiterate(receiver settlement ID)`;
+  `evidence`: `derived`.
 - `detail`: `telling`, `from`, `to`, `origin_event`, `proposition`, `label`, `confidence` (six decimals), `hops`, `channel`, `sent_days`, `arrives_days`.
 
 Side effect: an account is appended to the receiver's belief for that proposition (creating the belief if there is none), with `Telling = telling ID`, `Origin`, `Event = arrival event ID`, `Label`, `Numeric`, `Confidence`, and `Received = delivery step`. The aggregate `Numeric`, `Uncertainty`, `Label`, and `Confidence` are recomputed. `as_of_days` becomes the delivery step, source becomes `telling`, and the arrival event ID is appended to `Provenance`. Every delivered telling is appended; the telling is relayed when `Hops < TellingMaxHops` and `Confidence * TellingDecay >= 0.1`.
@@ -416,22 +466,34 @@ Written by `AddRecord`.
 
 ## 3. Order of events
 
-Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `ecology` events for every settlement, then all `subsistence` events for every settlement, then all `information` events (deliveries first, then new famine news), then all `census` events, then all `migration` events (migrations first, then satellite foundings), then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order (for migration, the settlement count is fixed at the start of the mechanism, so newly founded satellites are not visited again in the same step). Within one settlement's ecology update the order is `overhunting`, then `deforestation`; because the ecology phase runs before subsistence, those events precede that settlement's subsistence events in a step. Within one settlement's subsistence step the order is `poor_harvest` (if any), `famine` (if food shortfall), then `scarcity` events in resource order food, water, fuel for transitions only. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism. Version 0.10.0-alpha added the `scarcity` event type and multi-resource needs. Version 0.11.0-alpha added the `ecology` mechanism and the `overhunting` and `deforestation` event types. Version 0.12.0-alpha added the `migration` mechanism, the `migration` event type, and satellite `settlement_founded` events.
+Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `ecology` events for every settlement, then all `subsistence` events for every settlement, then all `information` events (deliveries first, then new famine news), then all `census` events, then all `migration` events (migrations first, then satellite foundings), then all `conflict` events (raids), then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order (for migration, the settlement count is fixed at the start of the mechanism, so newly founded satellites are not visited again in the same step). Within one settlement's ecology update the order is `overhunting`, then `deforestation`; because the ecology phase runs before subsistence, those events precede that settlement's subsistence events in a step. Within one settlement's subsistence step the order is `poor_harvest` (if any), `famine` (if food shortfall), then `scarcity` events in resource order food, water, fuel for transitions only. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism. Version 0.10.0-alpha added the `scarcity` event type and multi-resource needs. Version 0.11.0-alpha added the `ecology` mechanism and the `overhunting` and `deforestation` event types. Version 0.12.0-alpha added the `migration` mechanism, the `migration` event type, and satellite `settlement_founded` events. Version 0.13.0-alpha added the `conflict` mechanism (phase 27) and the `raid` event type.
 
 ## 4. Recording rules
 
 - `Event.Recorded` is set when the event happens, not derived later.
-- For events of a settlement (founded, overhunting, deforestation, poor
-  harvest, famine, scarcity, census, abandoned): `Recorded = settlement.Literate
-  && importance >= 0.2` (the depletion events and scarcity, importance 0.5,
-  are therefore recorded iff literate). Non-literate settlements record
-  nothing.
-- `migration` is recorded when either the source or the destination is
-  literate (`src.Literate || dst.Literate`); `importance` is 0.4.
+- Literacy is the active chronicle chain at `e.now` (`isLiterate(settlementID)`,
+  equivalent to `chronicleAt` succeeding). For events of a settlement (founded,
+  overhunting, deforestation, poor harvest, famine, scarcity, census,
+  abandoned): `Recorded = isLiterate(settlementID) && importance >= 0.2` (the
+  depletion events and scarcity, importance 0.5, are therefore recorded iff a
+  chronicle chain is active). Settlements without an active chronicle chain
+  record nothing; ending the keeper's `holds_office` relation stops new
+  records.
+- `migration` is recorded when either the source or the destination has an
+  active chronicle chain (`isLiterate(src) || isLiterate(dst)`); `importance`
+  is 0.4.
+- `raid` is recorded when either the attacker or the defender has an active
+  chronicle chain (`isLiterate(attacker) || isLiterate(defender)`); `importance`
+  is 0.7.
 - GM commands (`patch_materialized`, `estimate_revised`, `override_applied`)
   set `Recorded = true`; `branch_created`, `entity_added`, `relation_added`,
   `relation_ended`, `belief_set`, and `telling_sent` set `Recorded = false`.
-  `telling_arrived` is recorded iff the receiving settlement is literate.
+  `telling_arrived` is recorded iff the receiving settlement has an active
+  chronicle chain.
+- When a recorded event is emitted with an empty `Author` and a subject whose
+  chronicle chain is active at `e.now`, `emit` sets `Author` to that chronicle
+  institution ID. Automatic record creation uses `Event.Author` when non-empty,
+  otherwise `Event.Subjects[0]` when there is a subject, otherwise empty.
 - The record view (`View == Record`) is exactly the projection over events whose
   `Recorded` is true.
 
@@ -456,12 +518,14 @@ Stream numbers:
 
 | Stream | Number | Entity | Step | Used for |
 |---|---|---|---|---|
-| founding | 1 | founding index (0-based) | 0 for initial founding; `stepIndex+1` for a satellite | literacy draw |
+| founding | 1 | founding index (0-based) | 0 for initial founding; `stepIndex+1` for a satellite | literacy draw (whether the society chain includes a chronicle) |
 | harvest | 2 | settlement index (0-based, founding order) | step index (`now / StepDays`) | harvest index via `NormFloat64()` |
 | naming | 3 | founding index | 0 | cosmetic settlement name |
 | myth | 4 | settlement index | step index | mythic famine cause |
 | patch | 5 | settlement index | `uint64(now)` in days | household sizes |
 | telling drift | 6 | new telling sequence number | new telling hop count | numeric drift via `NormFloat64()` |
+| person | 7 | person entity number (`entity-%04d` suffix) | 0 | cosmetic person name via `IntN` over the name lists |
+| conflict | 8 | attacking settlement index (0-based, founding order) | `stepIndex+1` | per-step raid trigger `Float64() < RaidChance` |
 
 `NormFloat64()` and `IntN` are those of Go's `math/rand/v2`. No global random
 source and no clock is read.

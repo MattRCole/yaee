@@ -65,6 +65,8 @@ const (
 	streamMyth         uint64 = 4
 	streamPatch        uint64 = 5
 	streamTellingDrift uint64 = 6
+	streamPerson       uint64 = 7
+	streamConflict     uint64 = 8
 )
 
 // Settlement is one inhabited place: an agent at the coarse level.
@@ -101,8 +103,6 @@ type Settlement struct {
 	// Capacity is the carrying capacity in persons; a materialization may
 	// revise it downward within Config.SurpriseBudget.
 	Capacity float64 `json:"capacity_persons"`
-	// Literate says whether the settlement keeps a chronicle and a census.
-	Literate bool `json:"literate"`
 	// Founded is the day it was founded.
 	Founded Time `json:"founded_days"`
 	// Abandoned says whether it has been emptied.
@@ -323,7 +323,6 @@ func New(w *yaee.World, cfg Config) (*Engine, error) {
 			Forest:           clamp01(c.Flora),
 			NeedSatisfaction: 1,
 			Capacity:         c.Capacity,
-			Literate:         literate,
 			Founded:          0,
 		}
 		e.settlements = append(e.settlements, s)
@@ -334,7 +333,19 @@ func New(w *yaee.World, cfg Config) (*Engine, error) {
 			Created: 0,
 		})
 		e.nextSettlement++
+		councilID, chronicleID := e.foundSociety(&e.settlements[len(e.settlements)-1], literate, 0)
 		e.setBelief(id, PropositionPopulation, "", math.Round(pop), 0.9, BeliefSourceFounding, 0, nil)
+		detail := map[string]string{
+			"name":     name,
+			"cell":     fmt.Sprintf("%d", c.Index),
+			"literate": fmt.Sprintf("%t", literate),
+			"council":  councilID,
+			"lat_deg":  fmt.Sprintf("%.6f", c.Lat),
+			"lon_deg":  fmt.Sprintf("%.6f", c.Lon),
+		}
+		if chronicleID != "" {
+			detail["chronicle"] = chronicleID
+		}
 		e.emit(Event{
 			Time:       0,
 			Type:       EventSettlementFounded,
@@ -344,18 +355,174 @@ func New(w *yaee.World, cfg Config) (*Engine, error) {
 			Importance: 0.3,
 			Recorded:   literate && 0.3 >= recordImportance,
 			Evidence:   Derived,
-			Detail: map[string]string{
-				"name":     name,
-				"cell":     fmt.Sprintf("%d", c.Index),
-				"literate": fmt.Sprintf("%t", literate),
-				"lat_deg":  fmt.Sprintf("%.6f", c.Lat),
-				"lon_deg":  fmt.Sprintf("%.6f", c.Lon),
-			},
+			Detail:     detail,
 		})
 	}
 	e.travel = buildTravelGraph(e.settlements, sub.RadiusKm, cfg)
 	e.snapshots = append(e.snapshots, e.snapshot())
 	return e, nil
+}
+
+// addSocietyEntity appends a generated entity with an attribute role and
+// returns its ID. It journals nothing: society entities created at founding
+// are covered by the settlement's settlement_founded event.
+func (e *Engine) addSocietyEntity(kind, name string, created Time, role string) string {
+	e.nextEntity++
+	id := fmt.Sprintf("entity-%04d", e.nextEntity)
+	e.entities = append(e.entities, Entity{
+		ID:         id,
+		Kind:       kind,
+		Name:       name,
+		Created:    created,
+		Attributes: map[string]string{"role": role},
+	})
+	return id
+}
+
+// addSocietyPerson appends a generated person entity whose name comes from
+// the person naming stream keyed by its entity number, and returns its ID.
+func (e *Engine) addSocietyPerson(created Time, role string) string {
+	e.nextEntity++
+	id := fmt.Sprintf("entity-%04d", e.nextEntity)
+	e.entities = append(e.entities, Entity{
+		ID:         id,
+		Kind:       EntityPerson,
+		Name:       personName(e.cfg.Seed, uint64(e.nextEntity)),
+		Created:    created,
+		Attributes: map[string]string{"role": role},
+	})
+	return id
+}
+
+// addSocietyRelation appends an active generated relation of strength 1 and
+// returns its ID. It journals nothing.
+func (e *Engine) addSocietyRelation(kind, from, to string, since Time) string {
+	e.nextRelation++
+	id := fmt.Sprintf("relation-%04d", e.nextRelation)
+	e.relations = append(e.relations, Relation{
+		ID:       id,
+		Kind:     kind,
+		From:     from,
+		To:       to,
+		Since:    since,
+		Strength: 1,
+	})
+	return id
+}
+
+// foundSociety creates the institution/office/person chain of a settlement,
+// silently (no journal events beyond the settlement's settlement_founded).
+//
+// Every settlement gets a council institution, a speaker office, and a
+// speaker person holding it. A literate settlement also gets a chronicle
+// institution, a keeper office, and a keeper person holding it. All relations
+// start at target with Until 0 and strength 1:
+//
+//	person --holds_office--> office
+//	office --office_of--> institution
+//	institution --located_at--> settlement
+//
+// It returns the council institution ID and, when literate, the chronicle
+// institution ID (empty otherwise).
+func (e *Engine) foundSociety(s *Settlement, literate bool, target Time) (councilID, chronicleID string) {
+	council := e.addSocietyEntity(EntityInstitution, "Council of "+s.Name, target, "council")
+	speakerOffice := e.addSocietyEntity(EntityOffice, "Speaker of "+s.Name, target, "speaker")
+	speaker := e.addSocietyPerson(target, "speaker")
+	e.addSocietyRelation(RelationHoldsOffice, speaker, speakerOffice, target)
+	e.addSocietyRelation(RelationOfficeOf, speakerOffice, council, target)
+	e.addSocietyRelation(RelationLocatedAt, council, s.ID, target)
+
+	if !literate {
+		return council, ""
+	}
+	chronicle := e.addSocietyEntity(EntityInstitution, "Chronicle of "+s.Name, target, "chronicle")
+	keeperOffice := e.addSocietyEntity(EntityOffice, "Keeper of the "+s.Name+" Chronicle", target, "keeper")
+	keeper := e.addSocietyPerson(target, "keeper")
+	e.addSocietyRelation(RelationHoldsOffice, keeper, keeperOffice, target)
+	e.addSocietyRelation(RelationOfficeOf, keeperOffice, chronicle, target)
+	e.addSocietyRelation(RelationLocatedAt, chronicle, s.ID, target)
+	return council, chronicle
+}
+
+// societyInstitution returns the first institution entity with the given role
+// that has a located_at relation (active or ended) to settlementID, or "".
+func (e *Engine) societyInstitution(settlementID, role string) string {
+	for _, inst := range e.entities {
+		if inst.Kind != EntityInstitution || inst.Attributes["role"] != role {
+			continue
+		}
+		for _, r := range e.relations {
+			if r.Kind == RelationLocatedAt && r.From == inst.ID && r.To == settlementID {
+				return inst.ID
+			}
+		}
+	}
+	return ""
+}
+
+// societyChain resolves institution -> office -> holder for one society role
+// as of e.now. Relations must be active at e.now (ActiveAt).
+//
+// It walks the relation list directly rather than nesting entity and relation
+// scans, so each lookup is linear in the number of relations.
+func (e *Engine) societyChain(settlementID, institutionRole, officeRole string) (institutionID, officeID, holderID string, ok bool) {
+	institutionID = ""
+	for _, r := range e.relations {
+		if r.Kind != RelationLocatedAt || r.To != settlementID || !r.ActiveAt(e.now) {
+			continue
+		}
+		en, found := e.entityByID(r.From)
+		if found && en.Kind == EntityInstitution && en.Attributes["role"] == institutionRole {
+			institutionID = en.ID
+			break
+		}
+	}
+	if institutionID == "" {
+		return "", "", "", false
+	}
+	officeID = ""
+	for _, r := range e.relations {
+		if r.Kind != RelationOfficeOf || r.To != institutionID || !r.ActiveAt(e.now) {
+			continue
+		}
+		en, found := e.entityByID(r.From)
+		if found && en.Kind == EntityOffice && en.Attributes["role"] == officeRole {
+			officeID = en.ID
+			break
+		}
+	}
+	if officeID == "" {
+		return "", "", "", false
+	}
+	for _, r := range e.relations {
+		if r.Kind != RelationHoldsOffice || r.To != officeID || !r.ActiveAt(e.now) {
+			continue
+		}
+		en, found := e.entityByID(r.From)
+		if found && en.Kind == EntityPerson {
+			return institutionID, officeID, en.ID, true
+		}
+	}
+	return "", "", "", false
+}
+
+// chronicleAt returns the active chronicle chain (institution, office,
+// holder) of a settlement as of e.now.
+func (e *Engine) chronicleAt(settlementID string) (institutionID, officeID, holderID string, ok bool) {
+	return e.societyChain(settlementID, "chronicle", "keeper")
+}
+
+// isLiterate reports whether settlementID has an active chronicle chain at
+// e.now.
+func (e *Engine) isLiterate(settlementID string) bool {
+	_, _, _, ok := e.chronicleAt(settlementID)
+	return ok
+}
+
+// speakerAt returns the active council chain (institution, office, holder) of
+// a settlement as of e.now.
+func (e *Engine) speakerAt(settlementID string) (institutionID, officeID, holderID string, ok bool) {
+	return e.societyChain(settlementID, "council", "speaker")
 }
 
 // Advance runs the simulation for the given number of steps. It returns
@@ -443,7 +610,7 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 			After:      []Field{{Name: "harvest", Value: harvest}},
 			Reason:     "annual harvest index below PoorHarvestThreshold",
 			Importance: 0.35,
-			Recorded:   s.Literate && 0.35 >= recordImportance,
+			Recorded:   e.isLiterate(s.ID) && 0.35 >= recordImportance,
 			Evidence:   Derived,
 			Detail:     map[string]string{"settlement": s.ID, "harvest": fmt.Sprintf("%.6f", harvest)},
 		})
@@ -526,7 +693,7 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 			Cause:      cause,
 			Reason:     reason,
 			Importance: 0.85,
-			Recorded:   s.Literate && 0.85 >= recordImportance,
+			Recorded:   e.isLiterate(s.ID) && 0.85 >= recordImportance,
 			Evidence:   Derived,
 			Detail: map[string]string{
 				"settlement": s.ID,
@@ -539,7 +706,7 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 		if cause != "" {
 			provenance = append(provenance, cause)
 		}
-		if s.Literate {
+		if e.isLiterate(s.ID) {
 			if cause != "" {
 				e.setBelief(s.ID, PropositionFamineCause, "poor_harvest", 0, 0.7, BeliefSourceObservation, target, provenance)
 			} else {
@@ -621,7 +788,7 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 			Cause:      cause,
 			Reason:     "available supply below demand",
 			Importance: 0.5,
-			Recorded:   s.Literate && 0.5 >= recordImportance,
+			Recorded:   e.isLiterate(s.ID) && 0.5 >= recordImportance,
 			Evidence:   Derived,
 			Detail: map[string]string{
 				"settlement":   s.ID,
@@ -683,25 +850,34 @@ func (e *Engine) abandon(s *Settlement, target Time, cause EventID) {
 		Cause:      cause,
 		Reason:     "population fell below one person",
 		Importance: 0.9,
-		Recorded:   s.Literate && 0.9 >= recordImportance,
+		Recorded:   e.isLiterate(s.ID) && 0.9 >= recordImportance,
 		Evidence:   Derived,
 		Detail:     map[string]string{"settlement": s.ID},
 	})
 }
 
-// emit assigns the next sequence number and ID, fills in the branch, and
+// emit assigns the next sequence number and ID, fills in the branch, resolves
+// the chronicle author of a recorded event when one is not already set, and
 // appends the event to the journal.
 func (e *Engine) emit(ev Event) EventID {
 	e.seq++
 	ev.ID = EventID(fmt.Sprintf("evt-%06d", e.seq))
 	ev.Branch = e.branch
 	ev.Seq = e.seq
+	if ev.Recorded && ev.Author == "" {
+		for _, subject := range ev.Subjects {
+			if inst, _, _, ok := e.chronicleAt(subject); ok {
+				ev.Author = inst
+				break
+			}
+		}
+	}
 	e.events = append(e.events, cloneEvent(ev))
 	// Automatic record: a durable chronicle entry for any recorded event.
 	if ev.Recorded {
 		e.nextRecord++
-		author := ""
-		if len(ev.Subjects) > 0 {
+		author := ev.Author
+		if author == "" && len(ev.Subjects) > 0 {
 			author = ev.Subjects[0]
 		}
 		e.records = append(e.records, Record{
@@ -778,6 +954,13 @@ var nameEnds = []string{
 // founding order.
 func settlementName(seed, index uint64) string {
 	rng := newStream(seed, streamNaming, index, 0)
+	return nameStarts[rng.IntN(len(nameStarts))] + nameEnds[rng.IntN(len(nameEnds))]
+}
+
+// personName returns a cosmetic person name derived from the seed and a
+// unique index on the person stream (stream 7).
+func personName(seed, index uint64) string {
+	rng := newStream(seed, streamPerson, index, 0)
 	return nameStarts[rng.IntN(len(nameStarts))] + nameEnds[rng.IntN(len(nameEnds))]
 }
 

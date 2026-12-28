@@ -12,13 +12,14 @@ changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
 
 ## Status
 
-The module is at version `0.12.0-alpha`. It has the simulation kernel and the
+The module is at version `0.13.0-alpha`. It has the simulation kernel and the
 subsistence slice, a mechanism scheduler, a plural entity and relation store
 with a relation lifecycle, a first-class belief store, information transport
 with tellings, river/lake/freshwater hydrology, ecology-driven carrying
 capacity in the substrate, multi-resource needs with scarcity, dynamic game
-and forest stocks with over-hunting and deforestation, and migration between
-settlements with satellite founding:
+and forest stocks with over-hunting and deforestation, migration between
+settlements with satellite founding, and institutions, offices, people, and
+scarcity-driven raids:
 
 - a static `Substrate` read from a yaee world (coarse lat/lon cells with land
   fraction, elevation, temperature, precipitation, coastal distance, land,
@@ -28,9 +29,16 @@ settlements with satellite founding:
 - initial `Settlement`s founded on habitable cells, each registered as an
   `Entity` of kind `settlement`, plus satellite settlements founded later
   under population pressure (so the settlement count can grow after time 0);
+- a society chain for every settlement at founding: a `council` institution,
+  a `speaker` office, and a `speaker` person; a literate settlement also gets
+  a `chronicle` institution, a `keeper` office, and a `keeper` person. All are
+  silently covered by `settlement_founded`, with relations `holds_office`,
+  `office_of`, and `located_at`;
 - an ordered mechanism schedule (phases; see `docs/mechanism-contract.md`) with
-  six built-in mechanisms: `ecology`, `subsistence`, `information`, `census`,
-  `migration`, and `settlement-fate`;
+  seven built-in mechanisms: `ecology`, `subsistence`, `information`, `census`,
+  `migration`, `conflict`, and `settlement-fate`;
+- event `Author` (the chronicle institution for recorded events at literate
+  settlements) and automatic record authorship from it;
 - a sample-level river map derived from erosion's `drainage_area` and
   `receiver` attributes (Strahler order, downstream receiver, lat/lon), plus
   per-cell river aggregation that raises freshwater and carrying capacity on
@@ -64,9 +72,10 @@ settlements with satellite founding:
   each transition into scarcity (recording the latest in `LastScarcity`), grows
   logistically toward an effective capacity scaled by dynamic stocks and
   `NeedSatisfaction`, can hold a mythic or empirical belief about a famine,
-  gets a census if literate, can send migrants to a better-off neighbour with
-  spare capacity, can found a satellite settlement under population pressure,
-  and can be abandoned;
+  keeps a chronicle and census if literate, can send migrants to a better-off
+  neighbour with spare capacity, can found a satellite settlement under
+  population pressure, can raid a richer neighbour for food when scarce, and
+  can be abandoned;
 - an entity and relation store where membership, allegiance, authority, and
   territorial control are typed, time-scoped relations, so a people or polity
   may have no territory and a place may be controlled by several entities;
@@ -96,19 +105,23 @@ settlements with satellite founding:
 
 Migration moves people (not resources) between one-hop transport neighbours
 and can found satellites on suitable unoccupied cells; its rules, events, and
-limits are in `docs/migration-contract.md`.
+limits are in `docs/migration-contract.md`. Institutions, offices, people,
+chronicle/speaker resolution, and scarcity-driven raids are specified in
+`docs/society-contract.md`.
 Deliberately not modelled yet: species-level ecology, cultivation, planting or
 game management, weather/fire/disease shocks to game and forest, small-scale
 spatial competition between neighbouring settlements, aquifers, reservoirs as
-artificial structures, trade, institutions as behaviour, conflict,
-technology, language, and multiple materialization levels. The substrate is
+artificial structures, trade, institutions beyond their founding chains,
+conflict beyond scarcity-driven one-hop raids, technology, language, and
+multiple materialization levels. The substrate is
 the seam where environment inputs arrive; `Substrate` falls back to
 latitude/elevation and precipitation formulas when the climate attributes are
 absent and derives flora and fauna from the biome when their attributes are
 absent. See `PLAN.md` for the slice list,
 `docs/needs-contract.md` for the needs model,
-`docs/ecology-dynamics-contract.md` for the dynamic game and forest stocks, and
-`docs/migration-contract.md` for migration and satellite founding.
+`docs/ecology-dynamics-contract.md` for the dynamic game and forest stocks,
+`docs/migration-contract.md` for migration and satellite founding, and
+`docs/society-contract.md` for institutions, offices, people, and raids.
 
 ## Inputs
 
@@ -164,11 +177,11 @@ do, and each journals what it did.
 |---|---|
 | `Substrate` | The static coarse cell grid read from one yaee world. Holds `Cells`, the attributes it used (including `FloraAttribute` and `FaunaAttribute`), and a `Hash`. |
 | `Cell` | One coarse cell: centre, area, land fraction, means, coast distance, land/river/lake sample counts, river/lake shares, max drainage area, max lake depth, freshwater, biome, flora, fauna, suitability, habitable area, capacity. |
-| `Settlement` | One inhabited place: population, resource stocks, dynamic wild game and forest densities, need satisfaction, scarcity, capacity, literacy, event references. |
+| `Settlement` | One inhabited place: population, resource stocks, dynamic wild game and forest densities, need satisfaction, scarcity, capacity, event references. Literacy is the active chronicle chain in the entity store, not a field. |
 | `ResourceKind` | A consumable resource name: `ResourceFood` (`food`), `ResourceWater` (`water`), `ResourceFuel` (`fuel`), in that fixed order. |
 | `ResourceStock` | One consumable stock of a settlement: `Kind` and `Stock` in person-years (JSON `kind`, `stock_person_years`). |
-| `Entity` | A thing with stable identity: settlement, person, people, polity, institution, or another kind. Not tied to territory. |
-| `Relation` | A typed, time-scoped edge between entities (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or another kind), with strength 0 to 1. |
+| `Entity` | A thing with stable identity: settlement, person, people, polity, institution, office, or another kind. Not tied to territory. |
+| `Relation` | A typed, time-scoped edge between entities (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, `holds_office`, `office_of`, `located_at`, or another kind), with strength 0 to 1. |
 | `Belief` | One proposition held by one entity: holder, proposition, numeric/label value, confidence, uncertainty, source, as-of day, provenance, accounts. |
 | `Record` | One durable record of an event: id, event, author, medium, claim, numeric, label, as-of day. |
 | `TravelEdge` | One directed edge of the overland transport graph: endpoints, great-circle distance, travel days. |
@@ -176,7 +189,7 @@ do, and each journals what it did.
 | `RiverMap` | Sample-level river network from a yaee world: counts and `RiverSegment`s with lat/lon, drainage area, Strahler order, and downstream receiver. |
 | `LakeMap` | Sample-level lake/basin map from a yaee world: counts, max depth, and `LakeSegment`s with lat/lon, floor elevation, spill elevation, and depth. |
 | `MechanismInfo` | The name, phase, stream, and description of one registered mechanism. |
-| `Event` | One immutable journal entry: id, branch, sequence, time, type, subjects, before/after fields, cause, contributors, reason, importance, recorded flag, evidence, detail. |
+| `Event` | One immutable journal entry: id, branch, sequence, time, type, subjects, author, before/after fields, cause, contributors, reason, importance, recorded flag, evidence, detail. |
 | `Snapshot` | The authoritative settlement state at one time, plus total population. |
 | `Patch` | Materialized fine detail for one settlement: households with members and workers. |
 | `Engine` | One branch of one running simulation. |
@@ -216,6 +229,7 @@ do, and each journals what it did.
 | `docs/ecology-dynamics-contract.md` | Dynamic settlement game and forest stocks, the `ecology` mechanism, depletion events, effective capacity, and config fields |
 | `docs/needs-contract.md` | Resource kinds, needs formulas, scarcity events, deaths, growth, and validation |
 | `docs/migration-contract.md` | Migration between settlements, satellite founding, config fields, events, and limits |
+| `docs/society-contract.md` | Institutions, offices, people, society chains, record authors, and scarcity-driven raids |
 | `docs/level-contract.md` | How coarse and fine levels refine each other |
 | `docs/event-schema.md` | Event schema, event types, recording and belief rules |
 | `docs/query-contract.md` | Views, queries, facts, gaps, causal chains |
@@ -237,6 +251,10 @@ cfg.SatelliteRadiusKm = 1500  // max distance from parent to a satellite cell;
                                 // 0 disables satellite founding
 cfg.SatellitePressure = 0.8   // share of effective capacity that triggers
                                 // satellite founding
+cfg.RaidChance = 0.25         // per-step probability a scarce settlement raids
+                                // a richer neighbour; 0 disables raids
+cfg.RaidShare = 0.1           // share of population raiding and of defender food
+cfg.RaidMortality = 0.1       // share of raiders dying on each side
 err := cfg.Validate()
 ```
 
@@ -337,8 +355,11 @@ deforestation := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventDef
 // Settlements can grow after time 0 as satellites are founded.
 migrations := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventMigration})
 foundings := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventSettlementFounded})
+// Scarcity-driven raids carry the chronicle institution as their author when recorded.
+raids := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventRaid})
 _ = migrations
 _ = foundings
+_ = raids
 ```
 
 Saving and loading:
@@ -446,6 +467,9 @@ writes an artifact. Every other `Config` field keeps its `DefaultConfig` value.
 | `-migration-rate` | float64 | 0.05 | share of a completely unsatisfied settlement's population that may leave per step, 0 to 1 |
 | `-satellite-radius-km` | float64 | 1500 | maximum distance from a parent settlement to a satellite target cell, km; 0 disables satellite founding |
 | `-satellite-pressure` | float64 | 0.8 | share of effective carrying capacity at which a satisfied settlement may found a satellite, > 0 and <= 1 |
+| `-raid-chance` | float64 | 0.25 | per-step probability that a scarce settlement raids a richer neighbour, 0 to 1; 0 disables raids |
+| `-raid-share` | float64 | 0.1 | share of population raiding and share of defender food sought, > 0 and <= 1 |
+| `-raid-mortality` | float64 | 0.1 | share of the raiding party that dies on each side, 0 to 1 |
 
 `query`
 
@@ -596,7 +620,7 @@ count. This is how you advance an artifact after GM edits such as `tell`,
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.12.0-alpha`.
+`version` prints `0.13.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -614,9 +638,10 @@ The same world, config, and command sequence give the same artifact bytes on
 the same CPU architecture; ARM and AMD may differ in floating-point rounding,
 as everywhere in this repository.
 
-The artifact records `simulation_version` (`0.12.0-alpha`), `format_version`
-(`11`), the mechanism schedule (including `ecology` before `subsistence` and
-`migration` between `census` and `settlement-fate`), the
+The artifact records `simulation_version` (`0.13.0-alpha`), `format_version`
+(`12`), the mechanism schedule (including `ecology` before `subsistence`,
+`migration` between `census` and `conflict`, and `conflict` before
+`settlement-fate`), the
 full `Config`, the embedded `Substrate`
 (including `Biome`, `Flora`, `Fauna`, `FloraAttribute`, `FaunaAttribute`, and
 its `Hash`), the `Branch` name, the `time_days`, the event sequence, every
@@ -660,7 +685,13 @@ determinism/round trip/branch/snapshot isolation, and corrupt stock validation
 recording, satellite founding guards, satellite fields/entities/beliefs/events
 and travel-graph rebuild, multi-step satellite determinism, round trips, and
 growing snapshots, and `last_scarcity_event` tracking (`migration_test.go`),
+society chains at founding and satellite founding, chain resolution and ending,
+census gating and chronicle authorship, frozen beliefs after ending a
+chronicle, literate event/record authorship, exact raid events and guards,
+raid determinism/round-trip/branch isolation, and unknown event-author
+rejection (`society_test.go`),
 determinism, invariants, causal chains, query
 views and gaps, artifact round trips and errors (including corrupt ecology,
-belief, record, resource, and game/forest fields), branch isolation, override
-journaling, and materialization conservation and surprise budgets.
+belief, record, resource, game/forest, and event-author fields), branch
+isolation, override journaling, and materialization conservation and surprise
+budgets.

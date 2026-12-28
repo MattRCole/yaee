@@ -11,7 +11,7 @@ background, not a specification.
 
 ## Status
 
-Version `0.12.0-alpha`. These milestones are done:
+Version `0.13.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
@@ -26,6 +26,7 @@ Version `0.12.0-alpha`. These milestones are done:
 10. Needs, resources, and scarcity (0.10.0-alpha).
 11. Dynamic game and forest stocks (0.11.0-alpha).
 12. Migration and satellite founding (0.12.0-alpha).
+13. Institutions, offices, people, and raids (0.13.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
@@ -45,7 +46,9 @@ effective-capacity growth, stock determinism/round trip/branch/snapshot
 isolation, dynamic stock artifact validation, migration amounts, selection,
 causes and recording, satellite founding and guards, multi-step satellite
 determinism, round trips, and growing snapshots, `last_scarcity_event`
-tracking, deterministic runs (including
+tracking, society chains at founding and satellite founding, chain ending,
+census gating and chronicle authorship, frozen beliefs, lottery-driven raids
+and guards, deterministic runs (including
 100 years), journal invariants, causal chains, the three query views, artifact
 round trips and errors, branch isolation, overrides, and materialization
 conservation and the surprise budget.
@@ -59,10 +62,11 @@ change.
 
 Next work is the vertical slices below: deeper materialization and GM
 operations, then full-scale runs and calibration. The mechanism registry,
-entity store, belief store with accumulated accounts, transport graph, record
-store, multi-resource needs, river/lake/ecology substrate, dynamic stocks, and
-migration/satellite founding are now in place for later mechanisms and
-environment inputs to plug into.
+entity store with society chains (institutions, offices, people), belief store
+with accumulated accounts, transport graph, record store with chronicle
+authors, multi-resource needs, river/lake/ecology substrate, dynamic stocks,
+migration/satellite founding, and scarcity-driven raids are now in place for
+later mechanisms and environment inputs to plug into.
 
 ## Representing a simulation: records and projections
 
@@ -161,8 +165,8 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `orderedMechanisms` sorts stably by phase; `Engine` snapshots the ordered
   list. Built in: `ecology` (phase 5, stream 0), `subsistence` (phase 10,
   stream 2), `information` (phase 15), `census` (phase 20), `migration`
-  (phase 25, stream 0), and `settlement-fate` (phase 30). The contract is
-  `docs/mechanism-contract.md`.
+  (phase 25, stream 0), `conflict` (phase 27, stream 8), and `settlement-fate`
+  (phase 30). The contract is `docs/mechanism-contract.md`.
 - **Founding**: candidates are cells with capacity at least
   `MinimumCapacity`, sorted by capacity descending then cell index; at most
   `MaxSettlements` are used. Each founds a settlement with 2% of capacity as
@@ -170,10 +174,13 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   (`pop * WaterConsumptionPerCapita`), one year of fuel
   (`pop * FuelConsumptionPerCapita`), `Game = clamp01(cell.Fauna)`,
   `Forest = clamp01(cell.Flora)`, `NeedSatisfaction = 1`, no `Scarcity`,
-  a deterministic name, and `Literate` drawn from the founding RNG stream
-  against `LiteracyRate`. Each settlement also gets an `Entity` of kind
-  `settlement`. Resource stocks are `ResourceStock{Kind, Stock}` entries in
-  fixed order food, water, fuel (`resources.go`).
+  and a deterministic name. Each settlement also gets an `Entity` of kind
+  `settlement` and a society chain from `foundSociety`: a council institution,
+  a speaker office, and a speaker person, plus for a literate settlement
+  (founding RNG draw against `LiteracyRate`) a chronicle institution, a keeper
+  office, and a keeper person, with `holds_office`/`office_of`/`located_at`
+  relations. Resource stocks are `ResourceStock{Kind, Stock}` entries in fixed
+  order food, water, fuel (`resources.go`).
 - **Ecology mechanism**: per active settlement with positive population, in
   founding order, `Game` and `Forest` first regenerate toward the cell's
   `Fauna` and `Flora` densities by `GameRegeneration`/`ForestRegeneration`,
@@ -220,10 +227,12 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   denominator is 0), without overwriting `s.Capacity`; growth is scaled by
   `NeedSatisfaction` and the `famine_nearby` belief, and patches are reconciled
   with the aggregate. Details are in `docs/needs-contract.md`.
-- **Census mechanism**: for literate settlements with positive population,
-  every `CensusYears` from the last census (`target - population belief's
-  as_of_days >= CensusYears * 365`): journals a census and updates the
-  population belief in the first-class belief store.
+- **Census mechanism**: for settlements with positive population and an
+  active chronicle chain (`chronicleAt` succeeds), every `CensusYears` from
+  the last census (`target - population belief's as_of_days >= CensusYears *
+  365`): journals a census authored by the chronicle institution with the
+  keeper office/person in its detail, and updates the population belief in the
+  first-class belief store.
 - **Migration mechanism**: for each active settlement with `Population > 0`
   and `NeedSatisfaction < 1`, in founding order, finds the one-hop transport
   neighbour with the most spare capacity (`Capacity - Population`) that is not
@@ -231,7 +240,8 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `NeedSatisfaction`; moves `min(floor(population * MigrationRate * (1 -
   NeedSatisfaction)), floor(spare))` people when at least 1, reconciles both
   patches, and journals a `migration` event with cause `LastScarcity` and
-  `Recorded = src.Literate || dst.Literate`. Then, for each settlement existing
+  `Recorded = isLiterate(src.ID) || isLiterate(dst.ID)`. Then, for each
+  settlement existing
   at the start of the step, in founding order, a satisfied settlement
   (`NeedSatisfaction >= 1`, active, positive population) with
   `Population >= SatellitePressure * effectiveCapacity` (effective capacity > 0)
@@ -242,19 +252,34 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   floor(cell.Capacity * 0.02))` leaves the parent (skipped when parent
   `Population <= satPop`), creates the next `settlement-%04d` with founding
   resources, `Game`/`Forest`/`Capacity` from the cell, `NeedSatisfaction = 1`,
-  `Founded = target`, a founding population belief (confidence 0.9), and a
-  `settlement_founded` event with `detail.source = "satellite"` and
-  `detail.parent`; literacy uses the founding stream keyed by the new index and
-  `stepIndex+1`. The transport graph is rebuilt when any satellite is founded.
-  Details are in `docs/migration-contract.md`.
+  `Founded = target`, a society chain from `foundSociety`, a founding
+  population belief (confidence 0.9), and a `settlement_founded` event with
+  `detail.source = "satellite"`, `detail.parent`, `detail.council`, and when
+  literate `detail.chronicle`; literacy uses the founding stream keyed by the
+  new index and `stepIndex+1`. The transport graph is rebuilt when any
+  satellite is founded. Details are in `docs/migration-contract.md`.
+- **Conflict mechanism**: for each active scarce settlement (`NeedSatisfaction
+  < 1`, population > 0) in founding order, picks the one-hop transport
+  neighbour with the most food if it has strictly more food than the attacker,
+  draws `newStream(Seed, streamConflict, settlementIndex, stepIndex+1).Float64()
+  < RaidChance`, requires `population * RaidShare >= 1`, kills
+  `min(population, raiders * RaidMortality)` on each side, transfers
+  `min(defenderFood, defenderFood * RaidShare)` capped by
+  `StorageYears * attackerPopAfter * ConsumptionPerCapita`, preserves water and
+  fuel, reconciles patches, and journals a `raid` event with attacker/defender
+  populations, food, deaths, loot, satisfaction, and speaker leaders. Defaults:
+  `RaidChance` 0.25, `RaidShare` 0.1, `RaidMortality` 0.1. Details are in
+  `docs/society-contract.md`.
 - **Settlement-fate mechanism**: for active settlements whose population fell
   below 1 person: empties and abandons them, deletes any patch, and journals
   the abandonment with the same step's famine as cause when there was one.
 - **Journal**: every event has an ID `evt-%06d`, branch, sequence, time, type,
-  subjects, before/after numeric fields, optional cause and contributors,
-  reason, importance, recorded flag, evidence label, and string detail map.
-  Records are events with `Recorded` true; beliefs live in the first-class
-  belief store and are snapshotted per time.
+  subjects, optional author (the chronicle institution that recorded it),
+  before/after numeric fields, optional cause and contributors, reason,
+  importance, recorded flag, evidence label, and string detail map.
+  Records are events with `Recorded` true; automatic records use the event's
+  author when set, otherwise its first subject. Beliefs live in the
+  first-class belief store and are snapshotted per time.
 - **Projections**: `Query` answers `population` and `famine_cause` in the
   truth, record, or belief view. `QueryEvents` filters the journal. `Explain`
   walks `Cause` and finds descendants.
@@ -286,7 +311,7 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `1 - FamineFearGrowthPenalty * confidence`. The contract is
   `docs/information-contract.md`.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 11`, and `simulation_version: "0.12.0-alpha"`, specified in
+  `format_version: 12`, and `simulation_version: "0.13.0-alpha"`, specified in
   `docs/artifact.md`. It records the mechanism schedule, config, substrate
   (including hydrology and ecology fields), entities, relations, beliefs (with
   their accounts), tellings, records, and per-snapshot beliefs, and rejects an
@@ -312,7 +337,7 @@ Settled:
 | Relation history | Relations hold on `[from_days, to_days)`; ended relations are kept, and as-of membership/authority is derived from intervals rather than from entity snapshots. |
 | Beliefs | Beliefs are first-class state keyed by `(holder, proposition)`, never fields on a settlement. Each snapshot carries the beliefs in force at its time. A belief aggregates `BeliefAccount`s: local updates reset it to one account, and each arriving telling appends one. `Numeric` is the confidence-weighted mean, `Uncertainty` the weighted population standard deviation (the error bar), `Label` the confidence-weighted winning label, and `Confidence = meanConfidence * labelAgreement`. Sources name how the belief arose; beliefs are always labelled `uncertain` in fact queries and never promoted to truth. Mechanisms update beliefs internally; `SetBelief` is the journaled GM command. |
 | Drift and tellings | Relaying (hops >= 2) multiplies the numeric value by `exp(TellingDrift * z)` with `z` from stream 6 keyed by the new telling's sequence and hop count; labels are carried verbatim. `Tell` is the GM command for a first-hop telling of any proposition. Every delivered telling becomes an account and relays while under `TellingMaxHops` and above confidence 0.1. |
-| Records | Every `Event` with `Recorded == true` creates an automatic `Record` (`medium: "chronicle"`, author = first subject). `AddRecord` creates a GM record with a custom medium and a `Claim`/`Numeric`/`Label` that may differ from truth, journaled as `record_added` (`recorded: false`). Records are never truth. |
+| Records | Every `Event` with `Recorded == true` creates an automatic `Record` (`medium: "chronicle"`, author = `Event.Author` when non-empty, otherwise first subject). For recorded events at a settlement with an active chronicle chain, `Event.Author` is the chronicle institution. `AddRecord` creates a GM record with a custom medium and a `Claim`/`Numeric`/`Label` that may differ from truth, journaled as `record_added` (`recorded: false`). Records are never truth. |
 | Transport graph | Slice 1 derives an undirected k-nearest-neighbour graph from settlement positions (k = `TravelNeighbors`, default 3) with great-circle distances and `TravelDays = max(1, ceil(distance / TravelSpeedKmPerDay))`, stored as directed edges. It is derived state, rebuilt on read and copied on branch. Later channels add edges or shorten travel times without changing tellings. |
 | Tellings | A telling is one hop of a claim between settlements with origin event, confidence, channel, hop count, sent/arrival days, and delivery state. Delivery happens at the first step boundary at or after `Arrives`. Confidence multiplies by `TellingDecay` per relay hop and stops at `TellingMaxHops` or confidence below 0.1. Numeric values drift on relay hops by `TellingDrift`; labels are carried verbatim. Arrival appends an account to the receiver's belief with source `telling`; every delivered telling is appended and may relay. |
 | Belief-driven decisions | Mechanisms may read beliefs as well as truth. In slice 1, subsistence growth is scaled by `1 - FamineFearGrowthPenalty * confidence` when a settlement believes `famine_nearby` = `famine`. Reading a belief never creates a truth event. |
@@ -321,10 +346,12 @@ Settled:
 | Ecology and carrying capacity | Each cell's biome is classified deterministically from temperature, precipitation, elevation, and land fraction; flora (vegetation productivity) and fauna (wild animal resource density) are distinct 0..1 factors derived from the biome, freshwater, temperature, and precipitation, or read from optional `flora`/`fauna` attributes; capacity is `CarryingCapacityPerKm2 * HabitableAreaKm2 * (0.7*Flora + 0.3*Fauna)`, never negative and increasing in both flora and fauna. Details in `docs/ecology-contract.md`. |
 | Missing inputs | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora and fauna attributes are used when present; otherwise biome/climate derivation is used. A bare world with neither still runs and has positive capacity on habitable land. Species-level dynamics and cultivation are not modelled yet. |
 | Dynamic game and forest | Each settlement carries `Game` and `Forest`, 0..1, founded at the cell's `Fauna`/`Flora`. The `ecology` mechanism (phase 5, before `subsistence`) regenerates each toward the cell carrying density (`GameRegeneration`/`ForestRegeneration`) and harvests by `pressure * GameHarvestAtCapacity`/`ForestHarvestAtCapacity`, where `pressure = clamp01(population / max(1, capacity))`. `overhunting`/`deforestation` fire only on a transition below `carry * DepletionThreshold`. Game adds wild food (`GameYieldPerCapita`), forest sets the fuel supply factor, and both set the effective-capacity ratio for growth (`ecology-dynamics-contract.md`). |
-| Migration and satellites | The `migration` mechanism (phase 25, after `census` and before `settlement-fate`, stream 0) moves people from an active settlement with `NeedSatisfaction < 1` and positive population to the one-hop transport neighbour with the most spare capacity that is better satisfied, by `min(floor(pop * MigrationRate * (1 - NeedSatisfaction)), floor(spare))` people, reconciling patches. A satisfied settlement at or above `SatellitePressure * effectiveCapacity` founds at most one satellite per step on the nearest unoccupied cell with `LandFraction > 0` and `Capacity >= MinimumCapacity` within `SatelliteRadiusKm`: `satPop = max(1, floor(cell.Capacity * 0.02))` leaves the parent, and the new settlement gets the next ID, founding resources/belief, and an entity; the transport graph is rebuilt. Defaults: `MigrationRate` 0.05, `SatelliteRadiusKm` 1500, `SatellitePressure` 0.8. Details in `docs/migration-contract.md`. |
+| Society and literacy | Every settlement gets a council/speaker chain at founding; a seeded founding draw against `LiteracyRate` decides whether it also gets a chronicle/keeper chain. No `Settlement.Literate` field: `speakerAt` and `chronicleAt` resolve active chains at `e.now`, and `isLiterate` is true when `chronicleAt` succeeds. Ending the keeper's `holds_office` relation stops censuses and new records. Detail in `docs/society-contract.md`. |
+| Conflict | The `conflict` mechanism (phase 27, stream 8, after `migration` and before `settlement-fate`) lets an active scarce settlement (`NeedSatisfaction < 1`) raid the one-hop neighbour with the most food if that neighbour has strictly more food, with probability `RaidChance` per step. `raiders = population * RaidShare` (must be >= 1); both sides lose `min(population, raiders * RaidMortality)`; loot is `min(defenderFood, defenderFood * RaidShare)` capped by the attacker's `StorageYears * attackerPopAfter * ConsumptionPerCapita`; water and fuel are preserved. Journals `raid` with before/after populations and food, deaths, loot, satisfaction, and speaker leaders. Defaults: `RaidChance` 0.25, `RaidShare` 0.1, `RaidMortality` 0.1. Detail in `docs/society-contract.md`. |
+| Migration and satellites | The `migration` mechanism (phase 25, after `census` and before `conflict` and `settlement-fate`, stream 0) moves people from an active settlement with `NeedSatisfaction < 1` and positive population to the one-hop transport neighbour with the most spare capacity that is better satisfied, by `min(floor(pop * MigrationRate * (1 - NeedSatisfaction)), floor(spare))` people, reconciling patches. A satisfied settlement at or above `SatellitePressure * effectiveCapacity` founds at most one satellite per step on the nearest unoccupied cell with `LandFraction > 0` and `Capacity >= MinimumCapacity` within `SatelliteRadiusKm`: `satPop = max(1, floor(cell.Capacity * 0.02))` leaves the parent, and the new settlement gets the next ID, founding resources/belief, and an entity; the transport graph is rebuilt. Defaults: `MigrationRate` 0.05, `SatelliteRadiusKm` 1500, `SatellitePressure` 0.8. Details in `docs/migration-contract.md`. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 11, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities, relations, beliefs, tellings, records, events, settlements (with `resources`, `game`, `forest`, `need_satisfaction`, `scarcity`, `last_scarcity_event`), snapshots (with beliefs), patches. |
+| Artifact | JSON object, magic `SIMU`, format version 12, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities (including society institutions, offices, and people), relations (including `holds_office`, `office_of`, `located_at`), beliefs, tellings, records, events (with `author`), settlements (with `resources`, `game`, `forest`, `need_satisfaction`, `scarcity`, `last_scarcity_event`; no `literate`), snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
 
 Open questions:
@@ -679,8 +706,8 @@ Done when:
   spare capacity, choosing the most spare capacity (ties lower index), by
   `floor(population * MigrationRate * (1 - NeedSatisfaction))` capped by spare,
   and emit `migration` with the documented before/after fields, cause
-  `LastScarcity`, reason, importance 0.4, `Recorded = src.Literate ||
-  dst.Literate`, and detail.
+  `LastScarcity`, reason, importance 0.4,
+  `Recorded = isLiterate(src.ID) || isLiterate(dst.ID)`, and detail.
 - A satisfied settlement with positive population at or above
   `SatellitePressure * effectiveCapacity` founds at most one satellite per step
   on the nearest unoccupied cell with `LandFraction > 0` and
@@ -707,14 +734,73 @@ Done when:
   `docs/needs-contract.md`, `docs/ecology-dynamics-contract.md`,
   `docs/information-contract.md`, README, `doc.go`, and this plan).
 
-### 13. Materialization and GM operations
+### 13. Institutions, offices, people, and raids (done, 0.13.0-alpha)
+
+Replace the `Settlement.Literate` flag with an institution/office/person chain
+and add scarcity-driven conflict between neighbouring settlements.
+
+Done when:
+
+- `entity.go` has `EntityOffice = "office"`, `RelationHoldsOffice =
+  "holds_office"`, `RelationOfficeOf = "office_of"`, and
+  `RelationLocatedAt = "located_at"`.
+- Every settlement gets a council institution, speaker office, speaker person,
+  and `holds_office`/`office_of`/`located_at` relations at founding; a literate
+  settlement (seeded founding draw) also gets a chronicle institution, keeper
+  office, keeper person, and the same three relations. All are created
+  silently by `foundSociety` and covered by `settlement_founded`; no extra
+  journal events.
+- `Settlement.Literate` and its JSON member are removed; every behaviour that
+  depended on it uses `isLiterate(settlementID)`, which is true when
+  `chronicleAt` resolves an active chronicle/keeper/keeper-person chain at
+  `e.now`. `speakerAt` resolves the council/speaker/person chain.
+- Ending the keeper's `holds_office` relation via `EndRelation` stops censuses
+  and new recorded mechanism events for that settlement, while other
+  settlements continue; the population belief stays frozen and queryable.
+- `Event` has `Author` (`author`, omitted when empty), set by `emit` to the
+  chronicle institution for recorded events at settlements with an active
+  chronicle; automatic records use `Event.Author` when non-empty, otherwise
+  `Subjects[0]`. The census event sets `Author` to the chronicle institution
+  and its detail names settlement, institution, office, and holder. `Read`
+  rejects a non-empty unknown event author with `ErrCorrupt`.
+- `settlement_founded` detail keeps `literate` and adds `council`, and
+  `chronicle` when literate, for initial and satellite foundings.
+- `EventRaid = "raid"`, `PhaseConflict = 27` (`conflict`), and the `conflict`
+  mechanism (stream 8, after `migration` before `settlement-fate`) let a scarce
+  settlement with `NeedSatisfaction < 1` raid the one-hop neighbour with the
+  most food if it has strictly more food; the seeded draw is
+  `newStream(Seed, 8, settlementIndex, stepIndex+1).Float64() < RaidChance`;
+  raiders are `population * RaidShare` (>= 1); both sides lose
+  `min(population, raiders * RaidMortality)`; loot is up to the defender's
+  `RaidShare` capped by the attacker's storage cap; water and fuel are
+  preserved; the `raid` event has the documented before/after fields, cause
+  `LastScarcity`, reason, importance 0.7, recorded when either side has an
+  active chronicle, and speaker leaders in detail.
+- `Config` adds and validates `RaidChance` (0.25, finite `[0, 1]`),
+  `RaidShare` (0.1, finite `(0, 1]`), and `RaidMortality` (0.1, finite
+  `[0, 1]`), with `simulation run` flags `-raid-chance`, `-raid-share`, and
+  `-raid-mortality`.
+- Artifact format version 12 and module version `0.13.0-alpha`; `Event` JSON
+  has `author`, `Settlement` has no `literate`, society entities and relations
+  round-trip and are branch-isolated, and two identical runs are byte-identical.
+- `society_test.go` covers founding chains, chain resolution and ending, census
+  gating/author/detail, frozen beliefs after ending a chronicle, literate event
+  and record authors, satellite society chains and censuses, exact raid events
+  and guards, determinism, artifact round trip, branch isolation, and unknown
+  event author rejection.
+- Documentation: `docs/society-contract.md` (plus updates to
+  `docs/entity-contract.md`, `docs/artifact.md`, `docs/event-schema.md`,
+  `docs/mechanism-contract.md`, `docs/query-contract.md`,
+  `docs/migration-contract.md`, README, `doc.go`, and this plan).
+
+### 14. Materialization and GM operations
 
 Multiple levels (settlement, locality, scene), event-refinement budgets, the
 repair ladder, and branch/rewind operations with the bill shown before applying.
 Done when the same history can be queried at coarse and fine levels without
 contradictions, and every revision is journaled with a cause.
 
-### 14. Full-scale runs and calibration
+### 15. Full-scale runs and calibration
 
 Run on the 25 km default world over a long history, measure runtime, artifact
 size, and memory, and calibrate mechanisms against the research notes'
@@ -731,5 +817,5 @@ calibration checks and stays within the stated storage budget.
   `docs/query-contract.md`, `docs/artifact.md`, `docs/rivers-contract.md`,
   `docs/lakes-contract.md`, `docs/ecology-contract.md`,
   `docs/ecology-dynamics-contract.md`, `docs/needs-contract.md`,
-  `docs/migration-contract.md`) in step with
+  `docs/migration-contract.md`, `docs/society-contract.md`) in step with
   the code.

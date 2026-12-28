@@ -24,6 +24,7 @@ const (
 	EventFamine              EventType = "famine"
 	EventScarcity            EventType = "scarcity"
 	EventMigration           EventType = "migration"
+	EventRaid                EventType = "raid"
 	EventSettlementAbandoned EventType = "settlement_abandoned"
 	EventCensus              EventType = "census"
 	EventPatchMaterialized   EventType = "patch_materialized"
@@ -73,6 +74,9 @@ type Event struct {
 	Type EventType `json:"type"`
 	// Subjects are the entities affected, in a fixed order.
 	Subjects []string `json:"subjects,omitempty"`
+	// Author is the entity ID of the chronicle institution that recorded the
+	// event, or empty when the event was not recorded by a chronicle.
+	Author string `json:"author,omitempty"`
 	// Before holds the changed fields before the event.
 	Before []Field `json:"before,omitempty"`
 	// After holds the changed fields after the event.

@@ -12,9 +12,9 @@ Normative words: **must**, **should**, **may**.
 ## 1. The `migration` mechanism
 
 `PhaseMigration Phase = 25`, whose `String()` is `"migration"`, runs after
-`census` (20) and before `settlement-fate` (30). `migrationMechanism` is
-registered in `init()` after `censusMechanism` and before
-`settlementFateMechanism`, with:
+`census` (20) and before `conflict` (27) and `settlement-fate` (30).
+`migrationMechanism` is registered in `init()` after `censusMechanism` and
+before `conflictMechanism` and `settlementFateMechanism`, with:
 
 - `Name`: `"migration"`
 - `Phase`: `PhaseMigration` (25)
@@ -78,7 +78,7 @@ and draws no random numbers.
 | `contributors` | omitted |
 | `reason` | `population left a scarce settlement for one with more room` |
 | `importance` | 0.4 |
-| `recorded` | `src.Literate \|\| dst.Literate` |
+| `recorded` | `isLiterate(src.ID) \|\| isLiterate(dst.ID)` |
 | `evidence` | `derived` |
 | `detail` | `from`, `to` (settlement IDs); `migrants`, `from_need_satisfaction`, `to_need_satisfaction` (floats formatted `%.6f`) |
 
@@ -172,13 +172,19 @@ is founded: the parent must not be emptied. Otherwise:
   - `Game = clamp01(cell.Fauna)`, `Forest = clamp01(cell.Flora)`;
   - `NeedSatisfaction = 1`, `Scarcity = nil`;
   - `Capacity = cell.Capacity`;
-  - `Literate = newStream(Seed, streamFounding, uint64(nextSettlement-1),
-    uint64(stepIndex+1)).Float64() < LiteracyRate` (the initial foundings at
-    time 0 used step 0, so satellites draw a distinct stream);
   - `Founded = target` (the step's end time), and no `Last*` event fields
     (`LastPoorHarvest`, `LastFamine`, `LastScarcity` all empty).
 - An `Entity` is appended with the same `ID`, `Kind = EntitySettlement`,
   `Name`, and `Created = target`.
+- The society chain is created by `foundSociety(&settlement, literate, target)`
+  with `literate = newStream(Seed, streamFounding,
+  uint64(nextSettlement-1), uint64(stepIndex+1)).Float64() < LiteracyRate`
+  (the initial foundings at time 0 used step 0, so satellites draw a distinct
+  stream). The council/speaker chain is always created; the
+  chronicle/keeper chain is created when `literate` is true. All its entities
+  have `Created = target` and all its relations `Since = target`, `Until = 0`,
+  `Strength = 1`, with no separate entity or relation events; see
+  [society-contract.md](society-contract.md).
 - The founding population belief is created with
   `e.setBelief(id, PropositionPopulation, "", math.Round(satPop), 0.9,
   BeliefSourceFounding, target, nil)`.
@@ -197,9 +203,9 @@ The event is emitted at `target` with:
 | `cause` | empty |
 | `reason` | `population pressure founds a satellite settlement` |
 | `importance` | 0.3 |
-| `recorded` | `newSettlement.Literate && 0.3 >= recordImportance` (i.e. literate) |
+| `recorded` | `literate && 0.3 >= recordImportance` (the seeded draw that created the chronicle chain) |
 | `evidence` | `derived` |
-| `detail` | `name`, `cell` (decimal), `literate` (`true`/`false`), `lat_deg`, `lon_deg` (`%.6f`), `source` = `satellite`, `parent` = parent settlement ID |
+| `detail` | `name`, `cell` (decimal), `literate` (`true`/`false`), `council` (council institution ID), `lat_deg`, `lon_deg` (`%.6f`), `source` = `satellite`, `parent` = parent settlement ID; and when literate `chronicle` (chronicle institution ID) |
 
 ### 3d. Transport graph
 
@@ -216,10 +222,12 @@ settlement list.
 
 ## 4. Artifact implications
 
-- Module `Version` is `0.12.0-alpha` and `ArtifactFormatVersion` is `11`.
-- `Settlement` JSON gains `last_scarcity_event` after `last_famine_event`,
-  omitted when empty. No extra numeric validation is applied to it beyond being
-  a string; `checkSettlement` validates the other settlement fields as before.
+- Module `Version` is `0.13.0-alpha` and `ArtifactFormatVersion` is `12`.
+- `Settlement` gained `last_scarcity_event` in format 11 and no longer carries
+  `literate` since format 12; literacy is the active chronicle chain in
+  `entities`/`relations`. No extra numeric validation is applied to
+  `last_scarcity_event` beyond being a string; `checkSettlement` validates the
+  other settlement fields as before.
 - The number of settlements is **not** fixed after time 0. Each step's snapshot
   contains the settlements that existed at that time, so later snapshots may
   have more entries than the time-0 snapshot, and `settlements` may grow over
@@ -251,4 +259,7 @@ settlement list.
   `TravelSpeedKmPerDay`); there are no roads, sea routes, or other channels,
   and no model of trade, remittances, or refugees beyond the one-hop move.
 - Satellite founding is deterministic and does not draw a random target cell;
-  only the new settlement's literacy uses the seeded founding stream.
+  only the new settlement's literacy (its chronicle chain) uses the seeded
+  founding stream. A satellite's society relations begin at `target`, so
+  `speakerAt`/`chronicleAt` at the pre-step `e.now` during that step do not yet
+  resolve them; they resolve once the step completes.

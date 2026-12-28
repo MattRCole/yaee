@@ -100,6 +100,19 @@ func TestValidateRejectsEachField(t *testing.T) {
 		{"SatellitePressure above one", func(c *Config) { c.SatellitePressure = 1.1 }},
 		{"SatellitePressure NaN", func(c *Config) { c.SatellitePressure = math.NaN() }},
 		{"SatellitePressure Inf", func(c *Config) { c.SatellitePressure = math.Inf(1) }},
+		{"RaidChance negative", func(c *Config) { c.RaidChance = -0.1 }},
+		{"RaidChance above one", func(c *Config) { c.RaidChance = 1.1 }},
+		{"RaidChance NaN", func(c *Config) { c.RaidChance = math.NaN() }},
+		{"RaidChance Inf", func(c *Config) { c.RaidChance = math.Inf(1) }},
+		{"RaidShare zero", func(c *Config) { c.RaidShare = 0 }},
+		{"RaidShare negative", func(c *Config) { c.RaidShare = -0.1 }},
+		{"RaidShare above one", func(c *Config) { c.RaidShare = 1.1 }},
+		{"RaidShare NaN", func(c *Config) { c.RaidShare = math.NaN() }},
+		{"RaidShare Inf", func(c *Config) { c.RaidShare = math.Inf(1) }},
+		{"RaidMortality negative", func(c *Config) { c.RaidMortality = -0.1 }},
+		{"RaidMortality above one", func(c *Config) { c.RaidMortality = 1.1 }},
+		{"RaidMortality NaN", func(c *Config) { c.RaidMortality = math.NaN() }},
+		{"RaidMortality Inf", func(c *Config) { c.RaidMortality = math.Inf(1) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

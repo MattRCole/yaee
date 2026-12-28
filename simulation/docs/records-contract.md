@@ -28,13 +28,20 @@ a `Record` with:
 
 - `ID = "record-%04d"` (incrementing `next_record`)
 - `EventID = ev.ID`, `EventType = ev.Type`
-- `Author = ev.Subjects[0]` if there is a subject, else empty
+- `Author = ev.Author` when non-empty, otherwise `ev.Subjects[0]` if there is
+  a subject, else empty. For recorded events at a settlement with an active
+  chronicle chain, `ev.Author` is that settlement's chronicle institution ID,
+  so the record's author is the chronicle institution, not the settlement.
 - `Medium = "chronicle"`
 - `AsOf = ev.Time`
 - `Claim`, `Numeric`, `Label` empty
 
-No extra event is emitted for an automatic record. Non-literate events
-(`Recorded == false`) produce no record.
+No extra event is emitted for an automatic record. Events with `Recorded ==
+false` (including events at settlements with no active chronicle chain) produce
+no record.
+In `emit`, a recorded event with an empty `Author` and a subject whose
+chronicle chain is active at `e.now` gets `Author` set to the chronicle
+institution ID.
 
 ## 3. GM records
 

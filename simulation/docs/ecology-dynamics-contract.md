@@ -70,9 +70,11 @@ density when starting at or below it.
 
 The step order is therefore: `ecology` (phase 5) updates the stocks,
 `subsistence` (phase 10) produces and consumes from them, `information` (15),
-`census` (20), `migration` (25), and `settlement-fate` (30). Migration moves
-people between settlements but carries no game or forest stocks (see
-[migration-contract.md](migration-contract.md)).
+`census` (20), `migration` (25), `conflict` (27), and `settlement-fate` (30).
+Migration moves people between settlements but carries no game or forest stocks
+(see [migration-contract.md](migration-contract.md)); conflict changes
+populations and food stocks but not game or forest (see
+[society-contract.md](society-contract.md)).
 
 ## 3. Depletion events
 
@@ -107,7 +109,7 @@ Exact fields:
 | `cause` | empty | empty |
 | `reason` | `game stock fell below DepletionThreshold of its carrying density` | `forest stock fell below DepletionThreshold of its carrying density` |
 | `importance` | 0.5 | 0.5 |
-| `recorded` | `Literate && 0.5 >= 0.2`, i.e. `Literate` | `Literate && 0.5 >= 0.2`, i.e. `Literate` |
+| `recorded` | `isLiterate(settlementID) && 0.5 >= 0.2`, i.e. active chronicle chain | `isLiterate(settlementID) && 0.5 >= 0.2`, i.e. active chronicle chain |
 | `evidence` | `derived` | `derived` |
 | `detail` | `settlement`, `game`, `carry_game`, `harvest_share` — floats formatted `%.6f` | `settlement`, `forest`, `carry_forest`, `harvest_share` — floats formatted `%.6f` |
 
@@ -196,13 +198,14 @@ Command flags for `simulation run`:
 
 ## 6. Artifact and validation
 
-- Module `Version` is `0.12.0-alpha` and `ArtifactFormatVersion` is `11`.
+- Module `Version` is `0.13.0-alpha` and `ArtifactFormatVersion` is `12`.
 - `Settlement` JSON members are, in order: `id`, `name`, `cell`, `lat_deg`,
   `lon_deg`, `population`, `resources`, `game`, `forest`, `need_satisfaction`,
-  `scarcity` (omitted when empty), `capacity_persons`, `literate`,
+  `scarcity` (omitted when empty), `capacity_persons`,
   `founded_days`, `abandoned`, `last_poor_harvest_event` (omitted when empty),
   `last_famine_event` (omitted when empty), `last_scarcity_event` (omitted when
-  empty).
+  empty). `literate` was removed in format version 12; literacy is the active
+  chronicle chain in `entities`/`relations`.
 - `Read` rejects with `ErrCorrupt` any top-level settlement or snapshot
   settlement whose `game` or `forest` is NaN, infinite, or outside `[0, 1]`.
 

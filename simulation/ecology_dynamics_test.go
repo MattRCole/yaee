@@ -80,7 +80,7 @@ func TestFoundingEcologyStocks(t *testing.T) {
 
 func TestMechanismsListEcologyFirst(t *testing.T) {
 	got := Mechanisms()
-	wantNames := []string{"ecology", "subsistence", "information", "census", "migration", "settlement-fate"}
+	wantNames := []string{"ecology", "subsistence", "information", "census", "migration", "conflict", "settlement-fate"}
 	if len(got) != len(wantNames) {
 		t.Fatalf("got %d mechanisms, want %d", len(got), len(wantNames))
 	}

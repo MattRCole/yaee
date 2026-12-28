@@ -487,8 +487,8 @@ func TestRecordsAutomaticAndGM(t *testing.T) {
 		if !ev.Recorded || rec.EventType != ev.Type || rec.AsOf != ev.Time {
 			t.Fatalf("record %+v does not match event %+v", rec, ev)
 		}
-		wantAuthor := ""
-		if len(ev.Subjects) > 0 {
+		wantAuthor := ev.Author
+		if wantAuthor == "" && len(ev.Subjects) > 0 {
 			wantAuthor = ev.Subjects[0]
 		}
 		if rec.Author != wantAuthor {

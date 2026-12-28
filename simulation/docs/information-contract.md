@@ -86,7 +86,7 @@ famine through its own beliefs (`famine_cause`, `population`).
 For a telling `t` that arrives at `target`:
 
 - Mark it delivered and journal `telling_arrived` with cause = `t.SentEvent`,
-  importance 0.25, evidence `derived`, and `recorded = receiver.Literate`.
+  importance 0.25, evidence `derived`, and `recorded = isLiterate(receiver.ID)`.
   `Before` holds the old belief's `confidence` when the receiver already had a
   belief for that proposition. `After` holds `t.Confidence`.
 - Append an account to the receiver's belief for `t.Proposition` (creating the
@@ -151,7 +151,7 @@ happened anywhere.
 - `after`: `confidence`.
 - `cause`: the telling's `sent_event`.
 - `reason`: `a telling arrived from <from>`.
-- `importance`: 0.25; `recorded`: `receiver.Literate`; `evidence`: `derived`.
+- `importance`: 0.25; `recorded`: `isLiterate(receiver.ID)`; `evidence`: `derived`.
 - `detail`: `telling`, `from`, `to`, `origin_event`, `proposition`, `label`,
   `confidence` (six decimals), `hops`, `channel`, `sent_days`, `arrives_days`.
 

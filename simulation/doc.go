@@ -14,10 +14,14 @@
 // scarcity when a resource's available supply falls below demand. A seeded
 // annual harvest can fail, a failed harvest can cause a famine, water or fuel
 // scarcity kills a share proportional to ScarcityMortality, and loss of life
-// can abandon a settlement. Literate settlements keep a census and a chronicle;
-// non-literate ones hold mythic beliefs instead. A GM can override state and
-// fork the history with Branch, and can Materialize a settlement into
-// households to exercise the refinement contract.
+// can abandon a settlement. Every settlement gets a society chain at founding:
+// a council institution, a speaker office, and a speaker person. A seeded
+// founding draw decides whether it is literate: a literate settlement also gets
+// a chronicle institution, a keeper office, and a keeper person, which hold
+// its census and records. Settlements without an active chronicle chain hold
+// mythic beliefs instead. A GM can override state and fork the history with
+// Branch, and can Materialize a settlement into households to exercise the
+// refinement contract.
 //
 // Mechanisms are registered in the package and run in phase order each step
 // (Mechanisms reports them); see docs/mechanism-contract.md. Entities and
@@ -59,13 +63,19 @@
 // food production, Forest sets fuel production, and both scale the effective
 // carrying capacity used for growth. See docs/ecology-dynamics-contract.md.
 //
-// The migration mechanism (phase 25, after census and before settlement-fate)
-// moves people from a scarce settlement to a one-hop transport neighbour with
-// spare capacity and higher need satisfaction, and lets a satisfied settlement
-// above SatellitePressure of its effective capacity found a satellite on the
-// nearest unoccupied suitable cell within SatelliteRadiusKm. Each settlement
-// records the most recent scarcity event in LastScarcity. See
+// The migration mechanism (phase 25, after census and before conflict and
+// settlement-fate) moves people from a scarce settlement to a one-hop transport
+// neighbour with spare capacity and higher need satisfaction, and lets a
+// satisfied settlement above SatellitePressure of its effective capacity found
+// a satellite on the nearest unoccupied suitable cell within SatelliteRadiusKm.
+// Each settlement records the most recent scarcity event in LastScarcity. See
 // docs/migration-contract.md.
+//
+// The conflict mechanism (phase 27, stream 8) lets a scarce settlement raid a
+// one-hop transport neighbour with more food, killing people on both sides and
+// transferring food; it journals a raid event. Recorded events carry the
+// chronicle institution as their Author, and automatic records use it when set.
+// See docs/society-contract.md.
 //
 // Start from DefaultConfig and a world produced by yaee:
 //

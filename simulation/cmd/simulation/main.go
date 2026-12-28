@@ -263,6 +263,9 @@ func runCommand(ctx context.Context, args []string) error {
 	migrationRate := fs.Float64("migration-rate", simulation.DefaultConfig().MigrationRate, "share of a completely unsatisfied settlement's population that may leave per step, 0 to 1")
 	satelliteRadiusKm := fs.Float64("satellite-radius-km", simulation.DefaultConfig().SatelliteRadiusKm, "maximum distance from a parent settlement to a satellite target cell, km; 0 disables")
 	satellitePressure := fs.Float64("satellite-pressure", simulation.DefaultConfig().SatellitePressure, "share of effective carrying capacity at which a satisfied settlement may found a satellite, > 0 and <= 1")
+	raidChance := fs.Float64("raid-chance", simulation.DefaultConfig().RaidChance, "probability per step that a scarce settlement raids a richer neighbour, 0 to 1; 0 disables raids")
+	raidShare := fs.Float64("raid-share", simulation.DefaultConfig().RaidShare, "share of population raiding and share of defender food sought, > 0 and <= 1")
+	raidMortality := fs.Float64("raid-mortality", simulation.DefaultConfig().RaidMortality, "share of the raiding party that dies on each side of a raid, 0 to 1")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -299,6 +302,9 @@ func runCommand(ctx context.Context, args []string) error {
 	cfg.MigrationRate = *migrationRate
 	cfg.SatelliteRadiusKm = *satelliteRadiusKm
 	cfg.SatellitePressure = *satellitePressure
+	cfg.RaidChance = *raidChance
+	cfg.RaidShare = *raidShare
+	cfg.RaidMortality = *raidMortality
 	eng, err := simulation.New(w, cfg)
 	if err != nil {
 		return err

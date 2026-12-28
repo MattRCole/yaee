@@ -191,6 +191,20 @@ type Config struct {
 	// carrying capacity at which it may found a satellite settlement. Must be
 	// finite, > 0, and <= 1. Default 0.8.
 	SatellitePressure float64 `json:"satellite_pressure"`
+
+	// RaidChance is the probability, per step, that a scarce settlement with a
+	// richer neighbour raids it. Must be finite and in [0, 1]; 0 disables
+	// raids. Default 0.25.
+	RaidChance float64 `json:"raid_chance"`
+
+	// RaidShare is the share of the population that goes on a raid and the
+	// share of a defender's food stock the raiders try to take. Must be finite
+	// and in (0, 1]. Default 0.1.
+	RaidShare float64 `json:"raid_share"`
+
+	// RaidMortality is the share of the raiding party that dies on each side
+	// of a raid. Must be finite and in [0, 1]. Default 0.1.
+	RaidMortality float64 `json:"raid_mortality"`
 }
 
 // DefaultConfig returns the Earth-like configuration for a default 25 km yaee
@@ -235,6 +249,9 @@ func DefaultConfig() Config {
 		MigrationRate:             0.05,
 		SatelliteRadiusKm:         1500,
 		SatellitePressure:         0.8,
+		RaidChance:                0.25,
+		RaidShare:                 0.1,
+		RaidMortality:             0.1,
 	}
 }
 
@@ -355,6 +372,15 @@ func (c Config) Validate() error {
 	}
 	if math.IsNaN(c.SatellitePressure) || math.IsInf(c.SatellitePressure, 0) || !(c.SatellitePressure > 0) || c.SatellitePressure > 1 {
 		problems = append(problems, "SatellitePressure must be finite, greater than 0, and at most 1")
+	}
+	if math.IsNaN(c.RaidChance) || math.IsInf(c.RaidChance, 0) || c.RaidChance < 0 || c.RaidChance > 1 {
+		problems = append(problems, "RaidChance must be finite and between 0 and 1")
+	}
+	if math.IsNaN(c.RaidShare) || math.IsInf(c.RaidShare, 0) || !(c.RaidShare > 0) || c.RaidShare > 1 {
+		problems = append(problems, "RaidShare must be finite, greater than 0, and at most 1")
+	}
+	if math.IsNaN(c.RaidMortality) || math.IsInf(c.RaidMortality, 0) || c.RaidMortality < 0 || c.RaidMortality > 1 {
+		problems = append(problems, "RaidMortality must be finite and between 0 and 1")
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("%w: %s", ErrInvalidConfig, strings.Join(problems, "; "))

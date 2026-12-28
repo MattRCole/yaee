@@ -147,12 +147,13 @@ events, and config fields are in
     `after` (`population`, `food` = 0, `deaths`), `cause` =
     `Settlement.LastPoorHarvest` when non-empty (else empty), reason `food
     stock exhausted` or `food stock exhausted with no recorded poor harvest`,
-    importance 0.85, `recorded = Literate`, evidence `derived`, and detail
-    `settlement`, `deaths`, `harvest`.
+    importance 0.85, `recorded = isLiterate(settlementID)`, evidence `derived`,
+    and detail `settlement`, `deaths`, `harvest`.
   - `Settlement.LastFamine` is set to the event ID and the `famine_cause`
-    belief is updated exactly as before (literate: `poor_harvest` at 0.7 when
-    the cause is non-empty, else `unknown` at 0.3, source `observation`;
-    non-literate: a myth cause at 0.4, source `myth`).
+    belief is updated exactly as before (active chronicle chain:
+    `poor_harvest` at 0.7 when the cause is non-empty, else `unknown` at 0.3,
+    source `observation`; no active chronicle chain: a myth cause at 0.4,
+    source `myth`).
   - The `deaths` recorded for food in the scarcity event are these famine
     deaths.
 - **Water, then fuel**: after food deaths, in the order water, then fuel, if
@@ -219,7 +220,7 @@ Exact fields:
 | `cause` | for food scarcity: the `famine` event ID of the same step when there was one; otherwise empty |
 | `reason` | `available supply below demand` |
 | `importance` | 0.5 |
-| `recorded` | `Literate && 0.5 >= 0.2`, i.e. `Literate` |
+| `recorded` | `isLiterate(settlementID) && 0.5 >= 0.2`, i.e. active chronicle chain |
 | `evidence` | `derived` |
 | `detail` | `settlement`, `resource` (kind string), `stock_before`, `stock_after`, `production`, `demand`, `satisfaction`, `deaths` — floats formatted with `%.6f` |
 
@@ -237,10 +238,12 @@ fuel) for transitions only.
 
 `Settlement` JSON members, in order: `id`, `name`, `cell`, `lat_deg`,
 `lon_deg`, `population`, `resources`, `game`, `forest`, `need_satisfaction`,
-`scarcity` (omitted when empty), `capacity_persons`, `literate`,
+`scarcity` (omitted when empty), `capacity_persons`,
 `founded_days`, `abandoned`, `last_poor_harvest_event` (omitted when empty),
 `last_famine_event` (omitted when empty), `last_scarcity_event` (omitted when
-empty). `food_person_years` no longer exists.
+empty). `food_person_years` no longer exists, and `literate` was removed in
+format version 12 (literacy is the active chronicle chain in
+`entities`/`relations`).
 
 `resources` is always present and never `null`: an array of objects
 `{"kind": <kind>, "stock_person_years": <number>}`. `need_satisfaction` is

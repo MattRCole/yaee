@@ -112,10 +112,11 @@ quantity.
   `AsOf` = its `as_of_days`, `Evidence` = `uncertain`, `Provenance` = its
   `provenance`,
   `Explanation` = `the settlement's own last figure, held since day <as_of_days>`.
-- A non-literate settlement never updates this; it keeps its founding figure
-  with confidence 0.9 and `AsOf` 0. A literate settlement updates it at every
-  census to the rounded population (confidence 0.95) with the census event as
-  provenance.
+- A settlement without an active chronicle chain never updates this; it keeps
+  its founding figure with confidence 0.9 and `AsOf` 0 (or its last census
+  figure if its chronicle later ended). A settlement with an active chronicle
+  chain updates it at every census to the rounded population (confidence 0.95)
+  with the census event as provenance.
 
 #### `famine_cause`
 
@@ -152,9 +153,9 @@ quantity.
   wrong`. `Provenance` is not copied onto the fact for this property; the belief
   itself carries `[famine event, poor_harvest event]` when it exists.
 
-Belief values in slice 1 are `poor_harvest` or `unknown` for literate
-settlements, and one of `divine_wrath`, `bad_omens`, `cursed_water`,
-`ancestral_displeasure`, or `wandering_spirits` for non-literate settlements.
+Belief values in slice 1 are `poor_harvest` or `unknown` for settlements with an
+active chronicle chain, and one of `divine_wrath`, `bad_omens`, `cursed_water`,
+`ancestral_displeasure`, or `wandering_spirits` for settlements without one.
 
 ### Settlement state in snapshots
 
@@ -225,6 +226,17 @@ The full contract is [entity-contract.md](entity-contract.md). In short:
   `relation_ended` (all importance 0.1, `recorded: false`, evidence
   `observed`). A people or polity may have no `controls` relations at all, and
   a place may have several `controls` relations at once.
+
+Society entities use the standard kinds `institution`, `office`, and `person`,
+with the relation kinds `holds_office` (person -> office), `office_of` (office
+-> institution), and `located_at` (institution -> settlement or place). Every
+settlement gets a council/speaker chain at founding; a literate settlement also
+gets a chronicle/keeper chain. The internal `speakerAt` and `chronicleAt`
+helpers resolve these chains through active relations at the engine's current
+time, and `isLiterate` is true when `chronicleAt` succeeds. Ending a relation
+with `EndRelation` breaks the chain. See
+[entity-contract.md](entity-contract.md) and
+[society-contract.md](society-contract.md).
 
 Slice 1's fact queries (`population`, `famine_cause`) do not read the entity
 and relation store yet; later mechanisms will.
@@ -345,8 +357,11 @@ type Record struct {
 ```
 
 - Automatic records: every `emit` of an event with `Recorded == true` appends a
-  `Record` with `Medium = "chronicle"`, `Author = Subjects[0]` (or empty), and
-  empty claim/numeric/label.
+  `Record` with `Medium = "chronicle"`, `Author = Event.Author` when non-empty,
+  otherwise `Subjects[0]` when there is a subject, otherwise empty, and empty
+  claim/numeric/label. For a recorded event at a settlement with an active
+  chronicle chain, `Event.Author` is that settlement's chronicle institution ID,
+  so the record's author is the chronicle institution, not the settlement.
 - `Records() []Record` returns all records in creation order.
 - `QueryRecords(RecordQuery{EventID, EventType, Author, Medium, AsOf}) []Record`
   filters by all non-empty fields and `AsOf <= asOf` (0 means now).

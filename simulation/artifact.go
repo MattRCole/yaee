@@ -17,9 +17,9 @@ const (
 	ArtifactMagic = "SIMU"
 	// ArtifactFormatVersion is the format version Write produces and Read
 	// accepts.
-	ArtifactFormatVersion = 11
+	ArtifactFormatVersion = 12
 	// Version is the simulation module version recorded in artifacts.
-	Version = "0.12.0-alpha"
+	Version = "0.13.0-alpha"
 )
 
 // ErrMechanismMismatch means the mechanisms recorded in the artifact differ
@@ -186,6 +186,11 @@ func Read(r io.Reader) (*Engine, error) {
 			return nil, fmt.Errorf("%w: duplicate entity id %q", ErrCorrupt, en.ID)
 		}
 		entityIDs[en.ID] = true
+	}
+	for i, ev := range a.Events {
+		if ev.Author != "" && !entityIDs[ev.Author] {
+			return nil, fmt.Errorf("%w: event %d %q names an unknown author %q", ErrCorrupt, i, ev.ID, ev.Author)
+		}
 	}
 	for i, rel := range a.Relations {
 		if rel.ID == "" || rel.Kind == "" || rel.From == "" || rel.To == "" {

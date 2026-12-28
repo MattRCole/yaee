@@ -25,6 +25,7 @@ const (
 	EntityPeople      = "people"
 	EntityPolity      = "polity"
 	EntityInstitution = "institution"
+	EntityOffice      = "office"
 )
 
 // Standard relation kinds. Relation kinds are an open string vocabulary; these
@@ -46,6 +47,13 @@ const (
 	// RelationMeetsAt points from a group or institution to a place where it
 	// meets. It confers no territorial control.
 	RelationMeetsAt = "meets_at"
+	// RelationHoldsOffice points from a person to the office they hold.
+	RelationHoldsOffice = "holds_office"
+	// RelationOfficeOf points from an office to the institution it serves.
+	RelationOfficeOf = "office_of"
+	// RelationLocatedAt points from an institution to the settlement (or place
+	// entity) where it is located.
+	RelationLocatedAt = "located_at"
 )
 
 // Entity is a thing with a stable identity: a settlement, person, people,
@@ -137,9 +145,18 @@ func (e *Engine) Entities() []Entity {
 
 // Entity returns a copy of one entity by ID.
 func (e *Engine) Entity(id string) (Entity, bool) {
+	en, ok := e.entityByID(id)
+	if !ok {
+		return Entity{}, false
+	}
+	return en.clone(), true
+}
+
+// entityByID returns a copy of one entity by ID, scanning in creation order.
+func (e *Engine) entityByID(id string) (Entity, bool) {
 	for _, en := range e.entities {
 		if en.ID == id {
-			return en.clone(), true
+			return en, true
 		}
 	}
 	return Entity{}, false

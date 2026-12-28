@@ -12,7 +12,7 @@ import (
 )
 
 // setSettlementState sets a settlement's migration-relevant state directly.
-func setSettlementState(e *Engine, id string, pop, capacity, need float64, literate bool) {
+func setSettlementState(e *Engine, id string, pop, capacity, need float64) {
 	idx := e.settlementIndex(id)
 	if idx < 0 {
 		panic("unknown settlement " + id)
@@ -21,7 +21,6 @@ func setSettlementState(e *Engine, id string, pop, capacity, need float64, liter
 	s.Population = pop
 	s.Capacity = capacity
 	s.NeedSatisfaction = need
-	s.Literate = literate
 }
 
 // setTravel replaces the engine's transport graph with directed edges from one
@@ -54,6 +53,7 @@ func TestMigrationMovesPeopleBetweenSettlements(t *testing.T) {
 	cfg := needConfig()
 	cfg.SatelliteRadiusKm = 0
 	cfg.MigrationRate = 0.05
+	cfg.LiteracyRate = 1
 
 	eng, err := New(w, cfg)
 	if err != nil {
@@ -65,12 +65,11 @@ func TestMigrationMovesPeopleBetweenSettlements(t *testing.T) {
 	for i := range eng.settlements {
 		eng.settlements[i].Population = 100
 		eng.settlements[i].NeedSatisfaction = 1
-		eng.settlements[i].Literate = false
 	}
 	srcID := eng.settlements[0].ID
 	dstID := eng.settlements[1].ID
-	setSettlementState(eng, srcID, 1000, 2000, 0.5, true)
-	setSettlementState(eng, dstID, 100, 1000, 1, false)
+	setSettlementState(eng, srcID, 1000, 2000, 0.5)
+	setSettlementState(eng, dstID, 100, 1000, 1)
 	cause := eng.emit(Event{Time: 0, Type: EventScarcity, Subjects: []string{srcID}})
 	eng.settlements[0].LastScarcity = cause
 	setTravel(eng, srcID, dstID)
@@ -148,19 +147,20 @@ func TestMigrationMovesPeopleBetweenSettlements(t *testing.T) {
 	}
 
 	t.Run("capped by spare capacity and no cause or record", func(t *testing.T) {
-		eng2, err := New(w, cfg)
+		cfg2 := cfg
+		cfg2.LiteracyRate = 0
+		eng2, err := New(w, cfg2)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i := range eng2.settlements {
 			eng2.settlements[i].Population = 100
 			eng2.settlements[i].NeedSatisfaction = 1
-			eng2.settlements[i].Literate = false
 		}
 		src := eng2.settlements[0].ID
 		dst := eng2.settlements[1].ID
-		setSettlementState(eng2, src, 1000, 2000, 0.5, false)
-		setSettlementState(eng2, dst, 995, 1000, 1, false) // 5 spare
+		setSettlementState(eng2, src, 1000, 2000, 0.5)
+		setSettlementState(eng2, dst, 995, 1000, 1) // 5 spare
 		eng2.settlements[0].LastScarcity = ""
 		setTravel(eng2, src, dst)
 
@@ -192,12 +192,20 @@ func TestMigrationMovesPeopleBetweenSettlements(t *testing.T) {
 		for i := range eng3.settlements {
 			eng3.settlements[i].Population = 100
 			eng3.settlements[i].NeedSatisfaction = 1
-			eng3.settlements[i].Literate = false
+		}
+		if err := eng3.Advance(context.Background(), 1); err != nil {
+			t.Fatal(err)
 		}
 		src := eng3.settlements[0].ID
 		dst := eng3.settlements[1].ID
-		setSettlementState(eng3, src, 1000, 2000, 0.5, false)
-		setSettlementState(eng3, dst, 100, 1000, 1, true)
+		if _, err := endSocietyHoldsOffice(eng3, src, "chronicle", "keeper"); err != nil {
+			t.Fatalf("ending source chronicle: %v", err)
+		}
+		if eng3.isLiterate(src) {
+			t.Fatal("source is still literate after ending its keeper relation")
+		}
+		setSettlementState(eng3, src, 1000, 2000, 0.5)
+		setSettlementState(eng3, dst, 100, 1000, 1)
 		setTravel(eng3, src, dst)
 
 		migrationMechanism{}.step(eng3, 0, Time(365))
@@ -233,10 +241,10 @@ func TestMigrationSelection(t *testing.T) {
 		equalNeed := eng.settlements[1].ID
 		full := eng.settlements[2].ID
 		valid := eng.settlements[3].ID
-		setSettlementState(eng, src, 1000, 2000, 0.4, false)
-		setSettlementState(eng, equalNeed, 100, 5000, 0.4, false) // not better off
-		setSettlementState(eng, full, 1000, 1000, 1, false)       // no spare
-		setSettlementState(eng, valid, 700, 1000, 1, false)       // spare 300
+		setSettlementState(eng, src, 1000, 2000, 0.4)
+		setSettlementState(eng, equalNeed, 100, 5000, 0.4) // not better off
+		setSettlementState(eng, full, 1000, 1000, 1)       // no spare
+		setSettlementState(eng, valid, 700, 1000, 1)       // spare 300
 		setTravel(eng, src, equalNeed, full, valid)
 
 		migrationMechanism{}.step(eng, 0, Time(365))
@@ -276,10 +284,10 @@ func TestMigrationSelection(t *testing.T) {
 		spare500 := eng.settlements[1].ID
 		spare800a := eng.settlements[2].ID
 		spare800b := eng.settlements[3].ID
-		setSettlementState(eng, src, 1000, 2000, 0.4, false)
-		setSettlementState(eng, spare500, 500, 1000, 1, false)
-		setSettlementState(eng, spare800a, 200, 1000, 1, false)
-		setSettlementState(eng, spare800b, 200, 1000, 1, false)
+		setSettlementState(eng, src, 1000, 2000, 0.4)
+		setSettlementState(eng, spare500, 500, 1000, 1)
+		setSettlementState(eng, spare800a, 200, 1000, 1)
+		setSettlementState(eng, spare800b, 200, 1000, 1)
 		setTravel(eng, src, spare500, spare800a, spare800b)
 
 		migrationMechanism{}.step(eng, 0, Time(365))
@@ -423,8 +431,12 @@ func TestMigrationSatelliteFounding(t *testing.T) {
 		t.Fatalf("satellite has Last* fields: %+v", sat)
 	}
 	wantLiterate := newStream(cfg.Seed, streamFounding, 1, 1).Float64() < cfg.LiteracyRate
-	if sat.Literate != wantLiterate {
-		t.Fatalf("satellite literate = %v, want %v (founding stream keyed by index 1, step+1 1)", sat.Literate, wantLiterate)
+	hasChronicle := eng.societyInstitution(sat.ID, "chronicle") != ""
+	if hasChronicle != wantLiterate {
+		t.Fatalf("satellite has chronicle = %v, want %v (founding stream keyed by index 1, step+1 1)", hasChronicle, wantLiterate)
+	}
+	if eng.societyInstitution(sat.ID, "council") == "" {
+		t.Fatal("satellite has no council institution")
 	}
 	if got, want := stockOf(t, sat, ResourceFood), wantSatPop*initialFoodYears; got != want {
 		t.Fatalf("satellite food = %v, want %v", got, want)
@@ -482,17 +494,21 @@ func TestMigrationSatelliteFounding(t *testing.T) {
 	if ev.Cause != "" || ev.Reason != "population pressure founds a satellite settlement" || ev.Importance != 0.3 || ev.Evidence != Derived {
 		t.Fatalf("satellite founding event = %+v", ev)
 	}
-	if ev.Recorded != (sat.Literate && 0.3 >= recordImportance) {
-		t.Fatalf("satellite founding recorded = %v, want %v", ev.Recorded, sat.Literate && 0.3 >= recordImportance)
+	if ev.Recorded != (wantLiterate && 0.3 >= recordImportance) {
+		t.Fatalf("satellite founding recorded = %v, want %v", ev.Recorded, wantLiterate && 0.3 >= recordImportance)
 	}
 	wantEventDetail := map[string]string{
 		"name":     sat.Name,
 		"cell":     fmt.Sprintf("%d", targetCell.Index),
-		"literate": fmt.Sprintf("%t", sat.Literate),
+		"literate": fmt.Sprintf("%t", wantLiterate),
+		"council":  eng.societyInstitution(sat.ID, "council"),
 		"lat_deg":  fmt.Sprintf("%.6f", targetCell.Lat),
 		"lon_deg":  fmt.Sprintf("%.6f", targetCell.Lon),
 		"source":   "satellite",
 		"parent":   parentID,
+	}
+	if wantLiterate {
+		wantEventDetail["chronicle"] = eng.societyInstitution(sat.ID, "chronicle")
 	}
 	for key, want := range wantEventDetail {
 		if got := ev.Detail[key]; got != want {

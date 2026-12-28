@@ -25,11 +25,11 @@ func TestSettlementEntitiesExistAtFounding(t *testing.T) {
 			t.Fatalf("settlement entity = %+v, want kind %q name %q at 0", en, EntitySettlement, s.Name)
 		}
 	}
-	if len(eng.Entities()) != len(eng.Settlements()) {
+	if len(eng.Entities()) < len(eng.Settlements()) {
 		t.Fatalf("%d entities for %d settlements", len(eng.Entities()), len(eng.Settlements()))
 	}
-	if len(eng.Relations()) != 0 {
-		t.Fatalf("new engine has %d relations, want 0", len(eng.Relations()))
+	if len(eng.Relations()) == 0 {
+		t.Fatal("new engine has no society relations")
 	}
 }
 
@@ -281,9 +281,18 @@ func TestRelationLifecycleAndQueries(t *testing.T) {
 	}
 
 	// History still holds both relations.
-	if len(eng.Relations()) != 2 || len(eng.RelationsTo(place)) != 2 || len(eng.RelationsFrom(kingdom.ID)) != 1 {
-		t.Fatalf("history lost an ended relation: all=%d to=%d from=%d",
-			len(eng.Relations()), len(eng.RelationsTo(place)), len(eng.RelationsFrom(kingdom.ID)))
+	foundA, foundB := false, false
+	for _, r := range eng.Relations() {
+		if r.ID == relA.ID {
+			foundA = true
+		}
+		if r.ID == relB.ID {
+			foundB = true
+		}
+	}
+	if !foundA || !foundB || len(eng.RelationsFrom(kingdom.ID)) != 1 {
+		t.Fatalf("history lost an ended relation: foundA=%v foundB=%v fromKingdom=%d",
+			foundA, foundB, len(eng.RelationsFrom(kingdom.ID)))
 	}
 
 	endedEvents := eng.QueryEvents(EventQuery{Type: EventRelationEnded})

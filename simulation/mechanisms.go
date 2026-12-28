@@ -28,6 +28,9 @@ const (
 	// neighbours with room and satellites are founded under population
 	// pressure.
 	PhaseMigration Phase = 25
+	// PhaseConflict is where scarce settlements may raid richer neighbours
+	// for food.
+	PhaseConflict Phase = 27
 	// PhaseSettlement is where settlement-level outcomes such as
 	// abandonment run.
 	PhaseSettlement Phase = 30
@@ -46,6 +49,8 @@ func (p Phase) String() string {
 		return "society"
 	case PhaseMigration:
 		return "migration"
+	case PhaseConflict:
+		return "conflict"
 	case PhaseSettlement:
 		return "settlement"
 	default:
@@ -138,6 +143,7 @@ func init() {
 	registerMechanism(informationMechanism{})
 	registerMechanism(censusMechanism{})
 	registerMechanism(migrationMechanism{})
+	registerMechanism(conflictMechanism{})
 	registerMechanism(settlementFateMechanism{})
 }
 
@@ -187,7 +193,7 @@ func (ecologyMechanism) step(e *Engine, stepIndex uint64, target Time) {
 				After:      []Field{{Name: "game", Value: s.Game}, {Name: "carry_game", Value: carryGame}, {Name: "harvest_share", Value: gameHarvestShare}},
 				Reason:     "game stock fell below DepletionThreshold of its carrying density",
 				Importance: 0.5,
-				Recorded:   s.Literate && 0.5 >= recordImportance,
+				Recorded:   e.isLiterate(s.ID) && 0.5 >= recordImportance,
 				Evidence:   Derived,
 				Detail: map[string]string{
 					"settlement":    s.ID,
@@ -206,7 +212,7 @@ func (ecologyMechanism) step(e *Engine, stepIndex uint64, target Time) {
 				After:      []Field{{Name: "forest", Value: s.Forest}, {Name: "carry_forest", Value: carryForest}, {Name: "harvest_share", Value: forestHarvestShare}},
 				Reason:     "forest stock fell below DepletionThreshold of its carrying density",
 				Importance: 0.5,
-				Recorded:   s.Literate && 0.5 >= recordImportance,
+				Recorded:   e.isLiterate(s.ID) && 0.5 >= recordImportance,
 				Evidence:   Derived,
 				Detail: map[string]string{
 					"settlement":    s.ID,
@@ -293,8 +299,8 @@ func (informationMechanism) step(e *Engine, stepIndex uint64, target Time) {
 func (e *Engine) deliverTelling(i int, target Time) {
 	t := e.tellings[i]
 	e.tellings[i].Delivered = true
-	recv, ok := e.Settlement(t.To)
-	recorded := ok && recv.Literate
+	_, ok := e.Settlement(t.To)
+	recorded := ok && e.isLiterate(t.To)
 
 	existing, had := e.Belief(t.To, t.Proposition)
 	var before []Field
@@ -401,8 +407,8 @@ func (e *Engine) deliverTelling(i int, target Time) {
 	}
 }
 
-// censusMechanism journals a census for literate settlements whose census is
-// due, and updates their population belief.
+// censusMechanism journals a census for settlements with an active chronicle
+// chain whose census is due, and updates their population belief.
 type censusMechanism struct{}
 
 func (censusMechanism) info() MechanismInfo {
@@ -416,7 +422,11 @@ func (censusMechanism) info() MechanismInfo {
 func (censusMechanism) step(e *Engine, stepIndex uint64, target Time) {
 	for i := range e.settlements {
 		s := &e.settlements[i]
-		if s.Abandoned || s.Population <= 0 || !s.Literate {
+		if s.Abandoned || s.Population <= 0 {
+			continue
+		}
+		institution, office, holder, ok := e.chronicleAt(s.ID)
+		if !ok {
 			continue
 		}
 		lastCensus := Time(0)
@@ -431,12 +441,18 @@ func (censusMechanism) step(e *Engine, stepIndex uint64, target Time) {
 			Time:       target,
 			Type:       EventCensus,
 			Subjects:   []string{s.ID},
+			Author:     institution,
 			After:      []Field{{Name: "population", Value: belief}},
 			Reason:     "periodic census",
 			Importance: 0.2,
-			Recorded:   s.Literate && 0.2 >= recordImportance,
+			Recorded:   true,
 			Evidence:   Observed,
-			Detail:     map[string]string{"settlement": s.ID},
+			Detail: map[string]string{
+				"settlement":  s.ID,
+				"institution": institution,
+				"office":      office,
+				"holder":      holder,
+			},
 		})
 		e.setBelief(s.ID, PropositionPopulation, "", belief, 0.95, BeliefSourceCensus, target, []EventID{censusID})
 	}
@@ -544,7 +560,7 @@ func (migrationMechanism) step(e *Engine, stepIndex uint64, target Time) {
 			Cause:      cause,
 			Reason:     "population left a scarce settlement for one with more room",
 			Importance: 0.4,
-			Recorded:   src.Literate || dst.Literate,
+			Recorded:   e.isLiterate(srcID) || e.isLiterate(dstID),
 			Evidence:   Derived,
 			Detail: map[string]string{
 				"from":                   srcID,
@@ -643,7 +659,6 @@ func (migrationMechanism) step(e *Engine, stepIndex uint64, target Time) {
 			Forest:           clamp01(targetCell.Flora),
 			NeedSatisfaction: 1,
 			Capacity:         targetCell.Capacity,
-			Literate:         literate,
 			Founded:          target,
 		}
 		e.entities = append(e.entities, Entity{
@@ -652,32 +667,192 @@ func (migrationMechanism) step(e *Engine, stepIndex uint64, target Time) {
 			Name:    name,
 			Created: target,
 		})
+		councilID, chronicleID := e.foundSociety(&settlement, literate, target)
 		e.setBelief(newID, PropositionPopulation, "", math.Round(satPop), 0.9, BeliefSourceFounding, target, nil)
 		e.settlements = append(e.settlements, settlement)
 		occupied[targetCell.Index] = true
 		foundedAny = true
+		detail := map[string]string{
+			"name":     name,
+			"cell":     fmt.Sprintf("%d", targetCell.Index),
+			"literate": fmt.Sprintf("%t", literate),
+			"council":  councilID,
+			"lat_deg":  fmt.Sprintf("%.6f", targetCell.Lat),
+			"lon_deg":  fmt.Sprintf("%.6f", targetCell.Lon),
+			"source":   "satellite",
+			"parent":   parentID,
+		}
+		if chronicleID != "" {
+			detail["chronicle"] = chronicleID
+		}
 		e.emit(Event{
 			Time:       target,
 			Type:       EventSettlementFounded,
 			Subjects:   []string{newID},
+			Author:     chronicleID,
 			After:      []Field{{Name: "population", Value: satPop}, {Name: "capacity", Value: targetCell.Capacity}},
 			Reason:     "population pressure founds a satellite settlement",
 			Importance: 0.3,
 			Recorded:   literate && 0.3 >= recordImportance,
 			Evidence:   Derived,
-			Detail: map[string]string{
-				"name":     name,
-				"cell":     fmt.Sprintf("%d", targetCell.Index),
-				"literate": fmt.Sprintf("%t", literate),
-				"lat_deg":  fmt.Sprintf("%.6f", targetCell.Lat),
-				"lon_deg":  fmt.Sprintf("%.6f", targetCell.Lon),
-				"source":   "satellite",
-				"parent":   parentID,
-			},
+			Detail:     detail,
 		})
 	}
 	if foundedAny {
 		e.travel = buildTravelGraph(e.settlements, e.sub.RadiusKm, e.cfg)
+	}
+}
+
+// setResourceStock sets the stock of kind in s.Resources to v, leaving the
+// other stocks and the fixed resource order unchanged.
+func setResourceStock(s *Settlement, kind ResourceKind, v float64) {
+	for i := range s.Resources {
+		if s.Resources[i].Kind == kind {
+			s.Resources[i].Stock = v
+			return
+		}
+	}
+	s.Resources = append(s.Resources, ResourceStock{Kind: kind, Stock: v})
+}
+
+// conflictMechanism lets a scarce settlement raid one-hop transport
+// neighbours that have more food, killing people on both sides and taking
+// food.
+type conflictMechanism struct{}
+
+func (conflictMechanism) info() MechanismInfo {
+	return MechanismInfo{
+		Name:        "conflict",
+		Phase:       PhaseConflict,
+		Stream:      streamConflict,
+		Description: "Scarce settlements may raid richer neighbours for food; both sides lose people and the raiders take food.",
+	}
+}
+
+func (conflictMechanism) step(e *Engine, stepIndex uint64, target Time) {
+	cfg := e.cfg
+	n := len(e.settlements)
+	for i := 0; i < n; i++ {
+		s := &e.settlements[i]
+		if s.Abandoned || s.Population <= 0 || s.NeedSatisfaction >= 1 {
+			continue
+		}
+		if cfg.RaidChance <= 0 || cfg.RaidShare <= 0 {
+			continue
+		}
+		attackerPopBefore := s.Population
+		attackerFoodBefore := resourceStock(s.Resources, ResourceFood)
+
+		// Pick the one-hop neighbour with the most food, if any has more food
+		// than the attacker. Ties go to the lower settlement index.
+		bestIdx := -1
+		bestFood := 0.0
+		for _, neighbourID := range e.neighborsOf(s.ID) {
+			j := e.settlementIndex(neighbourID)
+			if j < 0 || j == i {
+				continue
+			}
+			candidate := &e.settlements[j]
+			if candidate.Abandoned || candidate.Population <= 0 {
+				continue
+			}
+			food := resourceStock(candidate.Resources, ResourceFood)
+			if !(food > attackerFoodBefore) {
+				continue
+			}
+			if bestIdx < 0 || food > bestFood || (food == bestFood && j < bestIdx) {
+				bestIdx = j
+				bestFood = food
+			}
+		}
+		if bestIdx < 0 {
+			continue
+		}
+
+		draw := newStream(cfg.Seed, streamConflict, uint64(i), uint64(stepIndex)+1).Float64()
+		if draw >= cfg.RaidChance {
+			continue
+		}
+		raiders := attackerPopBefore * cfg.RaidShare
+		if raiders < 1 {
+			continue
+		}
+
+		dst := &e.settlements[bestIdx]
+		defenderPopBefore := dst.Population
+		defenderFoodBefore := resourceStock(dst.Resources, ResourceFood)
+
+		attackerDeaths := math.Min(attackerPopBefore, raiders*cfg.RaidMortality)
+		defenderDeaths := math.Min(defenderPopBefore, raiders*cfg.RaidMortality)
+		attackerPopAfter := attackerPopBefore - attackerDeaths
+		if attackerPopAfter < 0 {
+			attackerPopAfter = 0
+		}
+		defenderPopAfter := defenderPopBefore - defenderDeaths
+		if defenderPopAfter < 0 {
+			defenderPopAfter = 0
+		}
+
+		lootWanted := math.Min(defenderFoodBefore, defenderFoodBefore*cfg.RaidShare)
+		attackerCap := cfg.StorageYears * attackerPopAfter * cfg.ConsumptionPerCapita
+		room := math.Max(0, attackerCap-attackerFoodBefore)
+		loot := math.Min(lootWanted, room)
+		attackerFoodAfter := attackerFoodBefore + loot
+		defenderFoodAfter := defenderFoodBefore - loot
+		if defenderFoodAfter < 0 {
+			defenderFoodAfter = 0
+		}
+
+		s.Population = attackerPopAfter
+		dst.Population = defenderPopAfter
+		setResourceStock(s, ResourceFood, attackerFoodAfter)
+		setResourceStock(dst, ResourceFood, defenderFoodAfter)
+		if p, ok := e.patches[s.ID]; ok {
+			reconcilePatch(p, s.Population)
+		}
+		if p, ok := e.patches[dst.ID]; ok {
+			reconcilePatch(p, dst.Population)
+		}
+
+		_, _, attackerLeader, _ := e.speakerAt(s.ID)
+		_, _, defenderLeader, _ := e.speakerAt(dst.ID)
+		e.emit(Event{
+			Time:     target,
+			Type:     EventRaid,
+			Subjects: []string{s.ID, dst.ID},
+			Before: []Field{
+				{Name: "attacker_population", Value: attackerPopBefore},
+				{Name: "defender_population", Value: defenderPopBefore},
+				{Name: "attacker_food", Value: attackerFoodBefore},
+				{Name: "defender_food", Value: defenderFoodBefore},
+			},
+			After: []Field{
+				{Name: "attacker_population", Value: attackerPopAfter},
+				{Name: "defender_population", Value: defenderPopAfter},
+				{Name: "attacker_food", Value: attackerFoodAfter},
+				{Name: "defender_food", Value: defenderFoodAfter},
+				{Name: "attacker_deaths", Value: attackerDeaths},
+				{Name: "defender_deaths", Value: defenderDeaths},
+				{Name: "loot", Value: loot},
+			},
+			Cause:      s.LastScarcity,
+			Reason:     "a scarce settlement raided a neighbour for food",
+			Importance: 0.7,
+			Recorded:   e.isLiterate(s.ID) || e.isLiterate(dst.ID),
+			Evidence:   Derived,
+			Detail: map[string]string{
+				"attacker":              s.ID,
+				"defender":              dst.ID,
+				"raiders":               fmt.Sprintf("%.6f", raiders),
+				"attacker_deaths":       fmt.Sprintf("%.6f", attackerDeaths),
+				"defender_deaths":       fmt.Sprintf("%.6f", defenderDeaths),
+				"loot":                  fmt.Sprintf("%.6f", loot),
+				"attacker_satisfaction": fmt.Sprintf("%.6f", s.NeedSatisfaction),
+				"defender_satisfaction": fmt.Sprintf("%.6f", dst.NeedSatisfaction),
+				"attacker_leader":       attackerLeader,
+				"defender_leader":       defenderLeader,
+			},
+		})
 	}
 }
 

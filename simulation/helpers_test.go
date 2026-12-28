@@ -4,6 +4,7 @@ package simulation
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/mattrcole/yaee"
@@ -23,6 +24,22 @@ func smallWorld(t *testing.T) *yaee.World {
 		t.Fatal(err)
 	}
 	return w
+}
+
+// endSocietyHoldsOffice ends the holds_office relation between the holder of
+// the given institution/office role chain and the office, making that chain
+// inactive.
+func endSocietyHoldsOffice(e *Engine, settlementID, institutionRole, officeRole string) (Relation, error) {
+	_, office, holder, ok := e.societyChain(settlementID, institutionRole, officeRole)
+	if !ok {
+		return Relation{}, fmt.Errorf("no active %s/%s chain for %s", institutionRole, officeRole, settlementID)
+	}
+	for _, r := range e.relations {
+		if r.Kind == RelationHoldsOffice && r.From == holder && r.To == office && r.Until == 0 {
+			return e.EndRelation(r.ID)
+		}
+	}
+	return Relation{}, fmt.Errorf("no active holds_office relation for %s in %s", holder, settlementID)
 }
 
 // testConfig is a small, famine-prone configuration for tests.

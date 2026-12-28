@@ -20,11 +20,11 @@ Constants:
 | Name | Value |
 |---|---|
 | `ArtifactMagic` | `SIMU` |
-| `ArtifactFormatVersion` | `11` |
-| `Version` (`simulation_version`) | `0.12.0-alpha` |
+| `ArtifactFormatVersion` | `12` |
+| `Version` (`simulation_version`) | `0.13.0-alpha` |
 
 A reader **must** reject a file whose `magic` is not `SIMU` and a file whose
-`format_version` is not `11`. A reader should ignore unknown members if a
+`format_version` is not `12`. A reader should ignore unknown members if a
 newer writer adds them, but must not assume the meaning of a member absent
 from this document.
 
@@ -33,8 +33,8 @@ from this document.
 | JSON member | Type | Meaning |
 |---|---|---|
 | `magic` | string | Must be `SIMU` |
-| `format_version` | integer | Must be 11 |
-| `simulation_version` | string | Version of the simulation module that wrote it, `0.12.0-alpha` today |
+| `format_version` | integer | Must be 12 |
+| `simulation_version` | string | Version of the simulation module that wrote it, `0.13.0-alpha` today |
 | `mechanisms` | array | The mechanisms in run order (section 3) |
 | `config` | object | The full `Config` (section 4) |
 | `substrate` | object | The static `Substrate` (section 5), including the cell table |
@@ -69,7 +69,7 @@ has:
 |---|---|---|---|
 | `name` | string | always | Unique mechanism name |
 | `phase` | integer | always | Phase number; lower runs first |
-| `phase_name` | string | always | `ecology`, `subsistence`, `information`, `society`, `migration`, `settlement`, or `phase-<n>` |
+| `phase_name` | string | always | `ecology`, `subsistence`, `information`, `society`, `migration`, `conflict`, `settlement`, or `phase-<n>` |
 | `stream` | integer | omitted when 0 | RNG stream number the mechanism draws from |
 | `description` | string | omitted when empty | What the mechanism does |
 
@@ -102,7 +102,7 @@ JSON names, in order:
 | `storage_years` | number | 3 | years of consumption that can be stored, per resource |
 | `scarcity_mortality` | number | 0.1 | share of population dying in one step at total absence of water or fuel, 0 to 1 |
 | `literacy_rate` | number | 0.5 | share of settlements that keep records |
-| `census_years` | integer | 10 | years between censuses of a literate settlement |
+| `census_years` | integer | 10 | years between censuses of a settlement with an active chronicle chain |
 | `max_settlements` | integer | 0 | cap on initial settlements; 0 means no cap |
 | `surprise_budget` | number | 0.05 | largest share of capacity one materialization may revise |
 | `height_attribute` | string | omitted | height attribute override; omitted when empty |
@@ -122,6 +122,9 @@ JSON names, in order:
 | `migration_rate` | number | 0.05 | share of a completely unsatisfied settlement's population that may leave per step, 0 to 1 |
 | `satellite_radius_km` | number | 1500 | maximum distance from a parent cell to a satellite target cell, km; 0 disables |
 | `satellite_pressure` | number | 0.8 | share of effective carrying capacity at which a satisfied settlement may found a satellite, > 0 and <= 1 |
+| `raid_chance` | number | 0.25 | probability per step that a scarce settlement raids a richer neighbour, 0 to 1; 0 disables raids |
+| `raid_share` | number | 0.1 | share of population raiding and share of defender food sought, > 0 and <= 1 |
+| `raid_mortality` | number | 0.1 | share of the raiding party that dies on each side of a raid, 0 to 1 |
 
 The ecological capacity weights are the constants
 `FloraCapacityWeight = 0.7` and `FaunaCapacityWeight = 0.3` in
@@ -180,12 +183,12 @@ An array of `Entity` objects in creation order. Each has:
 | JSON member | Type | Presence | Meaning |
 |---|---|---|---|
 | `id` | string | always | Unique ID; settlements use their settlement ID, generated entities use `entity-%04d` |
-| `kind` | string | always | Open-vocabulary kind: `settlement`, `person`, `people`, `polity`, `institution`, or another name |
+| `kind` | string | always | Open-vocabulary kind: `settlement`, `person`, `people`, `polity`, `institution`, `office`, or another name |
 | `name` | string | omitted when empty | Display name |
 | `created_days` | integer | always | When the entity came into being |
 | `attributes` | object of string to string | omitted when empty | Extra stable data |
 
-A polity or people does not need a territory; territorial relationships are `relations`, not fields. Entities are not created for built-in things without a relation: settlement entities are created at founding.
+A polity or people does not need a territory; territorial relationships are `relations`, not fields. Entities are not created for built-in things without a relation: settlement entities are created at founding. Every settlement also gets its society entities at founding: a `council` institution, a `speaker` office, and a `speaker` person; a literate settlement also gets a `chronicle` institution, a `keeper` office, and a `keeper` person. These are created silently and covered by `settlement_founded`; see [society-contract.md](society-contract.md) and [entity-contract.md](entity-contract.md).
 
 ## 7. `relations`
 
@@ -202,9 +205,9 @@ An array of `Relation` objects in creation order. Each has:
 | `strength` | number | always | 0 to 1 |
 | `attributes` | object of string to string | omitted when empty | Extra stable data |
 
-Standard relation kinds: `member_of` (member to group; no territory implied), `subject_of` (subject to polity or institution), `controls` (polity/institution to place; optional and non-exclusive), `claims` (polity/institution to place), `meets_at` (group to place; no control).
+Standard relation kinds: `member_of` (member to group; no territory implied), `subject_of` (subject to polity or institution), `controls` (polity/institution to place; optional and non-exclusive), `claims` (polity/institution to place), `meets_at` (group to place; no control), `holds_office` (person to office), `office_of` (office to institution), `located_at` (institution to settlement or place).
 
-A relation holds on the half-open interval `[from_days, to_days)`; `to_days` 0 means it still holds. Ended relations are kept in the array; active-at-time queries use the interval. See [entity-contract.md](entity-contract.md).
+A relation holds on the half-open interval `[from_days, to_days)`; `to_days` 0 means it still holds. Ended relations are kept in the array; active-at-time queries use the interval. The society chains use `holds_office`, `office_of`, and `located_at` with `from_days` equal to the founding time, `to_days` 0, and `strength` 1; see [entity-contract.md](entity-contract.md) and [society-contract.md](society-contract.md).
 
 ## 8. `beliefs`
 
@@ -258,15 +261,18 @@ An array of `Record` objects in creation order. Each has: `id` (always), `event_
 ## 10. `events`
 
 Each event is an array entry with these members in order (omitted when empty:
-`subjects`, `before`, `after`, `cause`, `contributors`, `reason`, `detail`):
+`subjects`, `author`, `before`, `after`, `cause`, `contributors`, `reason`,
+`detail`):
 
 `id` (string), `branch` (string), `sequence` (integer), `time_days`
-(integer), `type` (string), `subjects` (string[]), `before` (Field[]), `after`
-(Field[]), `cause` (string), `contributors` (string[]), `reason` (string),
-`importance` (number), `recorded` (bool), `evidence` (string), `detail`
-(object of string to string).
+(integer), `type` (string), `subjects` (string[]), `author` (string), `before`
+(Field[]), `after` (Field[]), `cause` (string), `contributors` (string[]),
+`reason` (string), `importance` (number), `recorded` (bool), `evidence`
+(string), `detail` (object of string to string).
 
-Each `Field` is `{"name": string, "value": number}`.
+`author` is the chronicle institution that recorded the event, when one was
+resolved at emit time; it is omitted when empty. Each `Field` is
+`{"name": string, "value": number}`.
 
 The event types, their `before`/`after` fields, and their recording and
 belief rules are specified in [event-schema.md](event-schema.md).
@@ -288,7 +294,6 @@ Each entry has these members in order:
 | `need_satisfaction` | number | least resource satisfaction of the last step, 0 to 1; 1 at founding |
 | `scarcity` | string[] | omitted when empty; resources whose available supply was below demand in the last step, in fixed order |
 | `capacity_persons` | number | carrying capacity |
-| `literate` | bool | keeps a chronicle and census |
 | `founded_days` | integer | founding time |
 | `abandoned` | bool | emptied |
 | `last_poor_harvest_event` | string | omitted when empty |
@@ -299,10 +304,15 @@ The `food_person_years` member was removed in format version 9; food is the
 first entry of `resources`. Format version 10 added `game` and `forest`, always
 written as numbers (never `null`). Format version 11 added
 `last_scarcity_event` and the `migration` mechanism with satellite founding.
+Format version 12 removed `literate` from settlements (literacy is now the
+active chronicle chain in `entities`/`relations`), added `author` to events,
+and added the society entities and relations and the `conflict` mechanism.
 Resource formulas and the scarcity event are in
 [needs-contract.md](needs-contract.md); the dynamic game and forest stocks are
 in [ecology-dynamics-contract.md](ecology-dynamics-contract.md); migration and
-satellite founding are in [migration-contract.md](migration-contract.md).
+satellite founding are in [migration-contract.md](migration-contract.md);
+institutions, offices, people, and raids are in
+[society-contract.md](society-contract.md).
 
 The number of settlements is not fixed after time 0: the `migration` mechanism
 can found satellites, appending to `settlements`, increasing `next_settlement`,
@@ -334,7 +344,7 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
 1. The bytes decode as one JSON value and have no trailing non-whitespace data;
    otherwise the error wraps `ErrCorrupt`.
 2. `magic == "SIMU"`; otherwise `ErrNotArtifact`.
-3. `format_version == 11`; otherwise `ErrUnsupportedVersion`.
+3. `format_version == 12`; otherwise `ErrUnsupportedVersion`.
 4. `mechanisms` equals this build's registered mechanisms in count, name,
    phase, and stream; otherwise `ErrMechanismMismatch`.
 5. `Config.Validate()` passes; otherwise `ErrCorrupt`.
@@ -351,24 +361,26 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
     otherwise `ErrCorrupt`.
 11. Every entity has a non-empty, unique `id` and a non-empty `kind`;
     otherwise `ErrCorrupt`.
-12. Every relation has non-empty `id`, `kind`, `from`, and `to`; both
+12. Every event with a non-empty `author` names an entity in the artifact;
+    otherwise `ErrCorrupt`.
+13. Every relation has non-empty `id`, `kind`, `from`, and `to`; both
     endpoints are entities in the artifact; `strength` is finite and in
     `[0, 1]`; and `to_days` is 0 or at least `from_days`; otherwise
     `ErrCorrupt`.
-13. Every top-level belief has a non-empty unique `id`, a holder that is an
+14. Every top-level belief has a non-empty unique `id`, a holder that is an
     entity in the artifact, a non-empty `proposition`, a finite `numeric`, and
     `confidence` in `[0, 1]`, a finite non-negative `uncertainty`, and a
     non-empty `accounts` array; each account has a `confidence` in `[0, 1]` and
     a finite `numeric`; the same holds for every belief in every snapshot;
     otherwise `ErrCorrupt`.
-14. Every telling has a non-empty unique `id`, endpoints that are entities in
+15. Every telling has a non-empty unique `id`, endpoints that are entities in
     the artifact, a non-empty `proposition` and `channel`, `confidence` finite
     in `[0, 1]`, at least 1 hop, and `arrives_days > sent_days`; otherwise
     `ErrCorrupt`.
-15. Every record has a non-empty unique `id`, a non-empty `medium`, an
+16. Every record has a non-empty unique `id`, a non-empty `medium`, an
     `event_id` that exists among the artifact's events, and an `author` that is
     empty or an entity in the artifact; otherwise `ErrCorrupt`.
-16. Every top-level settlement and every snapshot settlement has exactly three
+17. Every top-level settlement and every snapshot settlement has exactly three
     `resources` entries whose kinds are `food`, `water`, `fuel` in that order,
     each stock finite and non-negative, finite `game` and `forest` in `[0, 1]`,
     a finite `need_satisfaction` in `[0, 1]`, and a `scarcity` list of unique
