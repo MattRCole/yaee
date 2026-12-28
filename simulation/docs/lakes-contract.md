@@ -90,8 +90,10 @@ Consequences:
   `LakeShare = 0`, `MaxLakeDepthKm = 0`, and `Freshwater` behaves as it did for
   the river slice.
 - With lake data, a cell containing at least one lake sample gets
-  `Freshwater = 1`, raising suitability and capacity; cells without rivers or
-  lakes are unchanged.
+  `Freshwater = 1`, raising suitability, flora and fauna, and therefore
+  capacity (the capacity formula is in
+  [ecology-contract.md](ecology-contract.md)); cells without rivers or lakes
+  are unchanged.
 
 ## 4. Commands
 

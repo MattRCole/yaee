@@ -743,6 +743,8 @@ func substrateCommand(args []string) error {
 		FilledElevationAttribute string            `json:"filled_elevation_attribute,omitempty"`
 		LakeDepthAttribute       string            `json:"lake_depth_attribute,omitempty"`
 		LakeMinDepthKm           float64           `json:"lake_min_depth_km"`
+		FloraAttribute           string            `json:"flora_attribute,omitempty"`
+		FaunaAttribute           string            `json:"fauna_attribute,omitempty"`
 		Hash                     string            `json:"hash"`
 		Cells                    []simulation.Cell `json:"cells"`
 	}{
@@ -759,6 +761,8 @@ func substrateCommand(args []string) error {
 		FilledElevationAttribute: sub.FilledElevationAttribute,
 		LakeDepthAttribute:       sub.LakeDepthAttribute,
 		LakeMinDepthKm:           sub.LakeMinDepthKm,
+		FloraAttribute:           sub.FloraAttribute,
+		FaunaAttribute:           sub.FaunaAttribute,
 		Hash:                     sub.Hash,
 		Cells:                    cells,
 	}

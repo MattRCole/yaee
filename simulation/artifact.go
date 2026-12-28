@@ -17,9 +17,9 @@ const (
 	ArtifactMagic = "SIMU"
 	// ArtifactFormatVersion is the format version Write produces and Read
 	// accepts.
-	ArtifactFormatVersion = 6
+	ArtifactFormatVersion = 7
 	// Version is the simulation module version recorded in artifacts.
-	Version = "0.7.0-alpha"
+	Version = "0.8.0-alpha"
 )
 
 // ErrMechanismMismatch means the mechanisms recorded in the artifact differ
@@ -140,6 +140,9 @@ func Read(r io.Reader) (*Engine, error) {
 	if a.Substrate == nil || len(a.Substrate.Cells) == 0 {
 		return nil, fmt.Errorf("%w: artifact has no substrate", ErrCorrupt)
 	}
+	if err := checkSubstrate(a.Substrate); err != nil {
+		return nil, err
+	}
 	if a.Branch == "" {
 		return nil, fmt.Errorf("%w: artifact has no branch", ErrCorrupt)
 	}
@@ -232,6 +235,34 @@ func Read(r io.Reader) (*Engine, error) {
 	}
 	eng.travel = buildTravelGraph(eng.settlements, eng.sub.RadiusKm, eng.cfg)
 	return eng, nil
+}
+
+// checkSubstrate validates the stored substrate's ecology fields: every cell
+// has a known biome name, finite flora and fauna in [0, 1], and a finite
+// non-negative capacity; a recorded flora or fauna attribute name must be the
+// corresponding documented attribute name.
+func checkSubstrate(sub *Substrate) error {
+	if sub.FloraAttribute != "" && sub.FloraAttribute != AttrFlora {
+		return fmt.Errorf("%w: substrate flora attribute is %q, want %q or empty", ErrCorrupt, sub.FloraAttribute, AttrFlora)
+	}
+	if sub.FaunaAttribute != "" && sub.FaunaAttribute != AttrFauna {
+		return fmt.Errorf("%w: substrate fauna attribute is %q, want %q or empty", ErrCorrupt, sub.FaunaAttribute, AttrFauna)
+	}
+	for i, c := range sub.Cells {
+		if !isKnownBiome(c.Biome) {
+			return fmt.Errorf("%w: cell %d has unknown biome %q", ErrCorrupt, i, c.Biome)
+		}
+		if math.IsNaN(c.Flora) || math.IsInf(c.Flora, 0) || c.Flora < 0 || c.Flora > 1 {
+			return fmt.Errorf("%w: cell %d has flora %v outside [0, 1]", ErrCorrupt, i, c.Flora)
+		}
+		if math.IsNaN(c.Fauna) || math.IsInf(c.Fauna, 0) || c.Fauna < 0 || c.Fauna > 1 {
+			return fmt.Errorf("%w: cell %d has fauna %v outside [0, 1]", ErrCorrupt, i, c.Fauna)
+		}
+		if math.IsNaN(c.Capacity) || math.IsInf(c.Capacity, 0) || c.Capacity < 0 {
+			return fmt.Errorf("%w: cell %d has capacity %v; capacity must be finite and non-negative", ErrCorrupt, i, c.Capacity)
+		}
+	}
+	return nil
 }
 
 // checkTellingList validates the telling list: unique non-empty IDs, known

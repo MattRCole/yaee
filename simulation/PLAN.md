@@ -11,7 +11,7 @@ background, not a specification.
 
 ## Status
 
-Version `0.7.0-alpha`. These milestones are done:
+Version `0.8.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
@@ -21,15 +21,19 @@ Version `0.7.0-alpha`. These milestones are done:
 5. Information transport and tellings (0.5.0-alpha).
 6. Rivers, freshwater, and land-use substrate (0.6.0-alpha).
 7. Lakes and depressions (0.7.0-alpha).
+8. Flora, fauna, and carrying capacity (0.8.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
 relation invariants, relation lifecycle and as-of queries, first-class beliefs
 and snapshot history, transport graph construction, telling travel time,
 delivery, relay decay and hop limits, belief-driven decisions, river maps,
-river aggregation into substrate cells, deterministic runs, journal invariants,
-causal chains, the three query views, artifact round trips and errors, branch
-isolation, overrides, and materialization conservation and the surprise budget.
+river and lake aggregation into substrate cells, biome classification,
+flora/fauna derivation and overrides, ecology-driven carrying capacity, the
+no-climate/no-hydrology fallback, deterministic runs (including 100 years),
+journal invariants, causal chains, the three query views, artifact round trips
+and errors, branch isolation, overrides, and materialization conservation and
+the surprise budget.
 
 The old 0.1.0-alpha output ordering changed: events now run in mechanism phase
 order (all settlements' subsistence events, then all censuses, then all
@@ -38,11 +42,10 @@ snapshots for a given world, config, and seed are unchanged; event IDs and
 order differ. The version and artifact format version were bumped for this
 change.
 
-Next work is the vertical slices below: flora, fauna, and carrying capacity,
-then richer records and tellings, then deeper materialization and full-scale
-calibration. The mechanism registry, entity store, belief store, transport
-graph, and river/lake substrate are now in place for later mechanisms and
-environment inputs to plug into.
+Next work is the vertical slices below: richer records and tellings, then
+deeper materialization and full-scale calibration. The mechanism registry,
+entity store, belief store, transport graph, and river/lake/ecology substrate
+are now in place for later mechanisms and environment inputs to plug into.
 
 ## Representing a simulation: records and projections
 
@@ -117,18 +120,25 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `0.5 + 0.5 cos(2 lat)`. It also bins every world sample into its cell to
   count `LandSamples`, `RiverSamples` (land samples with `drainage_area >=
   Config.RiverMinDrainageKm2`), `RiverShare`, and `MaxDrainageAreaKm2`, and
-  sets `Freshwater` to 1 for a cell with a river sample, else clamped
+  sets `Freshwater` to 1 for a cell with a river or lake sample, else clamped
   precipitation. Suitability is a heuristic product of temperature,
-  freshwater, coast proximity, and elevation; capacity is
-  `CarryingCapacityPerKm2 * AreaKm2 * LandFraction * Suitability`. The
-  substrate records a SHA-256 `Hash` of its cells and radius, and records which
-  height, climate, and drainage attributes it used. The sample-level river map
-  (`rivers.go`) derives `RiverSegment`s with lat/lon, drainage area, Strahler
-  order, and downstream receiver from `drainage_area` and `receiver`; see
-  `docs/rivers-contract.md`. The sample-level lake map (`lakes.go`) reads
-  erosion's `lake_depth` and `filled_elevation`; cells expose `LakeSamples`,
-  `LakeShare`, `MaxLakeDepthKm`, and a lake sample also sets `Freshwater = 1`;
-  see `docs/lakes-contract.md`.
+  freshwater, coast proximity, and elevation. Each cell also gets a deterministic `Biome`
+  (`ocean`, `ice`, `tundra`, `alpine`, `boreal_forest`, `temperate_forest`,
+  `temperate_grassland`, `shrubland`, `desert`, `savanna`, `tropical_forest`)
+  from its temperature, precipitation, elevation, and land fraction, and
+  distinct `Flora` (vegetation productivity) and `Fauna` (wild animal resource
+  density) factors in `[0, 1]` derived from the biome, freshwater, temperature,
+  and precipitation, or from optional `flora`/`fauna` attributes. Capacity is
+  `CarryingCapacityPerKm2 * AreaKm2 * LandFraction * Suitability *
+  (0.7*Flora + 0.3*Fauna)`; see `docs/ecology-contract.md`. The substrate
+  records a SHA-256 `Hash` of its cells (including biome, flora, and fauna) and
+  radius, and records which height, climate, drainage, lake, and ecology
+  attributes it used. The sample-level river map (`rivers.go`) derives
+  `RiverSegment`s with lat/lon, drainage area, Strahler order, and downstream
+  receiver from `drainage_area` and `receiver`; see `docs/rivers-contract.md`.
+  The sample-level lake map (`lakes.go`) reads erosion's `lake_depth` and
+  `filled_elevation`; cells expose `LakeSamples`, `LakeShare`, `MaxLakeDepthKm`,
+  and a lake sample also sets `Freshwater = 1`; see `docs/lakes-contract.md`.
 - **Mechanisms** (`mechanisms.go`): a mechanism has a unique name, a `Phase`
   (lower runs first), an optional RNG stream number, and a step function.
   `orderedMechanisms` sorts stably by phase; `Engine` snapshots the ordered
@@ -203,13 +213,14 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `1 - FamineFearGrowthPenalty * confidence`. The contract is
   `docs/information-contract.md`.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 6`, and `simulation_version: "0.7.0-alpha"`, specified in
+  `format_version: 7`, and `simulation_version: "0.8.0-alpha"`, specified in
   `docs/artifact.md`. It records the mechanism schedule, config, substrate
-  (including hydrology fields), entities, relations, beliefs, tellings, and
-  per-snapshot beliefs, and rejects an artifact whose mechanisms differ from the
-  running build (`ErrMechanismMismatch`). The transport graph is derived from
-  settlement positions and rebuilt on read; the sample-level river map is
-  derived from the yaee world and is not stored in the artifact.
+  (including hydrology and ecology fields), entities, relations, beliefs,
+  tellings, and per-snapshot beliefs, and rejects an artifact whose mechanisms
+  differ from the running build (`ErrMechanismMismatch`). The transport graph
+  is derived from settlement positions and rebuilt on read; the sample-level
+  river and lake maps are derived from the yaee world and are not stored in the
+  artifact.
 
 ## Decisions
 
@@ -231,10 +242,11 @@ Settled:
 | Tellings | A telling is one hop of a claim between settlements with origin event, confidence, channel, hop count, sent/arrival days, and delivery state. Delivery happens at the first step boundary at or after `Arrives`. Confidence multiplies by `TellingDecay` per relay hop and stops at `TellingMaxHops` or confidence below 0.1. Arrival updates the receiver's belief with source `telling` unless a stronger or equal belief is already held; only an accepted telling is relayed. |
 | Belief-driven decisions | Mechanisms may read beliefs as well as truth. In slice 1, subsistence growth is scaled by `1 - FamineFearGrowthPenalty * confidence` when a settlement believes `famine_nearby` = `famine`. Reading a belief never creates a truth event. |
 | Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. Hydrology: a river sample is a land sample with `drainage_area >= Config.RiverMinDrainageKm2`; a lake sample is a land sample with `lake_depth >= Config.LakeMinDepthKm`; per-cell counts come from binning every world sample; a river or lake cell gets `Freshwater = 1`; the sample-level maps are `NewRiverMap` and `NewLakeMap`. |
-| Missing inputs in slice 1 | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora, fauna, and freshwater features are not modelled yet. |
+| Ecology and carrying capacity | Each cell's biome is classified deterministically from temperature, precipitation, elevation, and land fraction; flora (vegetation productivity) and fauna (wild animal resource density) are distinct 0..1 factors derived from the biome, freshwater, temperature, and precipitation, or read from optional `flora`/`fauna` attributes; capacity is `CarryingCapacityPerKm2 * HabitableAreaKm2 * (0.7*Flora + 0.3*Fauna)`, never negative and increasing in both flora and fauna. Details in `docs/ecology-contract.md`. |
+| Missing inputs | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora and fauna attributes are used when present; otherwise biome/climate derivation is used. A bare world with neither still runs and has positive capacity on habitable land. Species dynamics, depletion, and cultivation are not modelled yet. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 6, embedding the mechanism schedule, config, substrate (with river and lake fields), branch, time, entities, relations, beliefs, tellings, events, settlements, snapshots (with beliefs), patches. |
+| Artifact | JSON object, magic `SIMU`, format version 7, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities, relations, beliefs, tellings, events, settlements, snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
 
 Open questions:
@@ -436,12 +448,37 @@ Done when:
   0 steps) gives 12590 lake samples, max depth 2.41 km, and 169 lake cells at
   the default threshold.
 
-### 8. Flora, fauna, and carrying capacity
+### 8. Flora, fauna, and carrying capacity (done, 0.8.0-alpha)
 
 Add biome/plant/animal resources as substrate or coarse state, with
-carrying capacity driven by them rather than the slice-1 heuristic. Done when a
-world with the same seed has different capacities from climate/biome changes,
-and the fallback remains available for worlds without those attributes.
+carrying capacity driven by them rather than the slice-1 heuristic.
+
+Done when:
+
+- Substrate cells carry a documented, deterministic `Biome` name derived from
+  temperature, precipitation, elevation, and land fraction, covering cold/dry,
+  cold/wet, warm/dry, warm/wet, alpine, and ocean cells
+  (`docs/ecology-contract.md`).
+- Cells carry distinct 0..1 `Flora` (vegetation productivity) and `Fauna`
+  (wild animal resource density) factors derived from the biome, freshwater,
+  temperature, and precipitation, with documented base tables and formulas.
+- Optional single-component `float64` `flora` and `fauna` attributes are read
+  as overrides with their 3x3 cell mean and recorded in `Substrate.FloraAttribute`
+  and `Substrate.FaunaAttribute`; a world without them derives both.
+- `Suitability` remains terrain/climate/freshwater habitability, and capacity
+  is `CarryingCapacityPerKm2 * HabitableAreaKm2 * (0.7*Flora + 0.3*Fauna)`:
+  always non-negative, increasing in both flora and fauna, and positive on
+  habitable land in the no-climate fallback.
+- A world without rivers or lakes keeps zero river/lake fields; worlds with
+  them still read, run, and round-trip.
+- The substrate hash includes the biome string, flora, and fauna, so equal
+  worlds give equal hashes and changed ecology changes the hash.
+- Settlements are still founded, a 100-year run is fast and deterministic, and
+  the artifact format version is 7 with module version `0.8.0-alpha`.
+- `ecology_test.go` covers biome classification determinism and edge cases,
+  flora/fauna ranges and differences across biomes, capacity response to
+  attributes, the no-climate fallback, artifact round trips, corrupt ecology
+  rejection, and river/lake worlds.
 
 ### 9. Records and richer tellings
 
@@ -473,4 +510,5 @@ calibration checks and stays within the stated storage budget.
 - Update this file in the same commit when the plan changes.
 - Keep every contract (`docs/mechanism-contract.md`,
   `docs/entity-contract.md`, `docs/level-contract.md`, `docs/event-schema.md`,
-  `docs/query-contract.md`, `docs/artifact.md`) in step with the code.
+  `docs/query-contract.md`, `docs/artifact.md`, `docs/rivers-contract.md`,
+  `docs/lakes-contract.md`, `docs/ecology-contract.md`) in step with the code.

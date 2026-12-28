@@ -95,8 +95,12 @@ coastFactor = 0.6 + 0.4 * exp(-CoastDistanceKm / 500)
 elevFactor = 0 at <= 0 km, 1 from 0 to 2.5 km, linear to 0 at 4.5 km
 suitability = clamp01(tempFactor * waterFactor * coastFactor * elevFactor)
 habitable_area_km2 = area_km2 * land_fraction * suitability
-capacity = carrying_capacity_per_km2 * habitable_area_km2
+ecological_factor = clamp01(0.7*flora + 0.3*fauna)
+capacity = carrying_capacity_per_km2 * habitable_area_km2 * ecological_factor
 ```
+
+Flora and fauna and the ecological factor are specified in
+[ecology-contract.md](ecology-contract.md).
 
 `Config.RiverMinDrainageKm2` (default 10000 km², must be greater than 0)
 sets the river threshold. The substrate `hash` includes the new cell fields, so

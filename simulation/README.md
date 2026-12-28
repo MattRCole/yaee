@@ -12,15 +12,17 @@ changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
 
 ## Status
 
-The module is at version `0.7.0-alpha`. It has the simulation kernel and the
+The module is at version `0.8.0-alpha`. It has the simulation kernel and the
 first subsistence slice, a mechanism scheduler, a plural entity and relation
 store with a relation lifecycle, a first-class belief store, information
-transport with tellings, and river/lake/freshwater hydrology in the substrate:
+transport with tellings, river/lake/freshwater hydrology, and ecology-driven
+carrying capacity in the substrate:
 
 - a static `Substrate` read from a yaee world (coarse lat/lon cells with land
   fraction, elevation, temperature, precipitation, coastal distance, land,
   river, and lake sample counts, river and lake shares, max drainage area, max
-  lake depth, freshwater, suitability, and carrying capacity);
+  lake depth, freshwater, biome, flora, fauna, suitability, habitable area,
+  and carrying capacity);
 - initial `Settlement`s founded on habitable cells, each registered as an
   `Entity` of kind `settlement`;
 - an ordered mechanism schedule (phases; see `docs/mechanism-contract.md`) with
@@ -34,6 +36,13 @@ transport with tellings, and river/lake/freshwater hydrology in the substrate:
   `filled_elevation` attributes (floor, spill elevation, depth, lat/lon), plus
   per-cell lake aggregation that raises freshwater and carrying capacity on
   cells containing lakes;
+- a deterministic biome per substrate cell (`ocean`, `ice`, `tundra`,
+  `alpine`, `boreal_forest`, `temperate_forest`, `temperate_grassland`,
+  `shrubland`, `desert`, `savanna`, `tropical_forest`) and two distinct 0..1
+  ecology factors, `Flora` (vegetation productivity) and `Fauna` (wild animal
+  resource density), derived from the biome, freshwater, temperature, and
+  precipitation, or read from optional `flora`/`fauna` attributes; carrying
+  capacity is driven by both flora and fauna alongside suitability;
 - a yearly step in which each settlement has a seeded harvest, grows
   logistically toward capacity, stores food, can suffer a famine, can hold a
   mythic or empirical belief about the famine, gets a census if literate, and
@@ -65,12 +74,14 @@ transport with tellings, and river/lake/freshwater hydrology in the substrate:
 - a JSON simulation artifact with a versioned magic header;
 - the `cmd/simulation` development command.
 
-Deliberately not modelled yet: flora, fauna, aquifers, reservoirs as artificial
+Deliberately not modelled yet: species-level ecology and the depletion or
+cultivation of flora and fauna over time, aquifers, reservoirs as artificial
 structures, institutions as behaviour, trade, conflict, technology, language,
 and multiple materialization levels. The substrate is the seam where
 environment inputs arrive; `Substrate` falls back to latitude/elevation and
-precipitation formulas when the climate or hydrology attributes are absent.
-See `PLAN.md` for the slice list.
+precipitation formulas when the climate attributes are absent and derives
+flora and fauna from the biome when their attributes are absent. See `PLAN.md`
+for the slice list.
 
 ## Inputs
 
@@ -88,6 +99,8 @@ Attributes it uses today:
 | `receiver` | Read as the downstream sample index when present as single-component int32; recorded as used and needed by `NewRiverMap` for river segments. |
 | `lake_depth` | Read as depth below the spill elevation in km when present as single-component float64. A land sample at or above `Config.LakeMinDepthKm` is a lake sample. |
 | `filled_elevation` | Read as the spill surface in km when present as single-component float64; recorded as used and used by `NewLakeMap` for the surface elevation. |
+| `flora` | Optional per-sample vegetation productivity, 0 to 1, as single-component float64. Its 3x3 cell mean overrides the biome-derived flora. |
+| `fauna` | Optional per-sample wild animal resource density, 0 to 1, as single-component float64. Its 3x3 cell mean overrides the biome-derived fauna. |
 
 Every other attribute is ignored by the simulation: `runoff`, `rain_shadow`,
 `soil_depth`, `sediment_depth`, `fluvial_erosion_km`, `hillslope_change_km`,
@@ -97,8 +110,11 @@ unknown attribute types). They remain in the file and will feed later substrate
 stages: rock and soil from `rock_type`/`soil_depth`, climate variability from
 `runoff`/`rain_shadow`. Which attributes were actually used is recorded in the
 artifact's `substrate` object (`height_attribute`, `temperature_attribute`,
-`precipitation_attribute`, `drainage_attribute`, `receiver_attribute`) together
-with `river_min_drainage_km2`.
+`precipitation_attribute`, `drainage_attribute`, `receiver_attribute`,
+`filled_elevation_attribute`, `lake_depth_attribute`, `flora_attribute`,
+`fauna_attribute`) together with `river_min_drainage_km2` and
+`lake_min_depth_km`. The biome, flora, fauna, capacity formulas, and limits are
+in `docs/ecology-contract.md`.
 
 ## Three layers
 
@@ -119,8 +135,8 @@ what it did.
 
 | Type | Meaning |
 |---|---|
-| `Substrate` | The static coarse cell grid read from one yaee world. Holds `Cells`, the attributes it used, and a `Hash`. |
-| `Cell` | One coarse cell: centre, area, land fraction, means, coast distance, land/river/lake sample counts, river/lake shares, max drainage area, max lake depth, freshwater, suitability, habitable area, capacity. |
+| `Substrate` | The static coarse cell grid read from one yaee world. Holds `Cells`, the attributes it used (including `FloraAttribute` and `FaunaAttribute`), and a `Hash`. |
+| `Cell` | One coarse cell: centre, area, land fraction, means, coast distance, land/river/lake sample counts, river/lake shares, max drainage area, max lake depth, freshwater, biome, flora, fauna, suitability, habitable area, capacity. |
 | `Settlement` | One inhabited place: population, food stock, capacity, literacy, beliefs, event references. |
 | `Entity` | A thing with stable identity: settlement, person, people, polity, institution, or another kind. Not tied to territory. |
 | `Relation` | A typed, time-scoped edge between entities (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or another kind), with strength 0 to 1. |
@@ -146,6 +162,7 @@ what it did.
 | `time.go` | `Time` in days and the day/year constants |
 | `event.go` | `Event`, `EventType`, `EventID`, `Evidence`, `Field`, `ErrEventNotFound` |
 | `substrate.go` | `Substrate`, `Cell`, `NewSubstrate` and the yaee world reader |
+| `ecology.go` | Biome classification, flora/fauna derivation, ecology capacity weights, and `AttrFlora`/`AttrFauna` |
 | `mechanisms.go` | `Phase`, `MechanismInfo`, the mechanism registry, `Mechanisms()`, and the built-in mechanisms |
 | `entity.go` | `Entity`, `Relation`, entity/relation queries, `AddEntity`, `AddRelation`, `EndRelation` |
 | `belief.go` | `Belief`, `BeliefQuery`, `Beliefs`, `Belief`, `QueryBeliefs`, `SetBelief` |
@@ -163,6 +180,7 @@ what it did.
 | `docs/information-contract.md` | Transport graph, tellings, delivery, relay decay, arrival and belief rules |
 | `docs/rivers-contract.md` | Drainage attributes, sample-level river map, substrate river fields, and river commands |
 | `docs/lakes-contract.md` | Lake depth attributes, sample-level lake map, substrate lake fields, and lake commands |
+| `docs/ecology-contract.md` | Biome classification, flora/fauna derivation, ecological capacity factor, and ecology fields |
 | `docs/level-contract.md` | How coarse and fine levels refine each other |
 | `docs/event-schema.md` | Event schema, event types, recording and belief rules |
 | `docs/query-contract.md` | Views, queries, facts, gaps, causal chains |
@@ -236,7 +254,7 @@ late := eng.QueryTellings(simulation.TellingQuery{To: "settlement-0001", Arrived
 // attributes).
 rivers, err := simulation.NewRiverMap(world, cfg.RiverMinDrainageKm2)
 lakes, err := simulation.NewLakeMap(world, cfg.LakeMinDepthKm)
-// Per-cell water fields are on the substrate cells:
+// Per-cell water and ecology fields are on the substrate cells:
 for _, c := range eng.Substrate().Cells {
     _ = c.RiverSamples
     _ = c.RiverShare
@@ -245,7 +263,14 @@ for _, c := range eng.Substrate().Cells {
     _ = c.LakeShare
     _ = c.MaxLakeDepthKm
     _ = c.Freshwater
+    _ = c.Biome  // e.g. "temperate_forest"
+    _ = c.Flora  // 0 to 1, vegetation productivity
+    _ = c.Fauna  // 0 to 1, wild animal resource density
+    _ = c.Capacity
 }
+// Which optional ecology attributes were read (empty means derived):
+_ = eng.Substrate().FloraAttribute
+_ = eng.Substrate().FaunaAttribute
 ```
 
 Saving and loading:
@@ -464,7 +489,7 @@ this settlement), `-to` (only edges to this settlement).
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.7.0-alpha`.
+`version` prints `0.8.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -482,13 +507,16 @@ The same world, config, and command sequence give the same artifact bytes on
 the same CPU architecture; ARM and AMD may differ in floating-point rounding,
 as everywhere in this repository.
 
-The artifact records `simulation_version`, `format_version`, the mechanism
-schedule, the full `Config`, the embedded `Substrate` with its `Hash`, the
-`Branch` name, the `time_days`, the event sequence, every `Entity`,
-`Relation`, `Belief`, and `Telling`, every `Event`, every `Settlement`, every
-`Snapshot` (including the beliefs in force at its time), and every `Patch`.
-`Read` validates all of them and rebuilds the transport graph from the
-settlement positions. The exact layout is in `docs/artifact.md`.
+The artifact records `simulation_version` (`0.8.0-alpha`), `format_version`
+(`7`), the mechanism schedule, the full `Config`, the embedded `Substrate`
+(including `Biome`, `Flora`, `Fauna`, `FloraAttribute`, `FaunaAttribute`, and
+its `Hash`), the `Branch` name, the `time_days`, the event sequence, every
+`Entity`, `Relation`, `Belief`, and `Telling`, every `Event`, every
+`Settlement`, every `Snapshot` (including the beliefs in force at its time),
+and every `Patch`. `Read` validates all of them (including the ecology fields)
+and rebuilds the transport graph from the settlement positions. The exact
+layout is in `docs/artifact.md`; the ecology rules are in
+`docs/ecology-contract.md`.
 
 ## Development
 
@@ -502,10 +530,13 @@ go test ./...
 The tests use a tiny generated yaee world (4 plates, 2000 km sample spacing,
 no tectonic motion) and a famine-prone config so that a full run takes
 milliseconds. They cover config validation, substrate coverage and attributes,
-mechanism order and no-op invariance, entity/relation invariants, relation
-lifecycle and as-of queries, first-class beliefs and their snapshots,
-transport graph and telling delivery, belief-driven decisions, river and lake
-maps and their aggregation in the substrate, determinism, invariants, causal
-chains, query views and gaps, artifact round trips and errors, branch
+biome classification and ranges, flora/fauna derivation and overrides,
+ecology-driven capacity, the no-climate/no-hydrology fallback, a deterministic
+100-year run, mechanism order and no-op invariance, entity/relation
+invariants, relation lifecycle and as-of queries, first-class beliefs and
+their snapshots, transport graph and telling delivery, belief-driven
+decisions, river and lake maps and their aggregation in the substrate combined
+with ecology, determinism, invariants, causal chains, query views and gaps,
+artifact round trips and errors (including corrupt ecology fields), branch
 isolation, override journaling, and materialization conservation and surprise
 budgets.

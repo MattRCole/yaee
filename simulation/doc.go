@@ -36,6 +36,12 @@
 // factor used for settlement suitability and capacity; see
 // docs/rivers-contract.md and docs/lakes-contract.md.
 //
+// Each substrate cell also carries a biome derived from its climate, and
+// flora (vegetation productivity) and fauna (wild animal resource density),
+// both in [0, 1]. Optional flora and fauna attributes override the derived
+// values; carrying capacity is driven by both flora and fauna alongside
+// suitability. See docs/ecology-contract.md.
+//
 // Start from DefaultConfig and a world produced by yaee:
 //
 //	cfg := simulation.DefaultConfig()

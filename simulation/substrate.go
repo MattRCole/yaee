@@ -36,15 +36,23 @@ const (
 // returns.
 //
 // It reads elevation and, when present, the temperature_c, precipitation,
-// drainage_area, receiver, filled_elevation, and lake_depth attributes written
-// by the weather and erosion stages. When temperature or precipitation is
-// absent it uses a documented latitude/elevation fallback so a bare yaee world
-// still runs. River samples come from every world sample whose elevation is
-// above sea level and whose drainage area is at least Config.RiverMinDrainageKm2;
-// lake samples come from land samples whose lake depth is at least
-// Config.LakeMinDepthKm. Without those attributes no sample is a river or lake
-// sample and the water factor falls back to precipitation. Flora and fauna are
-// not modelled yet and plug in here too.
+// drainage_area, receiver, filled_elevation, lake_depth, flora, and fauna
+// attributes written by the weather, erosion, and ecology stages. When
+// temperature or precipitation is absent it uses a documented
+// latitude/elevation fallback so a bare yaee world still runs. River samples
+// come from every world sample whose elevation is above sea level and whose
+// drainage area is at least Config.RiverMinDrainageKm2; lake samples come from
+// land samples whose lake depth is at least Config.LakeMinDepthKm. Without
+// those attributes no sample is a river or lake sample and the water factor
+// falls back to precipitation.
+//
+// Each cell also gets a biome derived from its climate, and flora (vegetation
+// productivity) and fauna (wild animal resource density), both in [0, 1]. When
+// the world has no flora or fauna attribute they are derived from the biome,
+// freshwater, temperature, and precipitation; when it does, the per-sample
+// attribute's cell mean is used instead and named in FloraAttribute or
+// FaunaAttribute. Carrying capacity is driven by both flora and fauna; see
+// docs/ecology-contract.md.
 type Substrate struct {
 	// RadiusKm is the world's radius, in km.
 	RadiusKm float64 `json:"radius_km"`
@@ -82,6 +90,12 @@ type Substrate struct {
 	// LakeMinDepthKm is the depth threshold, in km, that made a land sample a
 	// lake sample.
 	LakeMinDepthKm float64 `json:"lake_min_depth_km"`
+	// FloraAttribute is the attribute read as per-cell flora ("flora"), or
+	// empty when flora was derived from the biome and climate.
+	FloraAttribute string `json:"flora_attribute,omitempty"`
+	// FaunaAttribute is the attribute read as per-cell fauna ("fauna"), or
+	// empty when fauna was derived from the biome and climate.
+	FaunaAttribute string `json:"fauna_attribute,omitempty"`
 	// Hash is the SHA-256 of the substrate's cell table and radius, as hex.
 	Hash string `json:"hash"`
 }
@@ -134,6 +148,20 @@ type Cell struct {
 	// suitability: 1 when the cell contains at least one river or lake sample,
 	// else precipitation clamped to [0, 1].
 	Freshwater float64 `json:"freshwater"`
+	// Biome is the stable biome name derived from the cell's temperature,
+	// precipitation, elevation, and land fraction: one of "ocean", "ice",
+	// "tundra", "alpine", "boreal_forest", "temperate_forest",
+	// "temperate_grassland", "shrubland", "desert", "savanna", or
+	// "tropical_forest".
+	Biome string `json:"biome"`
+	// Flora is the vegetation productivity factor from 0 to 1: the mean of the
+	// world's flora attribute when present, otherwise derived from the biome,
+	// freshwater, temperature, and precipitation.
+	Flora float64 `json:"flora"`
+	// Fauna is the wild animal resource density from 0 to 1: the mean of the
+	// world's fauna attribute when present, otherwise derived from the biome,
+	// freshwater, temperature, and precipitation.
+	Fauna float64 `json:"fauna"`
 	// Suitability is the share of land that is habitable, 0 to 1.
 	Suitability float64 `json:"suitability"`
 	// HabitableAreaKm2 is AreaKm2 * LandFraction * Suitability.
@@ -148,9 +176,10 @@ func (c Cell) IsWater() bool { return c.LandFraction < 0.5 }
 // NewSubstrate builds the coarse substrate of w with cfg's cell size, capacity
 // rate, and height attribute choice.
 //
-// It returns an error wrapping ErrNoWorld for a nil or empty world, and an
-// error naming the attribute when Config.HeightAttribute names one the world
-// does not have.
+// It returns an error wrapping ErrNoWorld for a nil or empty world, an error
+// naming the attribute when Config.HeightAttribute names one the world does
+// not have, and an error naming "flora" or "fauna" when that optional
+// attribute is present with the wrong number of values.
 func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 	if w == nil || w.NumSamples() == 0 {
 		return nil, fmt.Errorf("%w: the world is nil or has no samples", ErrNoWorld)
@@ -172,6 +201,14 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 	}
 	_, filledName := findOptionalAttribute(w, AttrFilledElevation)
 	lakeDepth, lakeDepthName := findOptionalAttribute(w, AttrLakeDepth)
+	flora, floraName := findOptionalAttribute(w, AttrFlora)
+	if flora != nil && len(flora) != w.NumSamples() {
+		return nil, fmt.Errorf("simulation: flora attribute: %q has %d values, want %d", AttrFlora, len(flora), w.NumSamples())
+	}
+	fauna, faunaName := findOptionalAttribute(w, AttrFauna)
+	if fauna != nil && len(fauna) != w.NumSamples() {
+		return nil, fmt.Errorf("simulation: fauna attribute: %q has %d values, want %d", AttrFauna, len(fauna), w.NumSamples())
+	}
 
 	loc, err := yaee.NewLocator(w)
 	if err != nil {
@@ -205,6 +242,8 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 		FilledElevationAttribute: filledName,
 		LakeDepthAttribute:       lakeDepthName,
 		LakeMinDepthKm:           cfg.LakeMinDepthKm,
+		FloraAttribute:           floraName,
+		FaunaAttribute:           faunaName,
 	}
 
 	for row := 0; row < rows; row++ {
@@ -229,7 +268,7 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 			}
 
 			landCount := 0
-			var elevSum, tempSum, precipSum float64
+			var elevSum, tempSum, precipSum, floraSum, faunaSum float64
 			const n = substrateSamplesPerSide
 			for sy := 0; sy < n; sy++ {
 				plat := latLo + (float64(sy)+0.5)/float64(n)*(latHi-latLo)
@@ -255,6 +294,12 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 					} else {
 						precipSum += fallbackPrecipitation(plat)
 					}
+					if flora != nil {
+						floraSum += flora[idx]
+					}
+					if fauna != nil {
+						faunaSum += fauna[idx]
+					}
 				}
 			}
 			total := float64(n * n)
@@ -262,6 +307,12 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 			cell.ElevationKm = elevSum / total
 			cell.TemperatureC = tempSum / total
 			cell.Precipitation = precipSum / total
+			if flora != nil {
+				cell.Flora = floraSum / total
+			}
+			if fauna != nil {
+				cell.Fauna = faunaSum / total
+			}
 			sub.Cells[cell.Index] = cell
 		}
 	}
@@ -329,9 +380,30 @@ func NewSubstrate(w *yaee.World, cfg Config) (*Substrate, error) {
 		if c.RiverSamples > 0 || c.LakeSamples > 0 {
 			c.Freshwater = 1
 		}
+		c.Biome = classifyBiome(c.TemperatureC, c.Precipitation, c.ElevationKm, c.LandFraction)
+		switch {
+		case c.LandFraction <= 0:
+			c.Flora = 0
+			c.Fauna = 0
+		case flora != nil:
+			c.Flora = clamp01Finite(c.Flora)
+		default:
+			c.Flora = cellFlora(*c)
+		}
+		switch {
+		case c.LandFraction <= 0:
+			c.Fauna = 0
+		case fauna != nil:
+			c.Fauna = clamp01Finite(c.Fauna)
+		default:
+			c.Fauna = cellFauna(*c)
+		}
 		c.Suitability = cellSuitability(*c)
 		c.HabitableAreaKm2 = c.AreaKm2 * c.LandFraction * c.Suitability
-		c.Capacity = cfg.CarryingCapacityPerKm2 * c.HabitableAreaKm2
+		c.Capacity = cfg.CarryingCapacityPerKm2 * c.HabitableAreaKm2 * ecologyFactor(c.Flora, c.Fauna)
+		if c.Capacity < 0 {
+			c.Capacity = 0
+		}
 	}
 	sub.Hash = sub.hash()
 	return sub, nil
@@ -426,10 +498,11 @@ func (s *Substrate) computeCoastDistance() {
 	}
 }
 
-// cellSuitability is the first-slice habitability heuristic, 0 to 1: a
-// temperature window, water availability (Freshwater: 1 with a river, else
+// cellSuitability is the habitability heuristic, 0 to 1: a temperature
+// window, water availability (Freshwater: 1 with a river or lake, else
 // precipitation), a coastal bonus, and an elevation limit. It is a heuristic,
-// not a measurement.
+// not a measurement. Carrying capacity multiplies the habitable area by the
+// ecological factor derived from Flora and Fauna; see docs/ecology-contract.md.
 func cellSuitability(c Cell) float64 {
 	if c.LandFraction <= 0 {
 		return 0
@@ -518,14 +591,21 @@ func greatCircleKm(a, b [3]float64, radiusKm float64) float64 {
 	return radiusKm * math.Acos(d)
 }
 
-// hash returns the SHA-256 of the radius, grid size, and every cell's numbers,
-// in cell order.
+// hash returns the SHA-256 of the radius, grid size, and every cell's fields
+// in the order documented in docs/artifact.md, in cell order. The biome string
+// is hashed as its little-endian uint64 byte length followed by its UTF-8
+// bytes.
 func (s *Substrate) hash() string {
 	h := sha256.New()
 	var buf [8]byte
 	put := func(v float64) {
 		binary.LittleEndian.PutUint64(buf[:], math.Float64bits(v))
 		h.Write(buf[:])
+	}
+	putString := func(v string) {
+		binary.LittleEndian.PutUint64(buf[:], uint64(len(v)))
+		h.Write(buf[:])
+		h.Write([]byte(v))
 	}
 	put(s.RadiusKm)
 	put(float64(s.Rows))
@@ -548,6 +628,9 @@ func (s *Substrate) hash() string {
 		put(c.LakeShare)
 		put(c.MaxLakeDepthKm)
 		put(c.Freshwater)
+		putString(c.Biome)
+		put(c.Flora)
+		put(c.Fauna)
 		put(c.Suitability)
 		put(c.HabitableAreaKm2)
 		put(c.Capacity)

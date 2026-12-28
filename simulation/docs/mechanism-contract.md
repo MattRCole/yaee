@@ -109,9 +109,10 @@ Version 0.5.0-alpha added the `information` mechanism and artifact format
 version 4; the information details are in
 [information-contract.md](information-contract.md). Version 0.6.0-alpha added
 river hydrology to the substrate and artifact format version 5, and version
-0.7.0-alpha added lake depth from erosion and artifact format version 6,
-without changing the mechanism list. This is recorded in `PLAN.md` and in the
-module's change notes.
+0.7.0-alpha added lake depth from erosion and artifact format version 6, and
+0.8.0-alpha added biomes, flora, fauna, and ecology-driven carrying capacity
+and artifact format version 7, without changing the mechanism list. This is
+recorded in `PLAN.md` and in the module's change notes.
 
 ## 6. Artifact verification
 
