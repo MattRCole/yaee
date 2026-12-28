@@ -84,6 +84,14 @@ type Settlement struct {
 	// Resources are the consumable stocks in person-years, always three
 	// entries in the fixed order food, water, fuel.
 	Resources []ResourceStock `json:"resources"`
+	// Game is the wild animal density of the settlement's cell, 0 to 1.
+	// It regenerates toward the cell's fauna density and is reduced by
+	// harvesting each step; see docs/ecology-dynamics-contract.md.
+	Game float64 `json:"game"`
+	// Forest is the forest/wood density of the settlement's cell, 0 to 1.
+	// It regenerates toward the cell's flora density and is reduced by
+	// harvesting each step; see docs/ecology-dynamics-contract.md.
+	Forest float64 `json:"forest"`
 	// NeedSatisfaction is the least resource satisfaction of the last step,
 	// 0 to 1; 1 at founding.
 	NeedSatisfaction float64 `json:"need_satisfaction"`
@@ -309,6 +317,8 @@ func New(w *yaee.World, cfg Config) (*Engine, error) {
 				}
 				return 0
 			}),
+			Game:             clamp01(c.Fauna),
+			Forest:           clamp01(c.Flora),
 			NeedSatisfaction: 1,
 			Capacity:         c.Capacity,
 			Literate:         literate,
@@ -429,13 +439,13 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 		var production, demand float64
 		switch kind {
 		case ResourceFood:
-			production = pop * cfg.YieldPerCapita * harvest
+			production = pop*cfg.YieldPerCapita*harvest + pop*cfg.GameYieldPerCapita*clamp01(s.Game)
 			demand = pop * cfg.ConsumptionPerCapita
 		case ResourceWater:
 			production = pop * cfg.WaterYieldPerCapita * (0.5 + 0.5*clamp01(cell.Freshwater))
 			demand = pop * cfg.WaterConsumptionPerCapita
 		case ResourceFuel:
-			production = pop * cfg.FuelYieldPerCapita * (0.5 + 0.5*clamp01(cell.Flora))
+			production = pop * cfg.FuelYieldPerCapita * (0.5 + 0.5*clamp01(s.Forest))
 			demand = pop * cfg.FuelConsumptionPerCapita
 		}
 		available := stockBefore + production
@@ -606,10 +616,20 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 	}
 	s.Scarcity = scarcity
 
-	// Logistic growth toward capacity, scaled by the least resource
-	// satisfaction of the step and slowed by a famine_nearby belief.
-	if s.Population > 0 && s.Capacity > 0 {
-		growth := cfg.GrowthRatePerYear * s.Population * (1 - s.Population/s.Capacity)
+	// Logistic growth toward the effective capacity implied by the dynamic
+	// game and forest stocks, scaled by the least resource satisfaction of
+	// the step and slowed by a famine_nearby belief. The substrate's base
+	// capacity is never overwritten.
+	carryForest := clamp01(cell.Flora)
+	carryGame := clamp01(cell.Fauna)
+	denom := FloraCapacityWeight*carryForest + FaunaCapacityWeight*carryGame
+	ratio := 1.0
+	if denom > 0 {
+		ratio = clamp01((FloraCapacityWeight*clamp01(s.Forest) + FaunaCapacityWeight*clamp01(s.Game)) / denom)
+	}
+	effectiveCapacity := s.Capacity * ratio
+	if s.Population > 0 && effectiveCapacity > 0 {
+		growth := cfg.GrowthRatePerYear * s.Population * (1 - s.Population/effectiveCapacity)
 		if growth < 0 {
 			growth = 0
 		}

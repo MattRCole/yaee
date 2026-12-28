@@ -12,11 +12,12 @@ changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
 
 ## Status
 
-The module is at version `0.10.0-alpha`. It has the simulation kernel and the
+The module is at version `0.11.0-alpha`. It has the simulation kernel and the
 subsistence slice, a mechanism scheduler, a plural entity and relation store
 with a relation lifecycle, a first-class belief store, information transport
 with tellings, river/lake/freshwater hydrology, ecology-driven carrying
-capacity in the substrate, and multi-resource needs with scarcity:
+capacity in the substrate, multi-resource needs with scarcity, and dynamic
+game and forest stocks with over-hunting and deforestation:
 
 - a static `Substrate` read from a yaee world (coarse lat/lon cells with land
   fraction, elevation, temperature, precipitation, coastal distance, land,
@@ -26,8 +27,8 @@ capacity in the substrate, and multi-resource needs with scarcity:
 - initial `Settlement`s founded on habitable cells, each registered as an
   `Entity` of kind `settlement`;
 - an ordered mechanism schedule (phases; see `docs/mechanism-contract.md`) with
-  four built-in mechanisms: `subsistence`, `information`, `census`, and
-  `settlement-fate`;
+  five built-in mechanisms: `ecology`, `subsistence`, `information`, `census`,
+  and `settlement-fate`;
 - a sample-level river map derived from erosion's `drainage_area` and
   `receiver` attributes (Strahler order, downstream receiver, lat/lon), plus
   per-cell river aggregation that raises freshwater and carrying capacity on
@@ -44,15 +45,24 @@ capacity in the substrate, and multi-resource needs with scarcity:
   precipitation, or read from optional `flora`/`fauna` attributes; carrying
   capacity is driven by both flora and fauna alongside suitability;
 - first-class resource stocks: each settlement carries `Resources` for
-  `food`, `water`, and `fuel` (person-years, fixed order), `NeedSatisfaction`
-  (the least resource satisfaction of the last step, 1 at founding), and
-  `Scarcity` (the resources whose available supply was below demand last step);
+  `food`, `water`, and `fuel` (person-years, fixed order), dynamic `Game` and
+  `Forest` densities (0 to 1), `NeedSatisfaction` (the least resource
+  satisfaction of the last step, 1 at founding), and `Scarcity` (the resources
+  whose available supply was below demand last step);
+- dynamic wild game and forest stocks: the `ecology` mechanism (phase 5)
+  regenerates each active settlement's `Game` and `Forest` toward the cell's
+  `Fauna` and `Flora` densities, harvests them by population pressure, and
+  emits `overhunting`/`deforestation` on each transition below
+  `DepletionThreshold` of carrying density; game adds wild food production,
+  forest sets fuel production, and both scale the effective carrying capacity
+  used for growth (`docs/ecology-dynamics-contract.md`);
 - a yearly step in which each settlement has a seeded harvest, produces and
   consumes food, water, and fuel, stores each up to `StorageYears`, can suffer
   a famine, can suffer water/fuel scarcity deaths and a `scarcity` event on
-  each transition into scarcity, grows logistically toward capacity scaled by
-  `NeedSatisfaction`, can hold a mythic or empirical belief about a famine,
-  gets a census if literate, and can be abandoned;
+  each transition into scarcity, grows logistically toward an effective capacity
+  scaled by dynamic stocks and `NeedSatisfaction`, can hold a mythic or
+  empirical belief about a famine, gets a census if literate, and can be
+  abandoned;
 - an entity and relation store where membership, allegiance, authority, and
   territorial control are typed, time-scoped relations, so a people or polity
   may have no territory and a place may be controlled by several entities;
@@ -80,15 +90,17 @@ capacity in the substrate, and multi-resource needs with scarcity:
 - a JSON simulation artifact with a versioned magic header;
 - the `cmd/simulation` development command.
 
-Deliberately not modelled yet: dynamic cell resource stocks and over-hunting,
-species-level ecology and the depletion or cultivation of flora and fauna over
-time, aquifers, reservoirs as artificial structures, migration, trade,
-institutions as behaviour, conflict, technology, language, and multiple
-materialization levels. The substrate is the seam where environment inputs
-arrive; `Substrate` falls back to latitude/elevation and precipitation
-formulas when the climate attributes are absent and derives flora and fauna
-from the biome when their attributes are absent. See `PLAN.md` for the slice
-list and `docs/needs-contract.md` for the needs model.
+Deliberately not modelled yet: species-level ecology, cultivation, planting or
+game management, weather/fire/disease shocks to game and forest, spatial
+competition between neighbouring settlements, aquifers, reservoirs as
+artificial structures, migration, trade, institutions as behaviour, conflict,
+technology, language, and multiple materialization levels. The substrate is
+the seam where environment inputs arrive; `Substrate` falls back to
+latitude/elevation and precipitation formulas when the climate attributes are
+absent and derives flora and fauna from the biome when their attributes are
+absent. See `PLAN.md` for the slice list,
+`docs/needs-contract.md` for the needs model, and
+`docs/ecology-dynamics-contract.md` for the dynamic game and forest stocks.
 
 ## Inputs
 
@@ -144,7 +156,7 @@ do, and each journals what it did.
 |---|---|
 | `Substrate` | The static coarse cell grid read from one yaee world. Holds `Cells`, the attributes it used (including `FloraAttribute` and `FaunaAttribute`), and a `Hash`. |
 | `Cell` | One coarse cell: centre, area, land fraction, means, coast distance, land/river/lake sample counts, river/lake shares, max drainage area, max lake depth, freshwater, biome, flora, fauna, suitability, habitable area, capacity. |
-| `Settlement` | One inhabited place: population, resource stocks, need satisfaction, scarcity, capacity, literacy, event references. |
+| `Settlement` | One inhabited place: population, resource stocks, dynamic wild game and forest densities, need satisfaction, scarcity, capacity, literacy, event references. |
 | `ResourceKind` | A consumable resource name: `ResourceFood` (`food`), `ResourceWater` (`water`), `ResourceFuel` (`fuel`), in that fixed order. |
 | `ResourceStock` | One consumable stock of a settlement: `Kind` and `Stock` in person-years (JSON `kind`, `stock_person_years`). |
 | `Entity` | A thing with stable identity: settlement, person, people, polity, institution, or another kind. Not tied to territory. |
@@ -193,6 +205,7 @@ do, and each journals what it did.
 | `docs/rivers-contract.md` | Drainage attributes, sample-level river map, substrate river fields, and river commands |
 | `docs/lakes-contract.md` | Lake depth attributes, sample-level lake map, substrate lake fields, and lake commands |
 | `docs/ecology-contract.md` | Biome classification, flora/fauna derivation, ecological capacity factor, and ecology fields |
+| `docs/ecology-dynamics-contract.md` | Dynamic settlement game and forest stocks, the `ecology` mechanism, depletion events, effective capacity, and config fields |
 | `docs/needs-contract.md` | Resource kinds, needs formulas, scarcity events, deaths, growth, and validation |
 | `docs/level-contract.md` | How coarse and fine levels refine each other |
 | `docs/event-schema.md` | Event schema, event types, recording and belief rules |
@@ -290,16 +303,21 @@ for _, c := range eng.Substrate().Cells {
 _ = eng.Substrate().FloraAttribute
 _ = eng.Substrate().FaunaAttribute
 
-// Settlement resource state (deep copies; see docs/needs-contract.md).
+// Settlement resource and ecology state (deep copies; see
+// docs/needs-contract.md and docs/ecology-dynamics-contract.md).
 for _, s := range eng.Settlements() {
     for _, r := range s.Resources { // always food, water, fuel in order
         _ = r.Kind     // simulation.ResourceFood, ResourceWater, ResourceFuel
         _ = r.Stock    // person-years
     }
+    _ = s.Game             // 0 to 1, dynamic wild animal density
+    _ = s.Forest           // 0 to 1, dynamic forest/wood density
     _ = s.NeedSatisfaction // 0 to 1, least satisfaction of the last step
     _ = s.Scarcity         // []ResourceKind, omitted when none
 }
 scarcityEvents := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventScarcity})
+overhunting := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventOverhunting})
+deforestation := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventDeforestation})
 ```
 
 Saving and loading:
@@ -398,6 +416,12 @@ writes an artifact. Every other `Config` field keeps its `DefaultConfig` value.
 | `-fuel-consumption` | float64 | 1 | fuel consumed per person per year, person-years |
 | `-fuel-yield` | float64 | 1.5 | fuel produced per person per year at supply factor 1, person-years |
 | `-scarcity-mortality` | float64 | 0.1 | share of population dying in one step at total absence of water or fuel, 0 to 1 |
+| `-game-regeneration` | float64 | 0.1 | share of the gap to the cell's fauna carrying density regenerated per step, 0 to 1 |
+| `-forest-regeneration` | float64 | 0.1 | share of the gap to the cell's flora carrying density regenerated per step, 0 to 1 |
+| `-game-harvest-at-capacity` | float64 | 0.5 | share of game stock harvested per step at population equal to capacity, 0 to 1 |
+| `-forest-harvest-at-capacity` | float64 | 0.3 | share of forest stock harvested per step at population equal to capacity, 0 to 1 |
+| `-game-yield` | float64 | 0.1 | wild food produced per person per year at game density 1, person-years |
+| `-depletion-threshold` | float64 | 0.5 | share of carrying density below which a game/forest stock is depleted, > 0 and <= 1 |
 
 `query`
 
@@ -548,7 +572,7 @@ count. This is how you advance an artifact after GM edits such as `tell`,
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.10.0-alpha`.
+`version` prints `0.11.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -566,8 +590,9 @@ The same world, config, and command sequence give the same artifact bytes on
 the same CPU architecture; ARM and AMD may differ in floating-point rounding,
 as everywhere in this repository.
 
-The artifact records `simulation_version` (`0.10.0-alpha`), `format_version`
-(`9`), the mechanism schedule, the full `Config`, the embedded `Substrate`
+The artifact records `simulation_version` (`0.11.0-alpha`), `format_version`
+(`10`), the mechanism schedule (including `ecology` before `subsistence`), the
+full `Config`, the embedded `Substrate`
 (including `Biome`, `Flora`, `Fauna`, `FloraAttribute`, `FaunaAttribute`, and
 its `Hash`), the `Branch` name, the `time_days`, the event sequence, every
 `Entity`, `Relation`, `Belief` (with its `Accounts`, `Uncertainty`, and
@@ -602,7 +627,11 @@ with ecology, multi-resource founding stocks, wet versus dry climate
 satisfaction and scarcity, need satisfaction scaling growth, scarcity
 mortality, scarcity event transitions and fields, famine semantics with
 resources, resource determinism, round trips, branch and snapshot isolation,
-resource artifact validation (`needs_test.go`), determinism, invariants,
-causal chains, query views and gaps, artifact round trips and errors (including
-corrupt ecology, belief, record, and resource fields), branch isolation,
-override journaling, and materialization conservation and surprise budgets.
+resource artifact validation (`needs_test.go`), dynamic game/forest founding,
+regeneration, harvest pressure, depletion event transitions and recovery,
+wild-food and forest-fuel production, effective-capacity growth, stock
+determinism/round trip/branch/snapshot isolation, and corrupt stock validation
+(`ecology_dynamics_test.go`), determinism, invariants, causal chains, query
+views and gaps, artifact round trips and errors (including corrupt ecology,
+belief, record, resource, and game/forest fields), branch isolation, override
+journaling, and materialization conservation and surprise budgets.

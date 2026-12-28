@@ -20,11 +20,11 @@ Constants:
 | Name | Value |
 |---|---|
 | `ArtifactMagic` | `SIMU` |
-| `ArtifactFormatVersion` | `9` |
-| `Version` (`simulation_version`) | `0.10.0-alpha` |
+| `ArtifactFormatVersion` | `10` |
+| `Version` (`simulation_version`) | `0.11.0-alpha` |
 
 A reader **must** reject a file whose `magic` is not `SIMU` and a file whose
-`format_version` is not `9`. A reader should ignore unknown members if a
+`format_version` is not `10`. A reader should ignore unknown members if a
 newer writer adds them, but must not assume the meaning of a member absent
 from this document.
 
@@ -33,8 +33,8 @@ from this document.
 | JSON member | Type | Meaning |
 |---|---|---|
 | `magic` | string | Must be `SIMU` |
-| `format_version` | integer | Must be 9 |
-| `simulation_version` | string | Version of the simulation module that wrote it, `0.10.0-alpha` today |
+| `format_version` | integer | Must be 10 |
+| `simulation_version` | string | Version of the simulation module that wrote it, `0.11.0-alpha` today |
 | `mechanisms` | array | The mechanisms in run order (section 3) |
 | `config` | object | The full `Config` (section 4) |
 | `substrate` | object | The static `Substrate` (section 5), including the cell table |
@@ -69,7 +69,7 @@ has:
 |---|---|---|---|
 | `name` | string | always | Unique mechanism name |
 | `phase` | integer | always | Phase number; lower runs first |
-| `phase_name` | string | always | `subsistence`, `society`, `settlement`, or `phase-<n>` |
+| `phase_name` | string | always | `ecology`, `subsistence`, `information`, `society`, `settlement`, or `phase-<n>` |
 | `stream` | integer | omitted when 0 | RNG stream number the mechanism draws from |
 | `description` | string | omitted when empty | What the mechanism does |
 
@@ -113,10 +113,18 @@ JSON names, in order:
 | `famine_fear_growth_penalty` | number | 0.5 | share of growth removed at full `famine_nearby` confidence |
 | `river_min_drainage_km2` | number | 10000 | least drainage area for a river sample, km² |
 | `lake_min_depth_km` | number | 0.01 | least lake depth for a lake sample, km |
+| `game_regeneration` | number | 0.1 | share of the game gap regenerated per step, 0 to 1 |
+| `forest_regeneration` | number | 0.1 | share of the forest gap regenerated per step, 0 to 1 |
+| `game_harvest_at_capacity` | number | 0.5 | share of game harvested per step at full population pressure, 0 to 1 |
+| `forest_harvest_at_capacity` | number | 0.3 | share of forest harvested per step at full population pressure, 0 to 1 |
+| `game_yield_per_capita` | number | 0.1 | wild food person-years per person per year at game density 1 |
+| `depletion_threshold` | number | 0.5 | share of carrying density below which a stock is depleted, > 0 and <= 1 |
 
-Ecology has no `Config` fields: the capacity weights are the constants
+The ecological capacity weights are the constants
 `FloraCapacityWeight = 0.7` and `FaunaCapacityWeight = 0.3` in
-`simulation/ecology.go`; see [ecology-contract.md](ecology-contract.md).
+`simulation/ecology.go`; see [ecology-contract.md](ecology-contract.md). The
+dynamic game and forest stock fields and formulas are in
+[ecology-dynamics-contract.md](ecology-dynamics-contract.md).
 
 ## 5. `substrate`
 
@@ -272,6 +280,8 @@ Each entry has these members in order:
 | `lat_deg`, `lon_deg` | number | cell centre, degrees |
 | `population` | number | people |
 | `resources` | array | always three entries in fixed order `food`, `water`, `fuel`; each is `{"kind": string, "stock_person_years": number}`, stock in person-years |
+| `game` | number | wild animal density of the settlement's cell, 0 to 1 |
+| `forest` | number | forest/wood density of the settlement's cell, 0 to 1 |
 | `need_satisfaction` | number | least resource satisfaction of the last step, 0 to 1; 1 at founding |
 | `scarcity` | string[] | omitted when empty; resources whose available supply was below demand in the last step, in fixed order |
 | `capacity_persons` | number | carrying capacity |
@@ -282,8 +292,10 @@ Each entry has these members in order:
 | `last_famine_event` | string | omitted when empty |
 
 The `food_person_years` member was removed in format version 9; food is the
-first entry of `resources`. Resource formulas and the scarcity event are in
-[needs-contract.md](needs-contract.md).
+first entry of `resources`. Format version 10 added `game` and `forest`, always
+written as numbers (never `null`). Resource formulas and the scarcity event are
+in [needs-contract.md](needs-contract.md); the dynamic game and forest stocks
+are in [ecology-dynamics-contract.md](ecology-dynamics-contract.md).
 
 Beliefs about a settlement are not fields here: they live in the belief store (section 8) and in each snapshot's `beliefs`.
 
@@ -310,7 +322,7 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
 1. The bytes decode as one JSON value and have no trailing non-whitespace data;
    otherwise the error wraps `ErrCorrupt`.
 2. `magic == "SIMU"`; otherwise `ErrNotArtifact`.
-3. `format_version == 9`; otherwise `ErrUnsupportedVersion`.
+3. `format_version == 10`; otherwise `ErrUnsupportedVersion`.
 4. `mechanisms` equals this build's registered mechanisms in count, name,
    phase, and stream; otherwise `ErrMechanismMismatch`.
 5. `Config.Validate()` passes; otherwise `ErrCorrupt`.
@@ -346,9 +358,9 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
     empty or an entity in the artifact; otherwise `ErrCorrupt`.
 16. Every top-level settlement and every snapshot settlement has exactly three
     `resources` entries whose kinds are `food`, `water`, `fuel` in that order,
-    each stock finite and non-negative, a finite `need_satisfaction` in
-    `[0, 1]`, and a `scarcity` list of unique known resource kinds; otherwise
-    `ErrCorrupt`.
+    each stock finite and non-negative, finite `game` and `forest` in `[0, 1]`,
+    a finite `need_satisfaction` in `[0, 1]`, and a `scarcity` list of unique
+    known resource kinds; otherwise `ErrCorrupt`.
 
 All errors wrap one of the sentinels `ErrNotArtifact`, `ErrUnsupportedVersion`,
 `ErrMechanismMismatch`, or `ErrCorrupt`, so `errors.Is` works.

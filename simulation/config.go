@@ -145,6 +145,36 @@ type Config struct {
 	// count as a lake sample. It is read from the world's lake_depth attribute
 	// (written by the erosion module) when present. Default 0.01.
 	LakeMinDepthKm float64 `json:"lake_min_depth_km"`
+
+	// GameRegeneration is the share of the gap between a settlement's game
+	// stock and its cell's fauna carrying density that regenerates per step.
+	// Must be finite and in [0, 1]. Default 0.1.
+	GameRegeneration float64 `json:"game_regeneration"`
+
+	// ForestRegeneration is the share of the gap between a settlement's
+	// forest stock and its cell's flora carrying density that regenerates per
+	// step. Must be finite and in [0, 1]. Default 0.1.
+	ForestRegeneration float64 `json:"forest_regeneration"`
+
+	// GameHarvestAtCapacity is the share of the game stock harvested per step
+	// when population equals capacity. Must be finite and in [0, 1]. Default
+	// 0.5.
+	GameHarvestAtCapacity float64 `json:"game_harvest_at_capacity"`
+
+	// ForestHarvestAtCapacity is the share of the forest stock harvested per
+	// step when population equals capacity. Must be finite and in [0, 1].
+	// Default 0.3.
+	ForestHarvestAtCapacity float64 `json:"forest_harvest_at_capacity"`
+
+	// GameYieldPerCapita is the wild food one person produces in a year at
+	// game density 1, in person-years. Must be finite and >= 0. Default 0.1.
+	GameYieldPerCapita float64 `json:"game_yield_per_capita"`
+
+	// DepletionThreshold is the share of carrying density below which a game
+	// or forest stock is depleted (and journals an overhunting or
+	// deforestation event on the transition). Must be finite, > 0, and <= 1.
+	// Default 0.5.
+	DepletionThreshold float64 `json:"depletion_threshold"`
 }
 
 // DefaultConfig returns the Earth-like configuration for a default 25 km yaee
@@ -180,6 +210,12 @@ func DefaultConfig() Config {
 		FamineFearGrowthPenalty:   0.5,
 		RiverMinDrainageKm2:       10000,
 		LakeMinDepthKm:            0.01,
+		GameRegeneration:          0.1,
+		ForestRegeneration:        0.1,
+		GameHarvestAtCapacity:     0.5,
+		ForestHarvestAtCapacity:   0.3,
+		GameYieldPerCapita:        0.1,
+		DepletionThreshold:        0.5,
 	}
 }
 
@@ -273,6 +309,24 @@ func (c Config) Validate() error {
 	}
 	if !(c.LakeMinDepthKm > 0) {
 		problems = append(problems, "LakeMinDepthKm must be greater than 0")
+	}
+	if math.IsNaN(c.GameRegeneration) || math.IsInf(c.GameRegeneration, 0) || c.GameRegeneration < 0 || c.GameRegeneration > 1 {
+		problems = append(problems, "GameRegeneration must be finite and between 0 and 1")
+	}
+	if math.IsNaN(c.ForestRegeneration) || math.IsInf(c.ForestRegeneration, 0) || c.ForestRegeneration < 0 || c.ForestRegeneration > 1 {
+		problems = append(problems, "ForestRegeneration must be finite and between 0 and 1")
+	}
+	if math.IsNaN(c.GameHarvestAtCapacity) || math.IsInf(c.GameHarvestAtCapacity, 0) || c.GameHarvestAtCapacity < 0 || c.GameHarvestAtCapacity > 1 {
+		problems = append(problems, "GameHarvestAtCapacity must be finite and between 0 and 1")
+	}
+	if math.IsNaN(c.ForestHarvestAtCapacity) || math.IsInf(c.ForestHarvestAtCapacity, 0) || c.ForestHarvestAtCapacity < 0 || c.ForestHarvestAtCapacity > 1 {
+		problems = append(problems, "ForestHarvestAtCapacity must be finite and between 0 and 1")
+	}
+	if math.IsNaN(c.GameYieldPerCapita) || math.IsInf(c.GameYieldPerCapita, 0) || c.GameYieldPerCapita < 0 {
+		problems = append(problems, "GameYieldPerCapita must be finite and not negative")
+	}
+	if math.IsNaN(c.DepletionThreshold) || math.IsInf(c.DepletionThreshold, 0) || !(c.DepletionThreshold > 0) || c.DepletionThreshold > 1 {
+		problems = append(problems, "DepletionThreshold must be finite, greater than 0, and at most 1")
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("%w: %s", ErrInvalidConfig, strings.Join(problems, "; "))

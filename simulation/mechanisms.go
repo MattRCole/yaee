@@ -13,6 +13,9 @@ import (
 type Phase int
 
 const (
+	// PhaseEcology is where wild game and forest stocks regenerate and are
+	// harvested, and depletion is journaled.
+	PhaseEcology Phase = 5
 	// PhaseSubsistence is where production, consumption, food, water, and
 	// fuel stocks, famine, scarcity, and population growth run.
 	PhaseSubsistence Phase = 10
@@ -29,6 +32,8 @@ const (
 // String returns the phase's stable name.
 func (p Phase) String() string {
 	switch p {
+	case PhaseEcology:
+		return "ecology"
 	case PhaseSubsistence:
 		return "subsistence"
 	case PhaseInformation:
@@ -122,10 +127,89 @@ func mechanismInfos(ms []mechanism) []MechanismInfo {
 }
 
 func init() {
+	registerMechanism(ecologyMechanism{})
 	registerMechanism(subsistenceMechanism{})
 	registerMechanism(informationMechanism{})
 	registerMechanism(censusMechanism{})
 	registerMechanism(settlementFateMechanism{})
+}
+
+// ecologyMechanism regenerates each active settlement's wild game and forest
+// stocks toward the cell's fauna and flora densities, harvests them by
+// population pressure, and journals depletion transitions.
+type ecologyMechanism struct{}
+
+func (ecologyMechanism) info() MechanismInfo {
+	return MechanismInfo{
+		Name:        "ecology",
+		Phase:       PhaseEcology,
+		Description: "Regenerates and harvests each settlement's wild game and forest stocks and journals depletion.",
+	}
+}
+
+func (ecologyMechanism) step(e *Engine, stepIndex uint64, target Time) {
+	cfg := e.cfg
+	for i := range e.settlements {
+		s := &e.settlements[i]
+		if s.Abandoned || s.Population <= 0 {
+			continue
+		}
+		cell := e.sub.Cells[s.Cell]
+		carryGame := clamp01(cell.Fauna)
+		carryForest := clamp01(cell.Flora)
+		prevGame := s.Game
+		prevForest := s.Forest
+
+		// Regenerate toward carrying density first.
+		s.Game = clamp01(s.Game + cfg.GameRegeneration*(carryGame-s.Game))
+		s.Forest = clamp01(s.Forest + cfg.ForestRegeneration*(carryForest-s.Forest))
+
+		// Then harvest by population pressure.
+		pressure := clamp01(s.Population / math.Max(1, s.Capacity))
+		gameHarvestShare := clamp01(pressure * cfg.GameHarvestAtCapacity)
+		forestHarvestShare := clamp01(pressure * cfg.ForestHarvestAtCapacity)
+		s.Game = clamp01(s.Game * (1 - gameHarvestShare))
+		s.Forest = clamp01(s.Forest * (1 - forestHarvestShare))
+
+		gameThreshold := carryGame * cfg.DepletionThreshold
+		if carryGame > 0 && s.Game < gameThreshold && prevGame >= gameThreshold {
+			e.emit(Event{
+				Time:       target,
+				Type:       EventOverhunting,
+				Subjects:   []string{s.ID},
+				After:      []Field{{Name: "game", Value: s.Game}, {Name: "carry_game", Value: carryGame}, {Name: "harvest_share", Value: gameHarvestShare}},
+				Reason:     "game stock fell below DepletionThreshold of its carrying density",
+				Importance: 0.5,
+				Recorded:   s.Literate && 0.5 >= recordImportance,
+				Evidence:   Derived,
+				Detail: map[string]string{
+					"settlement":    s.ID,
+					"game":          fmt.Sprintf("%.6f", s.Game),
+					"carry_game":    fmt.Sprintf("%.6f", carryGame),
+					"harvest_share": fmt.Sprintf("%.6f", gameHarvestShare),
+				},
+			})
+		}
+		forestThreshold := carryForest * cfg.DepletionThreshold
+		if carryForest > 0 && s.Forest < forestThreshold && prevForest >= forestThreshold {
+			e.emit(Event{
+				Time:       target,
+				Type:       EventDeforestation,
+				Subjects:   []string{s.ID},
+				After:      []Field{{Name: "forest", Value: s.Forest}, {Name: "carry_forest", Value: carryForest}, {Name: "harvest_share", Value: forestHarvestShare}},
+				Reason:     "forest stock fell below DepletionThreshold of its carrying density",
+				Importance: 0.5,
+				Recorded:   s.Literate && 0.5 >= recordImportance,
+				Evidence:   Derived,
+				Detail: map[string]string{
+					"settlement":    s.ID,
+					"forest":        fmt.Sprintf("%.6f", s.Forest),
+					"carry_forest":  fmt.Sprintf("%.6f", carryForest),
+					"harvest_share": fmt.Sprintf("%.6f", forestHarvestShare),
+				},
+			})
+		}
+	}
 }
 
 // subsistenceMechanism runs the annual subsistence cycle of every active

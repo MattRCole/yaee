@@ -11,7 +11,7 @@ background, not a specification.
 
 ## Status
 
-Version `0.10.0-alpha`. These milestones are done:
+Version `0.11.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
@@ -24,6 +24,7 @@ Version `0.10.0-alpha`. These milestones are done:
 8. Flora, fauna, and carrying capacity (0.8.0-alpha).
 9. Records and richer tellings (0.9.0-alpha).
 10. Needs, resources, and scarcity (0.10.0-alpha).
+11. Dynamic game and forest stocks (0.11.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
@@ -36,10 +37,14 @@ flora/fauna derivation and overrides, ecology-driven carrying capacity, the
 no-climate/no-hydrology fallback, multi-resource founding stocks, wet versus
 dry satisfaction and scarcity, need-satisfaction growth scaling, scarcity
 mortality, scarcity transition events, famine semantics with resources,
-resource determinism and isolation, resource artifact validation, deterministic
-runs (including 100 years), journal invariants, causal chains, the three query
-views, artifact round trips and errors, branch isolation, overrides, and
-materialization conservation and the surprise budget.
+resource determinism and isolation, resource artifact validation, dynamic
+game/forest founding, regeneration, harvest pressure, depletion event
+transitions and recovery, wild-food and forest-fuel production,
+effective-capacity growth, stock determinism/round trip/branch/snapshot
+isolation, dynamic stock artifact validation, deterministic runs (including
+100 years), journal invariants, causal chains, the three query views, artifact
+round trips and errors, branch isolation, overrides, and materialization
+conservation and the surprise budget.
 
 The old 0.1.0-alpha output ordering changed: events now run in mechanism phase
 order (all settlements' subsistence events, then all censuses, then all
@@ -149,19 +154,30 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
 - **Mechanisms** (`mechanisms.go`): a mechanism has a unique name, a `Phase`
   (lower runs first), an optional RNG stream number, and a step function.
   `orderedMechanisms` sorts stably by phase; `Engine` snapshots the ordered
-  list. Built in: `subsistence` (phase 10, stream 2), `census` (phase 20),
-  and `settlement-fate` (phase 30). The contract is
+  list. Built in: `ecology` (phase 5, stream 0), `subsistence` (phase 10,
+  stream 2), `information` (phase 15), `census` (phase 20), and
+  `settlement-fate` (phase 30). The contract is
   `docs/mechanism-contract.md`.
 - **Founding**: candidates are cells with capacity at least
   `MinimumCapacity`, sorted by capacity descending then cell index; at most
   `MaxSettlements` are used. Each founds a settlement with 2% of capacity as
   population (at least 1), one year of food, one year of water
   (`pop * WaterConsumptionPerCapita`), one year of fuel
-  (`pop * FuelConsumptionPerCapita`), `NeedSatisfaction = 1`, no `Scarcity`,
+  (`pop * FuelConsumptionPerCapita`), `Game = clamp01(cell.Fauna)`,
+  `Forest = clamp01(cell.Flora)`, `NeedSatisfaction = 1`, no `Scarcity`,
   a deterministic name, and `Literate` drawn from the founding RNG stream
   against `LiteracyRate`. Each settlement also gets an `Entity` of kind
   `settlement`. Resource stocks are `ResourceStock{Kind, Stock}` entries in
   fixed order food, water, fuel (`resources.go`).
+- **Ecology mechanism**: per active settlement with positive population, in
+  founding order, `Game` and `Forest` first regenerate toward the cell's
+  `Fauna` and `Flora` densities by `GameRegeneration`/`ForestRegeneration`,
+  then are harvested by `pressure = clamp01(population / max(1, capacity))`
+  times `GameHarvestAtCapacity`/`ForestHarvestAtCapacity`. A transition below
+  `carry * DepletionThreshold` journals `overhunting` or `deforestation` with
+  `game`/`forest`, `carry_game`/`carry_forest`, and `harvest_share`;
+  consecutive depleted steps do not repeat it. Details are in
+  `docs/ecology-dynamics-contract.md`.
 - **Entities and relations** (`entity.go`): entities have IDs, open-vocabulary
   kinds, optional names, created times, and attributes. Relations are typed
   edges (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or any
@@ -178,9 +194,10 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `N(HarvestMean, HarvestStdDev)` clamped to `[0.05, 2.5]`; for each resource
   in fixed order food, water, fuel, demand (`pop * ConsumptionPerCapita`,
   `pop * WaterConsumptionPerCapita`, `pop * FuelConsumptionPerCapita`),
-  production (`pop * YieldPerCapita * harvest`,
+  production
+  (`pop*YieldPerCapita*harvest + pop*GameYieldPerCapita*clamp01(s.Game)`,
   `pop * WaterYieldPerCapita * (0.5 + 0.5*clamp01(cell.Freshwater))`,
-  `pop * FuelYieldPerCapita * (0.5 + 0.5*clamp01(cell.Flora))`), available
+  `pop * FuelYieldPerCapita * (0.5 + 0.5*clamp01(s.Forest))`), available
   `= stockBefore + production`, satisfaction `= clamp01(available / demand)`,
   shortfall `= max(0, demand - available)`, stock after `= min(max(0,
   available - demand), StorageYears * demand)`; `NeedSatisfaction` is the least
@@ -191,9 +208,13 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   ScarcityMortality * (1 - satisfaction))` extra deaths. A `scarcity` event is
   emitted on each transition into scarcity (previous `Settlement.Scarcity` did
   not contain the resource); consecutive scarce steps do not repeat it.
-  Logistic growth toward capacity is scaled by `NeedSatisfaction` and the
-  `famine_nearby` belief; patches are reconciled with the aggregate. Details
-  are in `docs/needs-contract.md`.
+  Logistic growth uses an effective capacity
+  `s.Capacity * ratio`, where
+  `ratio = clamp01((0.7*clamp01(s.Forest) + 0.3*clamp01(s.Game)) /
+  (0.7*clamp01(cell.Flora) + 0.3*clamp01(cell.Fauna)))` (1 when the
+  denominator is 0), without overwriting `s.Capacity`; growth is scaled by
+  `NeedSatisfaction` and the `famine_nearby` belief, and patches are reconciled
+  with the aggregate. Details are in `docs/needs-contract.md`.
 - **Census mechanism**: for literate settlements with positive population,
   every `CensusYears` from the last census (`target - population belief's
   as_of_days >= CensusYears * 365`): journals a census and updates the
@@ -237,7 +258,7 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `1 - FamineFearGrowthPenalty * confidence`. The contract is
   `docs/information-contract.md`.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 9`, and `simulation_version: "0.10.0-alpha"`, specified in
+  `format_version: 10`, and `simulation_version: "0.11.0-alpha"`, specified in
   `docs/artifact.md`. It records the mechanism schedule, config, substrate
   (including hydrology and ecology fields), entities, relations, beliefs (with
   their accounts), tellings, records, and per-snapshot beliefs, and rejects an
@@ -270,10 +291,11 @@ Settled:
 | Resource needs | A settlement has `Resources` for food, water, and fuel in fixed order (person-years), `NeedSatisfaction` (least satisfaction of the last step, 0..1, 1 at founding) and `Scarcity` (scarce resources last step). Per step each resource produces, consumes, stocks up to `StorageYears`, and computes satisfaction; food shortfall is famine, water/fuel shortfall causes `ScarcityMortality`-scaled deaths, and `scarcity` events fire only on transitions into scarcity. Growth is scaled by `NeedSatisfaction`. Defaults: `WaterConsumptionPerCapita`/`FuelConsumptionPerCapita` 1, `WaterYieldPerCapita`/`FuelYieldPerCapita` 1.5, `ScarcityMortality` 0.1. Details in `docs/needs-contract.md`. |
 | Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. Hydrology: a river sample is a land sample with `drainage_area >= Config.RiverMinDrainageKm2`; a lake sample is a land sample with `lake_depth >= Config.LakeMinDepthKm`; per-cell counts come from binning every world sample; a river or lake cell gets `Freshwater = 1`; the sample-level maps are `NewRiverMap` and `NewLakeMap`. |
 | Ecology and carrying capacity | Each cell's biome is classified deterministically from temperature, precipitation, elevation, and land fraction; flora (vegetation productivity) and fauna (wild animal resource density) are distinct 0..1 factors derived from the biome, freshwater, temperature, and precipitation, or read from optional `flora`/`fauna` attributes; capacity is `CarryingCapacityPerKm2 * HabitableAreaKm2 * (0.7*Flora + 0.3*Fauna)`, never negative and increasing in both flora and fauna. Details in `docs/ecology-contract.md`. |
-| Missing inputs | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora and fauna attributes are used when present; otherwise biome/climate derivation is used. A bare world with neither still runs and has positive capacity on habitable land. Species dynamics, depletion, and cultivation are not modelled yet. |
+| Missing inputs | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora and fauna attributes are used when present; otherwise biome/climate derivation is used. A bare world with neither still runs and has positive capacity on habitable land. Species-level dynamics and cultivation are not modelled yet. |
+| Dynamic game and forest | Each settlement carries `Game` and `Forest`, 0..1, founded at the cell's `Fauna`/`Flora`. The `ecology` mechanism (phase 5, before `subsistence`) regenerates each toward the cell carrying density (`GameRegeneration`/`ForestRegeneration`) and harvests by `pressure * GameHarvestAtCapacity`/`ForestHarvestAtCapacity`, where `pressure = clamp01(population / max(1, capacity))`. `overhunting`/`deforestation` fire only on a transition below `carry * DepletionThreshold`. Game adds wild food (`GameYieldPerCapita`), forest sets the fuel supply factor, and both set the effective-capacity ratio for growth (`ecology-dynamics-contract.md`). |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 9, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities, relations, beliefs, tellings, records, events, settlements (with `resources`, `need_satisfaction`, `scarcity`), snapshots (with beliefs), patches. |
+| Artifact | JSON object, magic `SIMU`, format version 10, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities, relations, beliefs, tellings, records, events, settlements (with `resources`, `game`, `forest`, `need_satisfaction`, `scarcity`), snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
 
 Open questions:
@@ -297,10 +319,11 @@ Open questions:
   keyframe + replay)? Slice 1 stores one per step because the state is small.
 - What is the JSON/query schema for regions and map overlays for
   `planet-viewer`?
-- When cell resource stocks become dynamic (flora/fauna depletion,
-  over-hunting, cultivation), should they live on the substrate cells or in
-  engine state, and how should resources move between settlements (migration,
-  trade) or be contested (conflict)?
+- Dynamic game and forest stocks now live on each settlement (equivalent to
+  per-cell stocks while there is one settlement per cell). When several
+  settlements share a cell or resources move between settlements (migration,
+  trade, conflict), should the stocks move to the substrate cells or stay
+  per-settlement? When do weather shocks and cultivation enter?
 - Are separate preference weights per resource needed, or is the minimum
   satisfaction (`NeedSatisfaction`) enough for growth and mortality?
 
@@ -567,14 +590,57 @@ Done when:
 - Documentation: `docs/needs-contract.md`, README, artifact, event schema,
   mechanism contract, query contract, and this plan.
 
-### 11. Materialization and GM operations
+### 11. Dynamic game and forest stocks (done, 0.11.0-alpha)
+
+Make the settlement-level game and forest stocks dynamic so harvesting can
+deplete them, feed the needs model, and reduce effective carrying capacity.
+
+Done when:
+
+- `Settlement` carries `Game` (`game`) and `Forest` (`forest`) after
+  `Resources`, each 0..1, founded at `clamp01(cell.Fauna)` and
+  `clamp01(cell.Flora)`; snapshots, clones, and branches carry them.
+- `PhaseEcology` (`5`, name `ecology`) and the `ecology` mechanism (stream 0)
+  are registered before `subsistence`; `Mechanisms()` lists `ecology` first.
+- Each active settlement with positive population regenerates `Game` and
+  `Forest` toward the cell's `Fauna`/`Flora` by `GameRegeneration`/
+  `ForestRegeneration`, then harvests `clamp01(pressure * GameHarvestAtCapacity)`
+  and `clamp01(pressure * ForestHarvestAtCapacity)` with
+  `pressure = clamp01(population / max(1, capacity))`; stocks stay in `[0, 1]`.
+- `overhunting` and `deforestation` events are emitted only on the transition
+  from at or above to below `carry * DepletionThreshold`, with the documented
+  `after` fields and `detail`, not repeated on consecutive depleted steps, and
+  repeated after recovery and a second fall.
+- Food production adds `pop * GameYieldPerCapita * clamp01(s.Game)`; fuel
+  production uses `s.Forest`; water is unchanged.
+- Growth uses `effectiveCapacity = s.Capacity * ratio` with
+  `ratio = clamp01((0.7*s.Forest + 0.3*s.Game) / (0.7*cell.Flora + 0.3*cell.Fauna))`
+  (1 when the denominator is 0), without overwriting `s.Capacity`.
+- Config adds and validates `GameRegeneration`, `ForestRegeneration`,
+  `GameHarvestAtCapacity`, `ForestHarvestAtCapacity`, `GameYieldPerCapita`, and
+  `DepletionThreshold`, with `run` flags `-game-regeneration`,
+  `-forest-regeneration`, `-game-harvest-at-capacity`,
+  `-forest-harvest-at-capacity`, `-game-yield`, and `-depletion-threshold`.
+- Artifact format version 10 and module version `0.11.0-alpha`; `Write` always
+  emits `game` and `forest` as numbers, and `Read` rejects NaN, infinite, or
+  out-of-`[0, 1]` values with `ErrCorrupt` for top-level and snapshot
+  settlements.
+- `ecology_dynamics_test.go` proves every item above, including determinism,
+  byte-identical round trips, branch isolation, snapshot values, and corrupt
+  artifact rejection.
+- Documentation: `docs/ecology-dynamics-contract.md` (plus updates to
+  `docs/ecology-contract.md`, `docs/needs-contract.md`, `docs/artifact.md`,
+  `docs/event-schema.md`, `docs/mechanism-contract.md`, README, `doc.go`, and
+  this plan).
+
+### 12. Materialization and GM operations
 
 Multiple levels (settlement, locality, scene), event-refinement budgets, the
 repair ladder, and branch/rewind operations with the bill shown before applying.
 Done when the same history can be queried at coarse and fine levels without
 contradictions, and every revision is journaled with a cause.
 
-### 12. Full-scale runs and calibration
+### 13. Full-scale runs and calibration
 
 Run on the 25 km default world over a long history, measure runtime, artifact
 size, and memory, and calibrate mechanisms against the research notes'
@@ -590,4 +656,5 @@ calibration checks and stays within the stated storage budget.
   `docs/entity-contract.md`, `docs/level-contract.md`, `docs/event-schema.md`,
   `docs/query-contract.md`, `docs/artifact.md`, `docs/rivers-contract.md`,
   `docs/lakes-contract.md`, `docs/ecology-contract.md`,
-  `docs/needs-contract.md`) in step with the code.
+  `docs/ecology-dynamics-contract.md`, `docs/needs-contract.md`) in step with
+  the code.

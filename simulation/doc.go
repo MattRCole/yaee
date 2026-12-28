@@ -51,6 +51,14 @@
 // values; carrying capacity is driven by both flora and fauna alongside
 // suitability. See docs/ecology-contract.md.
 //
+// Each settlement carries dynamic Game and Forest densities in [0, 1],
+// founded at its cell's fauna and flora. The ecology mechanism (phase 5, before
+// subsistence) regenerates them toward the cell's carrying densities and
+// harvests them by population pressure; a transition below DepletionThreshold
+// of carrying density journals overhunting or deforestation. Game adds wild
+// food production, Forest sets fuel production, and both scale the effective
+// carrying capacity used for growth. See docs/ecology-dynamics-contract.md.
+//
 // Start from DefaultConfig and a world produced by yaee:
 //
 //	cfg := simulation.DefaultConfig()

@@ -81,6 +81,48 @@ Initial population is `max(1, floor(capacity * 0.02))`, food is
 `Scarcity` is empty, and `Literate` is
 `newStream(Seed, 1, foundingIndex, 0).Float64() < LiteracyRate`.
 
+### `overhunting`
+
+Written by the `ecology` mechanism when a settlement's game stock crosses from
+at or above `carryGame * DepletionThreshold` to below it in one step, where
+`carryGame = clamp01(cell.Fauna)`. Consecutive depleted steps do not repeat
+the event; a stock that recovers to at or above the threshold and later falls
+below it emits a new one.
+
+- `subjects`: `[settlement ID]`.
+- `before`: omitted.
+- `after`, in order: `game` (new `Settlement.Game`), `carry_game`
+  (`carryGame`), `harvest_share` (the step's `gameHarvestShare`).
+- `cause`: empty.
+- `reason`: `game stock fell below DepletionThreshold of its carrying density`.
+- `importance`: 0.5.
+- `recorded`: `Literate && 0.5 >= 0.2`, i.e. `Literate`.
+- `evidence`: `derived`.
+- `detail`: `settlement`, `game`, `carry_game`, `harvest_share` — floats
+  formatted with `%.6f`.
+
+The regeneration, harvest, and threshold formulas are in
+[ecology-dynamics-contract.md](ecology-dynamics-contract.md).
+
+### `deforestation`
+
+Written by the `ecology` mechanism when a settlement's forest stock crosses
+from at or above `carryForest * DepletionThreshold` to below it in one step,
+where `carryForest = clamp01(cell.Flora)`. Transition rules are the same as
+`overhunting`.
+
+- `subjects`: `[settlement ID]`.
+- `before`: omitted.
+- `after`, in order: `forest` (new `Settlement.Forest`), `carry_forest`
+  (`carryForest`), `harvest_share` (the step's `forestHarvestShare`).
+- `cause`: empty.
+- `reason`: `forest stock fell below DepletionThreshold of its carrying density`.
+- `importance`: 0.5.
+- `recorded`: `Literate && 0.5 >= 0.2`, i.e. `Literate`.
+- `evidence`: `derived`.
+- `detail`: `settlement`, `forest`, `carry_forest`, `harvest_share` — floats
+  formatted with `%.6f`.
+
 ### `poor_harvest`
 
 Written when a step's harvest index is below `PoorHarvestThreshold`.
@@ -336,15 +378,16 @@ Written by `AddRecord`.
 
 ## 3. Order of events
 
-Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `subsistence` events for every settlement, then all `information` events (deliveries first, then new famine news), then all `census` events, then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order. Within one settlement's subsistence step the order is `poor_harvest` (if any), `famine` (if food shortfall), then `scarcity` events in resource order food, water, fuel for transitions only. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism. Version 0.10.0-alpha added the `scarcity` event type and multi-resource needs.
+Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `ecology` events for every settlement, then all `subsistence` events for every settlement, then all `information` events (deliveries first, then new famine news), then all `census` events, then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order. Within one settlement's ecology update the order is `overhunting`, then `deforestation`; because the ecology phase runs before subsistence, those events precede that settlement's subsistence events in a step. Within one settlement's subsistence step the order is `poor_harvest` (if any), `famine` (if food shortfall), then `scarcity` events in resource order food, water, fuel for transitions only. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism. Version 0.10.0-alpha added the `scarcity` event type and multi-resource needs. Version 0.11.0-alpha added the `ecology` mechanism and the `overhunting` and `deforestation` event types.
 
 ## 4. Recording rules
 
 - `Event.Recorded` is set when the event happens, not derived later.
-- For events of a settlement (founded, poor harvest, famine, scarcity, census,
-  abandoned): `Recorded = settlement.Literate && importance >= 0.2`
-  (scarcity, importance 0.5, is therefore recorded iff literate). Non-literate
-  settlements record nothing.
+- For events of a settlement (founded, overhunting, deforestation, poor
+  harvest, famine, scarcity, census, abandoned): `Recorded = settlement.Literate
+  && importance >= 0.2` (the depletion events and scarcity, importance 0.5,
+  are therefore recorded iff literate). Non-literate settlements record
+  nothing.
 - GM commands (`patch_materialized`, `estimate_revised`, `override_applied`)
   set `Recorded = true`; `branch_created`, `entity_added`, `relation_added`,
   `relation_ended`, `belief_set`, and `telling_sent` set `Recorded = false`.

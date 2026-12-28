@@ -108,8 +108,9 @@ demand_water = pop * WaterConsumptionPerCapita
 demand_fuel  = pop * FuelConsumptionPerCapita
 
 production_food  = pop * YieldPerCapita * harvest
+                   + pop * GameYieldPerCapita * clamp01(s.Game)
 production_water = pop * WaterYieldPerCapita * (0.5 + 0.5 * clamp01(cell.Freshwater))
-production_fuel  = pop * FuelYieldPerCapita  * (0.5 + 0.5 * clamp01(cell.Flora))
+production_fuel  = pop * FuelYieldPerCapita  * (0.5 + 0.5 * clamp01(s.Forest))
 
 available_r    = stockBefore_r + production_r
 satisfaction_r = 1 if demand_r <= 0, else clamp01(available_r / demand_r)
@@ -125,6 +126,13 @@ satisfaction_fuel)`.
 `Settlement.Capacity` (`capacity_persons`) is the carrying capacity in persons
 from the substrate ecology (`docs/ecology-contract.md`) and is not changed by
 the needs model, except by materialization's existing revision rule.
+
+`Settlement.Game` (`game`) and `Settlement.Forest` (`forest`) are dynamic
+0..1 stocks updated by the `ecology` mechanism before subsistence; food
+production adds wild food from `s.Game` and fuel production reads `s.Forest`
+instead of the static cell flora. Their regeneration, harvesting, depletion
+events, and config fields are in
+[ecology-dynamics-contract.md](ecology-dynamics-contract.md).
 
 ### Deaths
 
@@ -161,19 +169,27 @@ After all deaths, using the surviving population `s.Population` and
 `s.NeedSatisfaction` of this step:
 
 ```
-growth = GrowthRatePerYear * s.Population * (1 - s.Population / s.Capacity)
-growth = max(0, growth)
-growth *= clamp01(s.NeedSatisfaction)
-if Settlement has famine_nearby belief with label "famine" and FamineFearGrowthPenalty > 0:
-    growth *= 1 - FamineFearGrowthPenalty * clamp01(belief.Confidence)
-s.Population += growth
-if s.Population > s.Capacity: s.Population = s.Capacity
+carryForest = clamp01(cell.Flora)
+carryGame   = clamp01(cell.Fauna)
+denom = 0.7 * carryForest + 0.3 * carryGame
+ratio = 1 if denom <= 0 else clamp01((0.7 * clamp01(s.Forest) + 0.3 * clamp01(s.Game)) / denom)
+effectiveCapacity = s.Capacity * ratio
+
+if s.Population > 0 and effectiveCapacity > 0:
+    growth = GrowthRatePerYear * s.Population * (1 - s.Population / effectiveCapacity)
+    growth = max(0, growth)
+    growth *= clamp01(s.NeedSatisfaction)
+    if Settlement has famine_nearby belief with label "famine" and FamineFearGrowthPenalty > 0:
+        growth *= 1 - FamineFearGrowthPenalty * clamp01(belief.Confidence)
+    s.Population += growth
+    if s.Population > s.Capacity: s.Population = s.Capacity
 ```
 
-This replaces the old `foodYears = food / (pop * ConsumptionPerCapita)`
-scaling with `NeedSatisfaction`. The logistic form, the belief-based
-`FamineFearGrowthPenalty`, the clamp to capacity, and patch reconciliation
-(`reconcilePatch`) are unchanged.
+`s.Capacity` itself is not overwritten; `effectiveCapacity` is only used for
+the logistic term. This replaces the old `foodYears = food / (pop *
+ConsumptionPerCapita)` scaling with `NeedSatisfaction`. The logistic form, the
+belief-based `FamineFearGrowthPenalty`, the clamp to base capacity, and patch
+reconciliation (`reconcilePatch`) are unchanged.
 
 ## 5. Scarcity events
 
@@ -215,9 +231,9 @@ fuel) for transitions only.
 ## 6. Artifact fields and validation
 
 `Settlement` JSON members, in order: `id`, `name`, `cell`, `lat_deg`,
-`lon_deg`, `population`, `resources`, `need_satisfaction`, `scarcity`
-(omitted when empty), `capacity_persons`, `literate`, `founded_days`,
-`abandoned`, `last_poor_harvest_event` (omitted when empty),
+`lon_deg`, `population`, `resources`, `game`, `forest`, `need_satisfaction`,
+`scarcity` (omitted when empty), `capacity_persons`, `literate`,
+`founded_days`, `abandoned`, `last_poor_harvest_event` (omitted when empty),
 `last_famine_event` (omitted when empty). `food_person_years` no longer
 exists.
 
@@ -248,9 +264,11 @@ branch.
 - Production and consumption are per-step rates in person-years; there is no
   within-step ordering of consumption beyond the fixed order for deaths and
   events.
-- `cell.Freshwater` and `cell.Flora` are static substrate values read each step;
-  there are no dynamic resource stocks, depletion, cultivation, over-hunting,
-  or species-level ecology yet.
+- Water production reads the static `cell.Freshwater`. Game and forest are now
+  dynamic per-settlement stocks updated by the `ecology` mechanism and used
+  for food, fuel, and effective capacity; their limits (per-cell equivalence,
+  no weather shocks, no cultivation, no species-level ecology) are in
+  [ecology-dynamics-contract.md](ecology-dynamics-contract.md).
 - There is no migration, trade, or redistribution of resources between
   settlements.
 - There are no institutions, technology, conflict, or other mechanisms that

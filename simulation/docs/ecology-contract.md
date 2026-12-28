@@ -92,8 +92,10 @@ Examples:
 
 Flora and fauna are distinct 0..1 quantities: flora is vegetation productivity
 (plant capacity), fauna is wild animal resource density (animals available to
-foragers and hunters). Both are static substrate facts; they do not evolve
-during the simulation.
+foragers and hunters). Both are static substrate facts that set the carrying
+density of a cell; the settlement-level stocks that regenerate toward them and
+are harvested over time are specified in
+[ecology-dynamics-contract.md](ecology-dynamics-contract.md).
 
 Biome base values (0 to 1):
 
@@ -220,8 +222,11 @@ hash order is in [artifact.md](artifact.md).
   not a full Holdridge or Koppen system and do not model seasonality,
   microclimates, or soil.
 - Flora and fauna are two scalar productivity factors per cell, not species,
-  and they are static: harvesting, cultivation, grazing, and depletion over
-  time are not modelled in this milestone.
+  and the substrate values are static: they are the carrying densities that
+  each settlement's dynamic `Game` and `Forest` stocks regenerate toward and
+  are harvested from; see
+  [ecology-dynamics-contract.md](ecology-dynamics-contract.md). Cultivation,
+  grazing, and species-level ecology are not modelled.
 - An override `flora`/`fauna` attribute is averaged over the same 3x3 nearest
   samples as temperature and precipitation; it is not binned over every world
   sample the way river and lake samples are.

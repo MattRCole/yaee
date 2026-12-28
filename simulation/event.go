@@ -18,6 +18,8 @@ type EventType string
 // The event types of the slice.
 const (
 	EventSettlementFounded   EventType = "settlement_founded"
+	EventOverhunting         EventType = "overhunting"
+	EventDeforestation       EventType = "deforestation"
 	EventPoorHarvest         EventType = "poor_harvest"
 	EventFamine              EventType = "famine"
 	EventScarcity            EventType = "scarcity"

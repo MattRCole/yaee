@@ -58,6 +58,7 @@ name.
 
 | Constant | Value | String | Purpose |
 |---|---|---|---|
+| `PhaseEcology` | 5 | `ecology` | regeneration, harvest, and depletion of wild game and forest stocks |
 | `PhaseSubsistence` | 10 | `subsistence` | production, consumption, food/water/fuel stocks, famine, scarcity, growth |
 | `PhaseInformation` | 15 | `information` | delivery, relay, and sending of tellings |
 | `PhaseSociety` | 20 | `society` | censuses, records, beliefs, institutions |
@@ -66,18 +67,21 @@ name.
 A mechanism may use its own phase number; the ordering is always by phase
 number and then registration order.
 
-## 4. Built-in mechanisms in 0.10.0-alpha
+## 4. Built-in mechanisms in 0.11.0-alpha
 
 | Name | Phase | Stream | What it does | Events |
 |---|---|---|---|---|
-| `subsistence` | `PhaseSubsistence` (10) | `streamHarvest` (2) | For each active settlement with positive population: draw the harvest index, emit `poor_harvest` below `PoorHarvestThreshold`; update food, water, and fuel production/consumption/storage; emit `famine` and update the `famine_cause` belief on a food shortfall; apply water/fuel scarcity mortality; emit `scarcity` on each transition into scarcity; set `NeedSatisfaction` to the least resource satisfaction; apply logistic growth scaled by `NeedSatisfaction` (and down by a `famine_nearby` belief); reconcile any materialized patch | `poor_harvest`, `famine`, `scarcity` |
+| `ecology` | `PhaseEcology` (5) | none (0) | For each active settlement with positive population: regenerate `Game` and `Forest` toward the cell's `Fauna` and `Flora` densities, harvest them by population pressure, and emit `overhunting`/`deforestation` on each transition below `DepletionThreshold * carry` | `overhunting`, `deforestation` |
+| `subsistence` | `PhaseSubsistence` (10) | `streamHarvest` (2) | For each active settlement with positive population: draw the harvest index, emit `poor_harvest` below `PoorHarvestThreshold`; update food (including wild food from `Game`), water, and fuel (from `Forest`) production/consumption/storage; emit `famine` and update the `famine_cause` belief on a food shortfall; apply water/fuel scarcity mortality; emit `scarcity` on each transition into scarcity; set `NeedSatisfaction` to the least resource satisfaction; apply logistic growth scaled by `NeedSatisfaction`, using effective capacity from `Game`/`Forest` (and down by a `famine_nearby` belief); reconcile any materialized patch | `poor_harvest`, `famine`, `scarcity` |
 | `information` | `PhaseInformation` (15) | none (0) | Deliver undelivered tellings whose `Arrives <= target` (emit `telling_arrived`, update the receiver's belief, relay within `TellingMaxHops` with `TellingDecay`), then for each famine event at `target` send `famine_nearby` tellings to the famine settlement's neighbours with confidence 0.8 and hops 1 | `telling_sent`, `telling_arrived` |
 | `census` | `PhaseSociety` (20) | none (0) | For each active literate settlement with positive population whose census is due (`target - belief as-of >= CensusYears * Year`): emit a census and update the `population` belief in the first-class belief store | `census` |
 | `settlement-fate` | `PhaseSettlement` (30) | none (0) | For each active settlement whose population is below 1: set it to 0, mark it abandoned, delete its patch, and emit an abandonment with the step's famine as cause when there was one | `settlement_abandoned` |
 
 The stream number in a mechanism's info is metadata for readers; the
 subsistence mechanism passes `streamHarvest` to `newStream`. `0` means the
-mechanism draws no random numbers.
+mechanism draws no random numbers (the `ecology` mechanism draws none). The
+dynamic stock formulas and events are in
+[ecology-dynamics-contract.md](ecology-dynamics-contract.md).
 
 ## 5. Step order
 
@@ -118,7 +122,11 @@ account aggregation, with artifact format version 8, still without changing the
 mechanism names or phases. 0.10.0-alpha added multi-resource needs (food,
 water, fuel), scarcity events, and need-dependent growth to the `subsistence`
 mechanism, with artifact format version 9, still without changing the
-mechanism names or phases (see [needs-contract.md](needs-contract.md)). This is
+mechanism names or phases (see [needs-contract.md](needs-contract.md)).
+0.11.0-alpha added the `ecology` mechanism at `PhaseEcology` (5) before
+`subsistence`, dynamic `Game`/`Forest` stocks on settlements, and the
+`overhunting`/`deforestation` events, with artifact format version 10 (see
+[ecology-dynamics-contract.md](ecology-dynamics-contract.md)). This is
 recorded in `PLAN.md` and in the module's change notes.
 
 ## 6. Artifact verification

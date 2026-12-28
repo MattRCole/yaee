@@ -25,7 +25,7 @@ func (p probeMechanism) step(e *Engine, stepIndex uint64, target Time) {
 
 func TestMechanismsList(t *testing.T) {
 	got := Mechanisms()
-	wantNames := []string{"subsistence", "information", "census", "settlement-fate"}
+	wantNames := []string{"ecology", "subsistence", "information", "census", "settlement-fate"}
 	if len(got) != len(wantNames) {
 		t.Fatalf("got %d mechanisms, want %d", len(got), len(wantNames))
 	}
@@ -43,8 +43,11 @@ func TestMechanismsList(t *testing.T) {
 			t.Fatalf("mechanism %q has no description", m.Name)
 		}
 	}
-	if got[0].Stream != streamHarvest {
-		t.Fatalf("subsistence stream = %d, want %d", got[0].Stream, streamHarvest)
+	if got[0].Phase != PhaseEcology || got[0].Stream != 0 {
+		t.Fatalf("ecology phase/stream = %d/%d, want %d/0", got[0].Phase, got[0].Stream, PhaseEcology)
+	}
+	if got[1].Stream != streamHarvest {
+		t.Fatalf("subsistence stream = %d, want %d", got[1].Stream, streamHarvest)
 	}
 }
 

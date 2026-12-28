@@ -254,6 +254,12 @@ func runCommand(ctx context.Context, args []string) error {
 	fuelConsumption := fs.Float64("fuel-consumption", simulation.DefaultConfig().FuelConsumptionPerCapita, "fuel consumed per person per year, person-years")
 	fuelYield := fs.Float64("fuel-yield", simulation.DefaultConfig().FuelYieldPerCapita, "fuel produced per person per year at supply factor 1, person-years")
 	scarcityMortality := fs.Float64("scarcity-mortality", simulation.DefaultConfig().ScarcityMortality, "share of population dying in one step at total absence of water or fuel")
+	gameRegeneration := fs.Float64("game-regeneration", simulation.DefaultConfig().GameRegeneration, "share of the game gap regenerated per step, 0 to 1")
+	forestRegeneration := fs.Float64("forest-regeneration", simulation.DefaultConfig().ForestRegeneration, "share of the forest gap regenerated per step, 0 to 1")
+	gameHarvestAtCapacity := fs.Float64("game-harvest-at-capacity", simulation.DefaultConfig().GameHarvestAtCapacity, "share of game harvested per step at full population pressure, 0 to 1")
+	forestHarvestAtCapacity := fs.Float64("forest-harvest-at-capacity", simulation.DefaultConfig().ForestHarvestAtCapacity, "share of forest harvested per step at full population pressure, 0 to 1")
+	gameYield := fs.Float64("game-yield", simulation.DefaultConfig().GameYieldPerCapita, "wild food produced per person per year at game density 1, person-years")
+	depletionThreshold := fs.Float64("depletion-threshold", simulation.DefaultConfig().DepletionThreshold, "share of carrying density below which a stock is depleted, > 0 and <= 1")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -281,6 +287,12 @@ func runCommand(ctx context.Context, args []string) error {
 	cfg.FuelConsumptionPerCapita = *fuelConsumption
 	cfg.FuelYieldPerCapita = *fuelYield
 	cfg.ScarcityMortality = *scarcityMortality
+	cfg.GameRegeneration = *gameRegeneration
+	cfg.ForestRegeneration = *forestRegeneration
+	cfg.GameHarvestAtCapacity = *gameHarvestAtCapacity
+	cfg.ForestHarvestAtCapacity = *forestHarvestAtCapacity
+	cfg.GameYieldPerCapita = *gameYield
+	cfg.DepletionThreshold = *depletionThreshold
 	eng, err := simulation.New(w, cfg)
 	if err != nil {
 		return err

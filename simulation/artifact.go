@@ -17,9 +17,9 @@ const (
 	ArtifactMagic = "SIMU"
 	// ArtifactFormatVersion is the format version Write produces and Read
 	// accepts.
-	ArtifactFormatVersion = 9
+	ArtifactFormatVersion = 10
 	// Version is the simulation module version recorded in artifacts.
-	Version = "0.10.0-alpha"
+	Version = "0.11.0-alpha"
 )
 
 // ErrMechanismMismatch means the mechanisms recorded in the artifact differ
@@ -293,10 +293,10 @@ func settlementForWrite(s Settlement) Settlement {
 	return c
 }
 
-// checkSettlement validates a settlement's resource state: exactly the three
-// resources food, water, fuel in that order, finite non-negative stocks, a
-// finite need satisfaction in [0, 1], and a scarcity list of unique known
-// resource kinds.
+// checkSettlement validates a settlement's resource and ecology state: exactly
+// the three resources food, water, fuel in that order, finite non-negative
+// stocks, finite game and forest densities in [0, 1], a finite need
+// satisfaction in [0, 1], and a scarcity list of unique known resource kinds.
 func checkSettlement(s Settlement, where string) error {
 	if len(s.Resources) != len(resourceKinds) {
 		return fmt.Errorf("%w: %s has %d resources, want %d (food, water, fuel)", ErrCorrupt, where, len(s.Resources), len(resourceKinds))
@@ -309,6 +309,12 @@ func checkSettlement(s Settlement, where string) error {
 		if math.IsNaN(r.Stock) || math.IsInf(r.Stock, 0) || r.Stock < 0 {
 			return fmt.Errorf("%w: %s %s stock %v; stock must be finite and non-negative", ErrCorrupt, where, r.Kind, r.Stock)
 		}
+	}
+	if math.IsNaN(s.Game) || math.IsInf(s.Game, 0) || s.Game < 0 || s.Game > 1 {
+		return fmt.Errorf("%w: %s has game %v outside [0, 1]", ErrCorrupt, where, s.Game)
+	}
+	if math.IsNaN(s.Forest) || math.IsInf(s.Forest, 0) || s.Forest < 0 || s.Forest > 1 {
+		return fmt.Errorf("%w: %s has forest %v outside [0, 1]", ErrCorrupt, where, s.Forest)
 	}
 	if math.IsNaN(s.NeedSatisfaction) || math.IsInf(s.NeedSatisfaction, 0) || s.NeedSatisfaction < 0 || s.NeedSatisfaction > 1 {
 		return fmt.Errorf("%w: %s has need satisfaction %v outside [0, 1]", ErrCorrupt, where, s.NeedSatisfaction)
