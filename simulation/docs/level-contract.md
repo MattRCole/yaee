@@ -36,7 +36,7 @@ Three kinds of coarse quantity, from vision section 4:
 | Kind | Meaning | In slice 1 |
 |---|---|---|
 | **Record** | A commitment. Events that happened, named places and people, decisions. | Every `Event` in the journal, especially `settlement_founded`, `famine`, `settlement_abandoned`, `override_applied`. |
-| **Estimate** | Revisable. A value with an uncertainty range. | Settlement `Population`, `Food`, `Capacity`, and the household split's worker share. |
+| **Estimate** | Revisable. A value with an uncertainty range. | Settlement `Population`, `Resources`, `NeedSatisfaction`, `Scarcity`, `Capacity`, and the household split's worker share. |
 | **Event** | An explicit revision outside the range, with a cause. | `estimate_revised` when a materialized household composition contradicts the coarse capacity estimate. |
 
 A fine level **must** read postulates as constraints:

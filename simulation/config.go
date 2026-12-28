@@ -50,6 +50,23 @@ type Config struct {
 	// index of 1, in person-years. Default 1.05.
 	YieldPerCapita float64 `json:"yield_per_capita"`
 
+	// WaterConsumptionPerCapita is the water one person consumes in a year,
+	// in person-years. It must be greater than 0. Default 1.
+	WaterConsumptionPerCapita float64 `json:"water_consumption_per_capita"`
+
+	// WaterYieldPerCapita is the water one person produces in a year at
+	// supply factor 1, in person-years. It must be greater than 0. Default
+	// 1.5.
+	WaterYieldPerCapita float64 `json:"water_yield_per_capita"`
+
+	// FuelConsumptionPerCapita is the fuel one person consumes in a year, in
+	// person-years. It must be greater than 0. Default 1.
+	FuelConsumptionPerCapita float64 `json:"fuel_consumption_per_capita"`
+
+	// FuelYieldPerCapita is the fuel one person produces in a year at supply
+	// factor 1, in person-years. It must be greater than 0. Default 1.5.
+	FuelYieldPerCapita float64 `json:"fuel_yield_per_capita"`
+
 	// HarvestMean is the mean annual harvest index. Default 1.
 	HarvestMean float64 `json:"harvest_mean"`
 
@@ -62,8 +79,13 @@ type Config struct {
 	PoorHarvestThreshold float64 `json:"poor_harvest_threshold"`
 
 	// StorageYears is the number of years of consumption a settlement can
-	// store. Default 3.
+	// store, applied to each of food, water, and fuel. Default 3.
 	StorageYears float64 `json:"storage_years"`
+
+	// ScarcityMortality is the share of population that dies in one step at
+	// total absence of water or fuel. It must be finite and in [0, 1].
+	// Default 0.1.
+	ScarcityMortality float64 `json:"scarcity_mortality"`
 
 	// LiteracyRate is the share of settlements, drawn at founding, that keep
 	// a chronicle and a census. Default 0.5.
@@ -129,30 +151,35 @@ type Config struct {
 // world.
 func DefaultConfig() Config {
 	return Config{
-		Seed:                    1,
-		StepDays:                DaysPerYear,
-		CellDegrees:             5,
-		CarryingCapacityPerKm2:  2,
-		MinimumCapacity:         5000,
-		GrowthRatePerYear:       0.02,
-		ConsumptionPerCapita:    1,
-		YieldPerCapita:          1.05,
-		HarvestMean:             1,
-		HarvestStdDev:           0.25,
-		PoorHarvestThreshold:    0.75,
-		StorageYears:            3,
-		LiteracyRate:            0.5,
-		CensusYears:             10,
-		MaxSettlements:          0,
-		SurpriseBudget:          0.05,
-		TravelSpeedKmPerDay:     30,
-		TravelNeighbors:         3,
-		TellingMaxHops:          2,
-		TellingDecay:            0.85,
-		TellingDrift:            0.25,
-		FamineFearGrowthPenalty: 0.5,
-		RiverMinDrainageKm2:     10000,
-		LakeMinDepthKm:          0.01,
+		Seed:                      1,
+		StepDays:                  DaysPerYear,
+		CellDegrees:               5,
+		CarryingCapacityPerKm2:    2,
+		MinimumCapacity:           5000,
+		GrowthRatePerYear:         0.02,
+		ConsumptionPerCapita:      1,
+		YieldPerCapita:            1.05,
+		WaterConsumptionPerCapita: 1,
+		WaterYieldPerCapita:       1.5,
+		FuelConsumptionPerCapita:  1,
+		FuelYieldPerCapita:        1.5,
+		HarvestMean:               1,
+		HarvestStdDev:             0.25,
+		PoorHarvestThreshold:      0.75,
+		StorageYears:              3,
+		ScarcityMortality:         0.1,
+		LiteracyRate:              0.5,
+		CensusYears:               10,
+		MaxSettlements:            0,
+		SurpriseBudget:            0.05,
+		TravelSpeedKmPerDay:       30,
+		TravelNeighbors:           3,
+		TellingMaxHops:            2,
+		TellingDecay:              0.85,
+		TellingDrift:              0.25,
+		FamineFearGrowthPenalty:   0.5,
+		RiverMinDrainageKm2:       10000,
+		LakeMinDepthKm:            0.01,
 	}
 }
 
@@ -184,6 +211,18 @@ func (c Config) Validate() error {
 	if c.YieldPerCapita < 0 {
 		problems = append(problems, "YieldPerCapita must not be negative")
 	}
+	if !(c.WaterConsumptionPerCapita > 0) {
+		problems = append(problems, "WaterConsumptionPerCapita must be greater than 0")
+	}
+	if !(c.WaterYieldPerCapita > 0) {
+		problems = append(problems, "WaterYieldPerCapita must be greater than 0")
+	}
+	if !(c.FuelConsumptionPerCapita > 0) {
+		problems = append(problems, "FuelConsumptionPerCapita must be greater than 0")
+	}
+	if !(c.FuelYieldPerCapita > 0) {
+		problems = append(problems, "FuelYieldPerCapita must be greater than 0")
+	}
 	if !(c.HarvestMean > 0) {
 		problems = append(problems, "HarvestMean must be greater than 0")
 	}
@@ -195,6 +234,9 @@ func (c Config) Validate() error {
 	}
 	if c.StorageYears <= 0 {
 		problems = append(problems, "StorageYears must be greater than 0")
+	}
+	if math.IsNaN(c.ScarcityMortality) || math.IsInf(c.ScarcityMortality, 0) || c.ScarcityMortality < 0 || c.ScarcityMortality > 1 {
+		problems = append(problems, "ScarcityMortality must be finite and between 0 and 1")
 	}
 	if c.LiteracyRate < 0 || c.LiteracyRate > 1 {
 		problems = append(problems, "LiteracyRate must be between 0 and 1")

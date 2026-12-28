@@ -12,11 +12,11 @@ changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
 
 ## Status
 
-The module is at version `0.9.0-alpha`. It has the simulation kernel and the
-first subsistence slice, a mechanism scheduler, a plural entity and relation
-store with a relation lifecycle, a first-class belief store, information
-transport with tellings, river/lake/freshwater hydrology, and ecology-driven
-carrying capacity in the substrate:
+The module is at version `0.10.0-alpha`. It has the simulation kernel and the
+subsistence slice, a mechanism scheduler, a plural entity and relation store
+with a relation lifecycle, a first-class belief store, information transport
+with tellings, river/lake/freshwater hydrology, ecology-driven carrying
+capacity in the substrate, and multi-resource needs with scarcity:
 
 - a static `Substrate` read from a yaee world (coarse lat/lon cells with land
   fraction, elevation, temperature, precipitation, coastal distance, land,
@@ -43,10 +43,16 @@ carrying capacity in the substrate:
   resource density), derived from the biome, freshwater, temperature, and
   precipitation, or read from optional `flora`/`fauna` attributes; carrying
   capacity is driven by both flora and fauna alongside suitability;
-- a yearly step in which each settlement has a seeded harvest, grows
-  logistically toward capacity, stores food, can suffer a famine, can hold a
-  mythic or empirical belief about the famine, gets a census if literate, and
-  can be abandoned;
+- first-class resource stocks: each settlement carries `Resources` for
+  `food`, `water`, and `fuel` (person-years, fixed order), `NeedSatisfaction`
+  (the least resource satisfaction of the last step, 1 at founding), and
+  `Scarcity` (the resources whose available supply was below demand last step);
+- a yearly step in which each settlement has a seeded harvest, produces and
+  consumes food, water, and fuel, stores each up to `StorageYears`, can suffer
+  a famine, can suffer water/fuel scarcity deaths and a `scarcity` event on
+  each transition into scarcity, grows logistically toward capacity scaled by
+  `NeedSatisfaction`, can hold a mythic or empirical belief about a famine,
+  gets a census if literate, and can be abandoned;
 - an entity and relation store where membership, allegiance, authority, and
   territorial control are typed, time-scoped relations, so a people or polity
   may have no territory and a place may be controlled by several entities;
@@ -74,14 +80,15 @@ carrying capacity in the substrate:
 - a JSON simulation artifact with a versioned magic header;
 - the `cmd/simulation` development command.
 
-Deliberately not modelled yet: species-level ecology and the depletion or
-cultivation of flora and fauna over time, aquifers, reservoirs as artificial
-structures, institutions as behaviour, trade, conflict, technology, language,
-and multiple materialization levels. The substrate is the seam where
-environment inputs arrive; `Substrate` falls back to latitude/elevation and
-precipitation formulas when the climate attributes are absent and derives
-flora and fauna from the biome when their attributes are absent. See `PLAN.md`
-for the slice list.
+Deliberately not modelled yet: dynamic cell resource stocks and over-hunting,
+species-level ecology and the depletion or cultivation of flora and fauna over
+time, aquifers, reservoirs as artificial structures, migration, trade,
+institutions as behaviour, conflict, technology, language, and multiple
+materialization levels. The substrate is the seam where environment inputs
+arrive; `Substrate` falls back to latitude/elevation and precipitation
+formulas when the climate attributes are absent and derives flora and fauna
+from the biome when their attributes are absent. See `PLAN.md` for the slice
+list and `docs/needs-contract.md` for the needs model.
 
 ## Inputs
 
@@ -137,7 +144,9 @@ do, and each journals what it did.
 |---|---|
 | `Substrate` | The static coarse cell grid read from one yaee world. Holds `Cells`, the attributes it used (including `FloraAttribute` and `FaunaAttribute`), and a `Hash`. |
 | `Cell` | One coarse cell: centre, area, land fraction, means, coast distance, land/river/lake sample counts, river/lake shares, max drainage area, max lake depth, freshwater, biome, flora, fauna, suitability, habitable area, capacity. |
-| `Settlement` | One inhabited place: population, food stock, capacity, literacy, beliefs, event references. |
+| `Settlement` | One inhabited place: population, resource stocks, need satisfaction, scarcity, capacity, literacy, event references. |
+| `ResourceKind` | A consumable resource name: `ResourceFood` (`food`), `ResourceWater` (`water`), `ResourceFuel` (`fuel`), in that fixed order. |
+| `ResourceStock` | One consumable stock of a settlement: `Kind` and `Stock` in person-years (JSON `kind`, `stock_person_years`). |
 | `Entity` | A thing with stable identity: settlement, person, people, polity, institution, or another kind. Not tied to territory. |
 | `Relation` | A typed, time-scoped edge between entities (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or another kind), with strength 0 to 1. |
 | `Belief` | One proposition held by one entity: holder, proposition, numeric/label value, confidence, uncertainty, source, as-of day, provenance, accounts. |
@@ -160,6 +169,7 @@ do, and each journals what it did.
 |---|---|
 | `doc.go` | Package documentation and a runnable shape of the API |
 | `config.go` | `Config`, `DefaultConfig`, `Validate`, `ErrInvalidConfig` |
+| `resources.go` | `ResourceKind`, `ResourceStock`, fixed resource order and helpers |
 | `time.go` | `Time` in days and the day/year constants |
 | `event.go` | `Event`, `EventType`, `EventID`, `Evidence`, `Field`, `ErrEventNotFound` |
 | `substrate.go` | `Substrate`, `Cell`, `NewSubstrate` and the yaee world reader |
@@ -183,6 +193,7 @@ do, and each journals what it did.
 | `docs/rivers-contract.md` | Drainage attributes, sample-level river map, substrate river fields, and river commands |
 | `docs/lakes-contract.md` | Lake depth attributes, sample-level lake map, substrate lake fields, and lake commands |
 | `docs/ecology-contract.md` | Biome classification, flora/fauna derivation, ecological capacity factor, and ecology fields |
+| `docs/needs-contract.md` | Resource kinds, needs formulas, scarcity events, deaths, growth, and validation |
 | `docs/level-contract.md` | How coarse and fine levels refine each other |
 | `docs/event-schema.md` | Event schema, event types, recording and belief rules |
 | `docs/query-contract.md` | Views, queries, facts, gaps, causal chains |
@@ -278,6 +289,17 @@ for _, c := range eng.Substrate().Cells {
 // Which optional ecology attributes were read (empty means derived):
 _ = eng.Substrate().FloraAttribute
 _ = eng.Substrate().FaunaAttribute
+
+// Settlement resource state (deep copies; see docs/needs-contract.md).
+for _, s := range eng.Settlements() {
+    for _, r := range s.Resources { // always food, water, fuel in order
+        _ = r.Kind     // simulation.ResourceFood, ResourceWater, ResourceFuel
+        _ = r.Stock    // person-years
+    }
+    _ = s.NeedSatisfaction // 0 to 1, least satisfaction of the last step
+    _ = s.Scarcity         // []ResourceKind, omitted when none
+}
+scarcityEvents := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventScarcity})
 ```
 
 Saving and loading:
@@ -371,6 +393,11 @@ writes an artifact. Every other `Config` field keeps its `DefaultConfig` value.
 | `-telling-drift` | float64 | 0.25 | relative standard deviation of numeric drift per relay hop |
 | `-famine-fear-penalty` | float64 | 0.5 | share of growth removed at full `famine_nearby` confidence |
 | `-lake-min-depth` | float64 | 0.01 | least lake depth for a lake sample, km |
+| `-water-consumption` | float64 | 1 | water consumed per person per year, person-years |
+| `-water-yield` | float64 | 1.5 | water produced per person per year at supply factor 1, person-years |
+| `-fuel-consumption` | float64 | 1 | fuel consumed per person per year, person-years |
+| `-fuel-yield` | float64 | 1.5 | fuel produced per person per year at supply factor 1, person-years |
+| `-scarcity-mortality` | float64 | 0.1 | share of population dying in one step at total absence of water or fuel, 0 to 1 |
 
 `query`
 
@@ -521,7 +548,7 @@ count. This is how you advance an artifact after GM edits such as `tell`,
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.9.0-alpha`.
+`version` prints `0.10.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -539,8 +566,8 @@ The same world, config, and command sequence give the same artifact bytes on
 the same CPU architecture; ARM and AMD may differ in floating-point rounding,
 as everywhere in this repository.
 
-The artifact records `simulation_version` (`0.9.0-alpha`), `format_version`
-(`8`), the mechanism schedule, the full `Config`, the embedded `Substrate`
+The artifact records `simulation_version` (`0.10.0-alpha`), `format_version`
+(`9`), the mechanism schedule, the full `Config`, the embedded `Substrate`
 (including `Biome`, `Flora`, `Fauna`, `FloraAttribute`, `FaunaAttribute`, and
 its `Hash`), the `Branch` name, the `time_days`, the event sequence, every
 `Entity`, `Relation`, `Belief` (with its `Accounts`, `Uncertainty`, and
@@ -571,7 +598,11 @@ invariants, relation lifecycle and as-of queries, first-class beliefs and
 their snapshots, transport graph and telling delivery, numeric drift, belief
 account aggregation and error bars, records (automatic and GM), belief-driven
 decisions, river and lake maps and their aggregation in the substrate combined
-with ecology, determinism, invariants, causal chains, query views and gaps,
-artifact round trips and errors (including corrupt ecology, belief, and record
-fields), branch isolation, override journaling, and materialization
-conservation and surprise budgets.
+with ecology, multi-resource founding stocks, wet versus dry climate
+satisfaction and scarcity, need satisfaction scaling growth, scarcity
+mortality, scarcity event transitions and fields, famine semantics with
+resources, resource determinism, round trips, branch and snapshot isolation,
+resource artifact validation (`needs_test.go`), determinism, invariants,
+causal chains, query views and gaps, artifact round trips and errors (including
+corrupt ecology, belief, record, and resource fields), branch isolation,
+override journaling, and materialization conservation and surprise budgets.

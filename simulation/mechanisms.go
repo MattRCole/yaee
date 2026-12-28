@@ -13,8 +13,8 @@ import (
 type Phase int
 
 const (
-	// PhaseSubsistence is where production, consumption, food stocks,
-	// famine, and population growth run.
+	// PhaseSubsistence is where production, consumption, food, water, and
+	// fuel stocks, famine, scarcity, and population growth run.
 	PhaseSubsistence Phase = 10
 	// PhaseInformation is where tellings are delivered and sent.
 	PhaseInformation Phase = 15
@@ -129,7 +129,8 @@ func init() {
 }
 
 // subsistenceMechanism runs the annual subsistence cycle of every active
-// settlement: harvest, food, famine, growth, and patch reconciliation.
+// settlement: harvest, food/water/fuel stocks, famine, scarcity, growth, and
+// patch reconciliation.
 type subsistenceMechanism struct{}
 
 func (subsistenceMechanism) info() MechanismInfo {
@@ -137,7 +138,7 @@ func (subsistenceMechanism) info() MechanismInfo {
 		Name:        "subsistence",
 		Phase:       PhaseSubsistence,
 		Stream:      streamHarvest,
-		Description: "Draws each settlement's harvest, updates food and population, journals poor harvests and famines, and keeps patches consistent.",
+		Description: "Draws each settlement's harvest, updates food, water, and fuel stocks and population, journals poor harvests, famines, and scarcity, and keeps patches consistent.",
 	}
 }
 

@@ -58,7 +58,7 @@ name.
 
 | Constant | Value | String | Purpose |
 |---|---|---|---|
-| `PhaseSubsistence` | 10 | `subsistence` | production, consumption, food stocks, famine, growth |
+| `PhaseSubsistence` | 10 | `subsistence` | production, consumption, food/water/fuel stocks, famine, scarcity, growth |
 | `PhaseInformation` | 15 | `information` | delivery, relay, and sending of tellings |
 | `PhaseSociety` | 20 | `society` | censuses, records, beliefs, institutions |
 | `PhaseSettlement` | 30 | `settlement` | abandonment and other settlement-level outcomes |
@@ -66,11 +66,11 @@ name.
 A mechanism may use its own phase number; the ordering is always by phase
 number and then registration order.
 
-## 4. Built-in mechanisms in 0.5.0-alpha
+## 4. Built-in mechanisms in 0.10.0-alpha
 
 | Name | Phase | Stream | What it does | Events |
 |---|---|---|---|---|
-| `subsistence` | `PhaseSubsistence` (10) | `streamHarvest` (2) | For each active settlement with positive population: draw the harvest index, emit `poor_harvest` below `PoorHarvestThreshold`, update food production/consumption/storage, emit `famine` and update the `famine_cause` belief on a deficit, apply logistic growth (scaled down by a `famine_nearby` belief), reconcile any materialized patch | `poor_harvest`, `famine` |
+| `subsistence` | `PhaseSubsistence` (10) | `streamHarvest` (2) | For each active settlement with positive population: draw the harvest index, emit `poor_harvest` below `PoorHarvestThreshold`; update food, water, and fuel production/consumption/storage; emit `famine` and update the `famine_cause` belief on a food shortfall; apply water/fuel scarcity mortality; emit `scarcity` on each transition into scarcity; set `NeedSatisfaction` to the least resource satisfaction; apply logistic growth scaled by `NeedSatisfaction` (and down by a `famine_nearby` belief); reconcile any materialized patch | `poor_harvest`, `famine`, `scarcity` |
 | `information` | `PhaseInformation` (15) | none (0) | Deliver undelivered tellings whose `Arrives <= target` (emit `telling_arrived`, update the receiver's belief, relay within `TellingMaxHops` with `TellingDecay`), then for each famine event at `target` send `famine_nearby` tellings to the famine settlement's neighbours with confidence 0.8 and hops 1 | `telling_sent`, `telling_arrived` |
 | `census` | `PhaseSociety` (20) | none (0) | For each active literate settlement with positive population whose census is due (`target - belief as-of >= CensusYears * Year`): emit a census and update the `population` belief in the first-class belief store | `census` |
 | `settlement-fate` | `PhaseSettlement` (30) | none (0) | For each active settlement whose population is below 1: set it to 0, mark it abandoned, delete its patch, and emit an abandonment with the step's famine as cause when there was one | `settlement_abandoned` |
@@ -99,8 +99,9 @@ census, and abandonment settlement by settlement. From 0.2.0-alpha on, phases
 run over all settlements: `subsistence` for every settlement, then `census` for
 every settlement, then `settlement-fate` for every settlement. Therefore:
 
-- settlement state (population, food, capacity, literate, beliefs, abandoned)
-  and all snapshots for a given world, config, and seed are unchanged;
+- settlement state (population, resources, capacity, literate, beliefs,
+  abandoned) and all snapshots for a given world, config, and seed are
+  unchanged;
 - event IDs and the order of events in the journal change for a given seed,
   because phases reorder them.
 
@@ -114,8 +115,11 @@ river hydrology to the substrate and artifact format version 5, and version
 and artifact format version 7, without changing the mechanism list.
 0.9.0-alpha added first-class records, numeric telling drift, and belief
 account aggregation, with artifact format version 8, still without changing the
-mechanism names or phases. This is recorded in `PLAN.md` and in the module's
-change notes.
+mechanism names or phases. 0.10.0-alpha added multi-resource needs (food,
+water, fuel), scarcity events, and need-dependent growth to the `subsistence`
+mechanism, with artifact format version 9, still without changing the
+mechanism names or phases (see [needs-contract.md](needs-contract.md)). This is
+recorded in `PLAN.md` and in the module's change notes.
 
 ## 6. Artifact verification
 

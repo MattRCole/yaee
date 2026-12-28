@@ -20,11 +20,11 @@ Constants:
 | Name | Value |
 |---|---|
 | `ArtifactMagic` | `SIMU` |
-| `ArtifactFormatVersion` | `8` |
-| `Version` (`simulation_version`) | `0.9.0-alpha` |
+| `ArtifactFormatVersion` | `9` |
+| `Version` (`simulation_version`) | `0.10.0-alpha` |
 
 A reader **must** reject a file whose `magic` is not `SIMU` and a file whose
-`format_version` is not `8`. A reader should ignore unknown members if a
+`format_version` is not `9`. A reader should ignore unknown members if a
 newer writer adds them, but must not assume the meaning of a member absent
 from this document.
 
@@ -33,8 +33,8 @@ from this document.
 | JSON member | Type | Meaning |
 |---|---|---|
 | `magic` | string | Must be `SIMU` |
-| `format_version` | integer | Must be 8 |
-| `simulation_version` | string | Version of the simulation module that wrote it, `0.9.0-alpha` today |
+| `format_version` | integer | Must be 9 |
+| `simulation_version` | string | Version of the simulation module that wrote it, `0.10.0-alpha` today |
 | `mechanisms` | array | The mechanisms in run order (section 3) |
 | `config` | object | The full `Config` (section 4) |
 | `substrate` | object | The static `Substrate` (section 5), including the cell table |
@@ -90,12 +90,17 @@ JSON names, in order:
 | `carrying_capacity_per_km2` | number | 2 | persons per km² of fully suitable land |
 | `minimum_capacity` | number | 5000 | least capacity for a settlement, persons |
 | `growth_rate_per_year` | number | 0.02 | logistic growth rate, per year |
-| `consumption_per_capita` | number | 1 | person-years per person per year |
-| `yield_per_capita` | number | 1.05 | person-years per person per year at harvest 1 |
+| `consumption_per_capita` | number | 1 | food person-years per person per year |
+| `yield_per_capita` | number | 1.05 | food person-years per person per year at harvest 1 |
+| `water_consumption_per_capita` | number | 1 | water person-years per person per year |
+| `water_yield_per_capita` | number | 1.5 | water person-years per person per year at supply factor 1 |
+| `fuel_consumption_per_capita` | number | 1 | fuel person-years per person per year |
+| `fuel_yield_per_capita` | number | 1.5 | fuel person-years per person per year at supply factor 1 |
 | `harvest_mean` | number | 1 | mean annual harvest index |
 | `harvest_std_dev` | number | 0.25 | standard deviation of the annual harvest index |
 | `poor_harvest_threshold` | number | 0.75 | harvest index below which a poor harvest is journaled |
-| `storage_years` | number | 3 | years of consumption that can be stored |
+| `storage_years` | number | 3 | years of consumption that can be stored, per resource |
+| `scarcity_mortality` | number | 0.1 | share of population dying in one step at total absence of water or fuel, 0 to 1 |
 | `literacy_rate` | number | 0.5 | share of settlements that keep records |
 | `census_years` | integer | 10 | years between censuses of a literate settlement |
 | `max_settlements` | integer | 0 | cap on initial settlements; 0 means no cap |
@@ -266,13 +271,19 @@ Each entry has these members in order:
 | `cell` | integer | substrate cell index |
 | `lat_deg`, `lon_deg` | number | cell centre, degrees |
 | `population` | number | people |
-| `food_person_years` | number | food stock |
+| `resources` | array | always three entries in fixed order `food`, `water`, `fuel`; each is `{"kind": string, "stock_person_years": number}`, stock in person-years |
+| `need_satisfaction` | number | least resource satisfaction of the last step, 0 to 1; 1 at founding |
+| `scarcity` | string[] | omitted when empty; resources whose available supply was below demand in the last step, in fixed order |
 | `capacity_persons` | number | carrying capacity |
 | `literate` | bool | keeps a chronicle and census |
 | `founded_days` | integer | founding time |
 | `abandoned` | bool | emptied |
 | `last_poor_harvest_event` | string | omitted when empty |
 | `last_famine_event` | string | omitted when empty |
+
+The `food_person_years` member was removed in format version 9; food is the
+first entry of `resources`. Resource formulas and the scarcity event are in
+[needs-contract.md](needs-contract.md).
 
 Beliefs about a settlement are not fields here: they live in the belief store (section 8) and in each snapshot's `beliefs`.
 
@@ -299,7 +310,7 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
 1. The bytes decode as one JSON value and have no trailing non-whitespace data;
    otherwise the error wraps `ErrCorrupt`.
 2. `magic == "SIMU"`; otherwise `ErrNotArtifact`.
-3. `format_version == 8`; otherwise `ErrUnsupportedVersion`.
+3. `format_version == 9`; otherwise `ErrUnsupportedVersion`.
 4. `mechanisms` equals this build's registered mechanisms in count, name,
    phase, and stream; otherwise `ErrMechanismMismatch`.
 5. `Config.Validate()` passes; otherwise `ErrCorrupt`.
@@ -333,6 +344,11 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
 15. Every record has a non-empty unique `id`, a non-empty `medium`, an
     `event_id` that exists among the artifact's events, and an `author` that is
     empty or an entity in the artifact; otherwise `ErrCorrupt`.
+16. Every top-level settlement and every snapshot settlement has exactly three
+    `resources` entries whose kinds are `food`, `water`, `fuel` in that order,
+    each stock finite and non-negative, a finite `need_satisfaction` in
+    `[0, 1]`, and a `scarcity` list of unique known resource kinds; otherwise
+    `ErrCorrupt`.
 
 All errors wrap one of the sentinels `ErrNotArtifact`, `ErrUnsupportedVersion`,
 `ErrMechanismMismatch`, or `ErrCorrupt`, so `errors.Is` works.

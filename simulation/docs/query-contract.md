@@ -156,6 +156,21 @@ Belief values in slice 1 are `poor_harvest` or `unknown` for literate
 settlements, and one of `divine_wrath`, `bad_omens`, `cursed_water`,
 `ancestral_displeasure`, or `wandering_spirits` for non-literate settlements.
 
+### Settlement state in snapshots
+
+Each `Settlement` carried by a snapshot (and returned by `Settlements()` and
+`Settlement(id)`) includes its resource state:
+
+- `Resources` (`resources`): always three `ResourceStock` entries in fixed
+  order `food`, `water`, `fuel`, each with `Kind` and `Stock` in person-years;
+- `NeedSatisfaction` (`need_satisfaction`): least resource satisfaction of the
+  last step, 0 to 1 (1 at founding);
+- `Scarcity` (`scarcity`, omitted when empty): the resources whose available
+  supply was below demand in the last step, in fixed order.
+
+No `FactQuery` property reads these yet. Their formulas, the `scarcity` event,
+and validation rules are in [needs-contract.md](needs-contract.md).
+
 ## 3. `QueryEvents(EventQuery) []Event`
 
 ```go

@@ -81,8 +81,15 @@ type Settlement struct {
 	Lon float64 `json:"lon_deg"`
 	// Population is the number of people.
 	Population float64 `json:"population"`
-	// Food is the food stock in person-years.
-	Food float64 `json:"food_person_years"`
+	// Resources are the consumable stocks in person-years, always three
+	// entries in the fixed order food, water, fuel.
+	Resources []ResourceStock `json:"resources"`
+	// NeedSatisfaction is the least resource satisfaction of the last step,
+	// 0 to 1; 1 at founding.
+	NeedSatisfaction float64 `json:"need_satisfaction"`
+	// Scarcity lists the resources whose available supply was below demand in
+	// the last step, in the fixed order food, water, fuel; omitted when none.
+	Scarcity []ResourceKind `json:"scarcity,omitempty"`
 	// Capacity is the carrying capacity in persons; a materialization may
 	// revise it downward within Config.SurpriseBudget.
 	Capacity float64 `json:"capacity_persons"`
@@ -98,7 +105,18 @@ type Settlement struct {
 	LastFamine EventID `json:"last_famine_event,omitempty"`
 }
 
-func (s Settlement) clone() Settlement { return s }
+// clone returns a deep copy of s: its resource stocks and scarcity list do not
+// share backing arrays with the original.
+func (s Settlement) clone() Settlement {
+	c := s
+	if s.Resources != nil {
+		c.Resources = append([]ResourceStock(nil), s.Resources...)
+	}
+	if s.Scarcity != nil {
+		c.Scarcity = append([]ResourceKind(nil), s.Scarcity...)
+	}
+	return c
+}
 
 // Household is one household of a materialized patch.
 type Household struct {
@@ -152,7 +170,10 @@ type Snapshot struct {
 
 func (s Snapshot) clone() Snapshot {
 	c := s
-	c.Settlements = append([]Settlement(nil), s.Settlements...)
+	c.Settlements = make([]Settlement, len(s.Settlements))
+	for i, st := range s.Settlements {
+		c.Settlements[i] = st.clone()
+	}
 	c.Beliefs = make([]Belief, len(s.Beliefs))
 	for i, b := range s.Beliefs {
 		c.Beliefs[i] = b.clone()
@@ -204,9 +225,13 @@ func (e *Engine) Now() Time { return e.now }
 // Substrate returns the static substrate read from the world.
 func (e *Engine) Substrate() *Substrate { return e.sub }
 
-// Settlements returns a copy of the settlements, in founding order.
+// Settlements returns a deep copy of the settlements, in founding order.
 func (e *Engine) Settlements() []Settlement {
-	return append([]Settlement(nil), e.settlements...)
+	out := make([]Settlement, len(e.settlements))
+	for i, s := range e.settlements {
+		out[i] = s.clone()
+	}
+	return out
 }
 
 // Events returns a copy of the journal, in sequence order.
@@ -273,10 +298,21 @@ func New(w *yaee.World, cfg Config) (*Engine, error) {
 			Lat:        c.Lat,
 			Lon:        c.Lon,
 			Population: pop,
-			Food:       pop * initialFoodYears,
-			Capacity:   c.Capacity,
-			Literate:   literate,
-			Founded:    0,
+			Resources: newResourceStocks(func(kind ResourceKind) float64 {
+				switch kind {
+				case ResourceFood:
+					return pop * initialFoodYears
+				case ResourceWater:
+					return pop * cfg.WaterConsumptionPerCapita
+				case ResourceFuel:
+					return pop * cfg.FuelConsumptionPerCapita
+				}
+				return 0
+			}),
+			NeedSatisfaction: 1,
+			Capacity:         c.Capacity,
+			Literate:         literate,
+			Founded:          0,
 		}
 		e.settlements = append(e.settlements, s)
 		e.entities = append(e.entities, Entity{
@@ -341,9 +377,21 @@ func (e *Engine) step() {
 	e.snapshots = append(e.snapshots, e.snapshot())
 }
 
-// stepSubsistence runs one subsistence year for one settlement: harvest, food
-// stock, famine, growth, and patch reconciliation. Census and abandonment are
-// later mechanisms.
+// resourceStep is the per-resource calculation of one settlement's step.
+type resourceStep struct {
+	kind         ResourceKind
+	stockBefore  float64
+	production   float64
+	demand       float64
+	satisfaction float64
+	shortfall    float64
+	stockAfter   float64
+	deaths       float64
+}
+
+// stepSubsistence runs one subsistence year for one settlement: harvest,
+// resource stocks (food, water, fuel), famine, scarcity, growth, and patch
+// reconciliation. Census and abandonment are later mechanisms.
 func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, target Time) {
 	cfg := e.cfg
 
@@ -369,25 +417,66 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 	}
 
 	beforePopulation := s.Population
-	beforeFood := s.Food
+	beforeFood := resourceStock(s.Resources, ResourceFood)
+	cell := e.sub.Cells[s.Cell]
+	pop := s.Population
 
-	production := s.Population * cfg.YieldPerCapita * harvest
-	consumption := s.Population * cfg.ConsumptionPerCapita
-	food := s.Food + production - consumption
-	storageCap := cfg.StorageYears * s.Population * cfg.ConsumptionPerCapita
-	if food > storageCap {
-		food = storageCap
+	// Per-resource demand, production, satisfaction, shortfall, and stock.
+	// Demand uses the population at the start of the step, before deaths.
+	steps := make([]resourceStep, len(resourceKinds))
+	for i, kind := range resourceKinds {
+		stockBefore := resourceStock(s.Resources, kind)
+		var production, demand float64
+		switch kind {
+		case ResourceFood:
+			production = pop * cfg.YieldPerCapita * harvest
+			demand = pop * cfg.ConsumptionPerCapita
+		case ResourceWater:
+			production = pop * cfg.WaterYieldPerCapita * (0.5 + 0.5*clamp01(cell.Freshwater))
+			demand = pop * cfg.WaterConsumptionPerCapita
+		case ResourceFuel:
+			production = pop * cfg.FuelYieldPerCapita * (0.5 + 0.5*clamp01(cell.Flora))
+			demand = pop * cfg.FuelConsumptionPerCapita
+		}
+		available := stockBefore + production
+		satisfaction := 1.0
+		if demand > 0 {
+			satisfaction = clamp01(available / demand)
+		}
+		shortfall := math.Max(0, demand-available)
+		stockAfter := available - demand
+		if stockAfter < 0 {
+			stockAfter = 0
+		}
+		if storageCap := cfg.StorageYears * demand; stockAfter > storageCap {
+			stockAfter = storageCap
+		}
+		steps[i] = resourceStep{
+			kind:         kind,
+			stockBefore:  stockBefore,
+			production:   production,
+			demand:       demand,
+			satisfaction: satisfaction,
+			shortfall:    shortfall,
+			stockAfter:   stockAfter,
+		}
 	}
 
+	// Food shortfall: famine, with the same event and belief semantics as
+	// before.
 	famineID := EventID("")
-	if food < 0 {
-		deficit := -food
-		deaths := deficit / cfg.ConsumptionPerCapita
+	food := &steps[0]
+	if food.shortfall > 0 {
+		deaths := food.shortfall / cfg.ConsumptionPerCapita
 		if deaths > s.Population {
 			deaths = s.Population
 		}
+		if deaths < 0 {
+			deaths = 0
+		}
 		s.Population -= deaths
-		s.Food = 0
+		food.deaths = deaths
+		food.stockAfter = 0
 
 		cause := s.LastPoorHarvest
 		reason := "food stock exhausted"
@@ -426,18 +515,105 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 			myth := newStream(cfg.Seed, streamMyth, uint64(index), stepIndex).IntN(len(mythCauses))
 			e.setBelief(s.ID, PropositionFamineCause, mythCauses[myth], 0, 0.4, BeliefSourceMyth, target, provenance)
 		}
-	} else {
-		s.Food = food
 	}
 
-	// Logistic growth toward capacity, slowed when the food stock is thin.
+	// Loss of life from missing water and fuel, in that order. Food's deaths
+	// are already in the famine above.
+	for i := 1; i < len(steps); i++ {
+		rs := &steps[i]
+		if rs.satisfaction >= 1 || s.Population <= 0 {
+			continue
+		}
+		extra := s.Population * cfg.ScarcityMortality * (1 - rs.satisfaction)
+		if extra > s.Population {
+			extra = s.Population
+		}
+		if extra < 0 {
+			extra = 0
+		}
+		s.Population -= extra
+		if s.Population < 0 {
+			s.Population = 0
+		}
+		rs.deaths = extra
+	}
+
+	// The step's least resource satisfaction.
+	needSatisfaction := 1.0
+	for i := range steps {
+		if steps[i].satisfaction < needSatisfaction {
+			needSatisfaction = steps[i].satisfaction
+		}
+	}
+	s.NeedSatisfaction = needSatisfaction
+
+	// Write the new stocks in fixed order.
+	s.Resources = newResourceStocks(func(kind ResourceKind) float64 {
+		for i := range steps {
+			if steps[i].kind == kind {
+				return steps[i].stockAfter
+			}
+		}
+		return 0
+	})
+
+	// This step's scarcity set, and a scarcity event on each transition into
+	// scarcity (not on consecutive scarce steps).
+	var scarcity []ResourceKind
+	for i := range steps {
+		rs := &steps[i]
+		if rs.satisfaction >= 1 {
+			continue
+		}
+		scarcity = append(scarcity, rs.kind)
+		if resourceSet(s.Scarcity, rs.kind) {
+			continue
+		}
+		cause := EventID("")
+		if rs.kind == ResourceFood {
+			cause = famineID
+		}
+		e.emit(Event{
+			Time:     target,
+			Type:     EventScarcity,
+			Subjects: []string{s.ID},
+			After: []Field{
+				{Name: "stock", Value: rs.stockAfter},
+				{Name: "production", Value: rs.production},
+				{Name: "demand", Value: rs.demand},
+				{Name: "satisfaction", Value: rs.satisfaction},
+				{Name: "deaths", Value: rs.deaths},
+			},
+			Cause:      cause,
+			Reason:     "available supply below demand",
+			Importance: 0.5,
+			Recorded:   s.Literate && 0.5 >= recordImportance,
+			Evidence:   Derived,
+			Detail: map[string]string{
+				"settlement":   s.ID,
+				"resource":     string(rs.kind),
+				"stock_before": fmt.Sprintf("%.6f", rs.stockBefore),
+				"stock_after":  fmt.Sprintf("%.6f", rs.stockAfter),
+				"production":   fmt.Sprintf("%.6f", rs.production),
+				"demand":       fmt.Sprintf("%.6f", rs.demand),
+				"satisfaction": fmt.Sprintf("%.6f", rs.satisfaction),
+				"deaths":       fmt.Sprintf("%.6f", rs.deaths),
+			},
+		})
+	}
+	if len(scarcity) == 0 {
+		scarcity = nil
+	}
+	s.Scarcity = scarcity
+
+	// Logistic growth toward capacity, scaled by the least resource
+	// satisfaction of the step and slowed by a famine_nearby belief.
 	if s.Population > 0 && s.Capacity > 0 {
 		growth := cfg.GrowthRatePerYear * s.Population * (1 - s.Population/s.Capacity)
 		if growth < 0 {
 			growth = 0
 		}
-		foodYears := s.Food / (s.Population * cfg.ConsumptionPerCapita)
-		growth *= clamp01(foodYears)
+		growth *= clamp01(s.NeedSatisfaction)
 		// A settlement that believes a famine is happening elsewhere grows more
 		// cautiously. This reads the belief, not the truth.
 		if b, ok := e.Belief(s.ID, PropositionFamineNearby); ok && b.Label == "famine" && cfg.FamineFearGrowthPenalty > 0 {
@@ -508,8 +684,11 @@ func (e *Engine) snapshot() Snapshot {
 	snap := Snapshot{
 		Time:        e.now,
 		Sequence:    e.seq,
-		Settlements: append([]Settlement(nil), e.settlements...),
+		Settlements: make([]Settlement, len(e.settlements)),
 		Beliefs:     make([]Belief, len(e.beliefs)),
+	}
+	for i, s := range e.settlements {
+		snap.Settlements[i] = s.clone()
 	}
 	for i, b := range e.beliefs {
 		snap.Beliefs[i] = b.clone()

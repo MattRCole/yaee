@@ -20,6 +20,7 @@ const (
 	EventSettlementFounded   EventType = "settlement_founded"
 	EventPoorHarvest         EventType = "poor_harvest"
 	EventFamine              EventType = "famine"
+	EventScarcity            EventType = "scarcity"
 	EventSettlementAbandoned EventType = "settlement_abandoned"
 	EventCensus              EventType = "census"
 	EventPatchMaterialized   EventType = "patch_materialized"

@@ -11,7 +11,7 @@ background, not a specification.
 
 ## Status
 
-Version `0.9.0-alpha`. These milestones are done:
+Version `0.10.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
@@ -23,6 +23,7 @@ Version `0.9.0-alpha`. These milestones are done:
 7. Lakes and depressions (0.7.0-alpha).
 8. Flora, fauna, and carrying capacity (0.8.0-alpha).
 9. Records and richer tellings (0.9.0-alpha).
+10. Needs, resources, and scarcity (0.10.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
@@ -32,10 +33,13 @@ delivery, relay decay and hop limits, numeric drift, belief account aggregation
 and error bars, records (automatic and GM), belief-driven decisions, river maps,
 river and lake aggregation into substrate cells, biome classification,
 flora/fauna derivation and overrides, ecology-driven carrying capacity, the
-no-climate/no-hydrology fallback, deterministic runs (including 100 years),
-journal invariants, causal chains, the three query views, artifact round trips
-and errors, branch isolation, overrides, and materialization conservation and
-the surprise budget.
+no-climate/no-hydrology fallback, multi-resource founding stocks, wet versus
+dry satisfaction and scarcity, need-satisfaction growth scaling, scarcity
+mortality, scarcity transition events, famine semantics with resources,
+resource determinism and isolation, resource artifact validation, deterministic
+runs (including 100 years), journal invariants, causal chains, the three query
+views, artifact round trips and errors, branch isolation, overrides, and
+materialization conservation and the surprise budget.
 
 The old 0.1.0-alpha output ordering changed: events now run in mechanism phase
 order (all settlements' subsistence events, then all censuses, then all
@@ -47,8 +51,8 @@ change.
 Next work is the vertical slices below: deeper materialization and GM
 operations, then full-scale runs and calibration. The mechanism registry,
 entity store, belief store with accumulated accounts, transport graph, record
-store, and river/lake/ecology substrate are now in place for later mechanisms
-and environment inputs to plug into.
+store, multi-resource needs, and river/lake/ecology substrate are now in place
+for later mechanisms and environment inputs to plug into.
 
 ## Representing a simulation: records and projections
 
@@ -151,9 +155,13 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
 - **Founding**: candidates are cells with capacity at least
   `MinimumCapacity`, sorted by capacity descending then cell index; at most
   `MaxSettlements` are used. Each founds a settlement with 2% of capacity as
-  population (at least 1), one year of food, a deterministic name, and
-  `Literate` drawn from the founding RNG stream against `LiteracyRate`. Each
-  settlement also gets an `Entity` of kind `settlement`.
+  population (at least 1), one year of food, one year of water
+  (`pop * WaterConsumptionPerCapita`), one year of fuel
+  (`pop * FuelConsumptionPerCapita`), `NeedSatisfaction = 1`, no `Scarcity`,
+  a deterministic name, and `Literate` drawn from the founding RNG stream
+  against `LiteracyRate`. Each settlement also gets an `Entity` of kind
+  `settlement`. Resource stocks are `ResourceStock{Kind, Stock}` entries in
+  fixed order food, water, fuel (`resources.go`).
 - **Entities and relations** (`entity.go`): entities have IDs, open-vocabulary
   kinds, optional names, created times, and attributes. Relations are typed
   edges (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or any
@@ -167,12 +175,25 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `RelationsFrom`, `RelationsTo` return the full history. The contract is
   `docs/entity-contract.md`.
 - **Subsistence mechanism**: per settlement and step, a seeded harvest index
-  `N(HarvestMean, HarvestStdDev)` clamped to `[0.05, 2.5]`; production
-  `pop * YieldPerCapita * harvest`; consumption `pop * ConsumptionPerCapita`;
-  storage capped at `StorageYears` of consumption; food deficit causes deaths
-  `deficit / ConsumptionPerCapita` and a famine event with a poor-harvest cause
-  when one exists; logistic growth toward capacity scaled by food availability;
-  patches are reconciled with the aggregate.
+  `N(HarvestMean, HarvestStdDev)` clamped to `[0.05, 2.5]`; for each resource
+  in fixed order food, water, fuel, demand (`pop * ConsumptionPerCapita`,
+  `pop * WaterConsumptionPerCapita`, `pop * FuelConsumptionPerCapita`),
+  production (`pop * YieldPerCapita * harvest`,
+  `pop * WaterYieldPerCapita * (0.5 + 0.5*clamp01(cell.Freshwater))`,
+  `pop * FuelYieldPerCapita * (0.5 + 0.5*clamp01(cell.Flora))`), available
+  `= stockBefore + production`, satisfaction `= clamp01(available / demand)`,
+  shortfall `= max(0, demand - available)`, stock after `= min(max(0,
+  available - demand), StorageYears * demand)`; `NeedSatisfaction` is the least
+  of the three satisfactions. Food shortfall causes famine deaths
+  `min(pop, shortfall / ConsumptionPerCapita)`, food stock 0, and a `famine`
+  event with the existing cause and belief rules. Water then fuel scarcity
+  (`satisfaction < 1`) causes `min(currentPop, currentPop *
+  ScarcityMortality * (1 - satisfaction))` extra deaths. A `scarcity` event is
+  emitted on each transition into scarcity (previous `Settlement.Scarcity` did
+  not contain the resource); consecutive scarce steps do not repeat it.
+  Logistic growth toward capacity is scaled by `NeedSatisfaction` and the
+  `famine_nearby` belief; patches are reconciled with the aggregate. Details
+  are in `docs/needs-contract.md`.
 - **Census mechanism**: for literate settlements with positive population,
   every `CensusYears` from the last census (`target - population belief's
   as_of_days >= CensusYears * 365`): journals a census and updates the
@@ -216,7 +237,7 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `1 - FamineFearGrowthPenalty * confidence`. The contract is
   `docs/information-contract.md`.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 8`, and `simulation_version: "0.9.0-alpha"`, specified in
+  `format_version: 9`, and `simulation_version: "0.10.0-alpha"`, specified in
   `docs/artifact.md`. It records the mechanism schedule, config, substrate
   (including hydrology and ecology fields), entities, relations, beliefs (with
   their accounts), tellings, records, and per-snapshot beliefs, and rejects an
@@ -246,12 +267,13 @@ Settled:
 | Transport graph | Slice 1 derives an undirected k-nearest-neighbour graph from settlement positions (k = `TravelNeighbors`, default 3) with great-circle distances and `TravelDays = max(1, ceil(distance / TravelSpeedKmPerDay))`, stored as directed edges. It is derived state, rebuilt on read and copied on branch. Later channels add edges or shorten travel times without changing tellings. |
 | Tellings | A telling is one hop of a claim between settlements with origin event, confidence, channel, hop count, sent/arrival days, and delivery state. Delivery happens at the first step boundary at or after `Arrives`. Confidence multiplies by `TellingDecay` per relay hop and stops at `TellingMaxHops` or confidence below 0.1. Numeric values drift on relay hops by `TellingDrift`; labels are carried verbatim. Arrival appends an account to the receiver's belief with source `telling`; every delivered telling is appended and may relay. |
 | Belief-driven decisions | Mechanisms may read beliefs as well as truth. In slice 1, subsistence growth is scaled by `1 - FamineFearGrowthPenalty * confidence` when a settlement believes `famine_nearby` = `famine`. Reading a belief never creates a truth event. |
+| Resource needs | A settlement has `Resources` for food, water, and fuel in fixed order (person-years), `NeedSatisfaction` (least satisfaction of the last step, 0..1, 1 at founding) and `Scarcity` (scarce resources last step). Per step each resource produces, consumes, stocks up to `StorageYears`, and computes satisfaction; food shortfall is famine, water/fuel shortfall causes `ScarcityMortality`-scaled deaths, and `scarcity` events fire only on transitions into scarcity. Growth is scaled by `NeedSatisfaction`. Defaults: `WaterConsumptionPerCapita`/`FuelConsumptionPerCapita` 1, `WaterYieldPerCapita`/`FuelYieldPerCapita` 1.5, `ScarcityMortality` 0.1. Details in `docs/needs-contract.md`. |
 | Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. Hydrology: a river sample is a land sample with `drainage_area >= Config.RiverMinDrainageKm2`; a lake sample is a land sample with `lake_depth >= Config.LakeMinDepthKm`; per-cell counts come from binning every world sample; a river or lake cell gets `Freshwater = 1`; the sample-level maps are `NewRiverMap` and `NewLakeMap`. |
 | Ecology and carrying capacity | Each cell's biome is classified deterministically from temperature, precipitation, elevation, and land fraction; flora (vegetation productivity) and fauna (wild animal resource density) are distinct 0..1 factors derived from the biome, freshwater, temperature, and precipitation, or read from optional `flora`/`fauna` attributes; capacity is `CarryingCapacityPerKm2 * HabitableAreaKm2 * (0.7*Flora + 0.3*Fauna)`, never negative and increasing in both flora and fauna. Details in `docs/ecology-contract.md`. |
 | Missing inputs | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora and fauna attributes are used when present; otherwise biome/climate derivation is used. A bare world with neither still runs and has positive capacity on habitable land. Species dynamics, depletion, and cultivation are not modelled yet. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 8, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities, relations, beliefs, tellings, records, events, settlements, snapshots (with beliefs), patches. |
+| Artifact | JSON object, magic `SIMU`, format version 9, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities, relations, beliefs, tellings, records, events, settlements (with `resources`, `need_satisfaction`, `scarcity`), snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
 
 Open questions:
@@ -275,6 +297,12 @@ Open questions:
   keyframe + replay)? Slice 1 stores one per step because the state is small.
 - What is the JSON/query schema for regions and map overlays for
   `planet-viewer`?
+- When cell resource stocks become dynamic (flora/fauna depletion,
+  over-hunting, cultivation), should they live on the substrate cells or in
+  engine state, and how should resources move between settlements (migration,
+  trade) or be contested (conflict)?
+- Are separate preference weights per resource needed, or is the minimum
+  satisfaction (`NeedSatisfaction`) enough for growth and mortality?
 
 ## Milestones
 
@@ -505,14 +533,48 @@ Done when:
 
 Done-when list met; see docs/records-contract.md.
 
-### 10. Materialization and GM operations
+### 10. Needs, resources, and scarcity (done, 0.10.0-alpha)
+
+Multi-resource needs (food, water, fuel), scarcity events, and need-dependent
+population dynamics.
+
+Done when:
+
+- `ResourceKind` (`food`, `water`, `fuel`) and `ResourceStock` exist in fixed
+  order; `Settlement` carries `Resources`, `NeedSatisfaction`, and `Scarcity`
+  (deep-copied by `Settlement.clone()` in snapshots, `Settlements()`,
+  `Settlement(id)`, and `Branch`); `food_person_years` is gone.
+- Foundings give one year of food, water, and fuel, `NeedSatisfaction = 1`,
+  and no `Scarcity`.
+- Config has and validates `WaterConsumptionPerCapita`,
+  `WaterYieldPerCapita`, `FuelConsumptionPerCapita`, `FuelYieldPerCapita`, and
+  `ScarcityMortality`; `simulation run` exposes `-water-consumption`,
+  `-water-yield`, `-fuel-consumption`, `-fuel-yield`, and
+  `-scarcity-mortality`.
+- `stepSubsistence` computes per-resource demand, production, satisfaction,
+  shortfall, and capped stock; food shortfall keeps the famine semantics;
+  water/fuel scarcity causes `ScarcityMortality`-scaled deaths; `scarcity`
+  events fire only on transitions into scarcity with the documented fields;
+  growth is scaled by `NeedSatisfaction`.
+- Artifact format version 9 and module version `0.10.0-alpha`; `Write` always
+  emits `resources` and `need_satisfaction`; `Read` rejects bad resource lists,
+  negative/non-finite stocks, out-of-range `NeedSatisfaction`, and unknown or
+  duplicate `Scarcity` kinds with `ErrCorrupt` for top-level and snapshot
+  settlements.
+- `needs_test.go` covers founding, wet vs dry worlds, yield-driven growth
+  scaling, scarcity mortality, transition-only events, famine semantics,
+  determinism/round trip/branch/snapshot isolation, and corrupt artifacts.
+- Documentation: `docs/needs-contract.md`, README, artifact, event schema,
+  mechanism contract, query contract, and this plan.
+
+### 11. Materialization and GM operations
 
 Multiple levels (settlement, locality, scene), event-refinement budgets, the
 repair ladder, and branch/rewind operations with the bill shown before applying.
 Done when the same history can be queried at coarse and fine levels without
 contradictions, and every revision is journaled with a cause.
 
-### 11. Full-scale runs and calibration
+### 12. Full-scale runs and calibration
 
 Run on the 25 km default world over a long history, measure runtime, artifact
 size, and memory, and calibrate mechanisms against the research notes'
@@ -527,4 +589,5 @@ calibration checks and stays within the stated storage budget.
 - Keep every contract (`docs/mechanism-contract.md`,
   `docs/entity-contract.md`, `docs/level-contract.md`, `docs/event-schema.md`,
   `docs/query-contract.md`, `docs/artifact.md`, `docs/rivers-contract.md`,
-  `docs/lakes-contract.md`, `docs/ecology-contract.md`) in step with the code.
+  `docs/lakes-contract.md`, `docs/ecology-contract.md`,
+  `docs/needs-contract.md`) in step with the code.

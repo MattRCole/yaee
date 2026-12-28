@@ -249,6 +249,11 @@ func runCommand(ctx context.Context, args []string) error {
 	tellingDrift := fs.Float64("telling-drift", simulation.DefaultConfig().TellingDrift, "relative standard deviation of numeric drift per relay hop")
 	famineFear := fs.Float64("famine-fear-penalty", simulation.DefaultConfig().FamineFearGrowthPenalty, "share of growth removed at full famine_nearby confidence")
 	lakeMinDepth := fs.Float64("lake-min-depth", simulation.DefaultConfig().LakeMinDepthKm, "least lake depth for a lake sample, km")
+	waterConsumption := fs.Float64("water-consumption", simulation.DefaultConfig().WaterConsumptionPerCapita, "water consumed per person per year, person-years")
+	waterYield := fs.Float64("water-yield", simulation.DefaultConfig().WaterYieldPerCapita, "water produced per person per year at supply factor 1, person-years")
+	fuelConsumption := fs.Float64("fuel-consumption", simulation.DefaultConfig().FuelConsumptionPerCapita, "fuel consumed per person per year, person-years")
+	fuelYield := fs.Float64("fuel-yield", simulation.DefaultConfig().FuelYieldPerCapita, "fuel produced per person per year at supply factor 1, person-years")
+	scarcityMortality := fs.Float64("scarcity-mortality", simulation.DefaultConfig().ScarcityMortality, "share of population dying in one step at total absence of water or fuel")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -271,6 +276,11 @@ func runCommand(ctx context.Context, args []string) error {
 	cfg.TellingDrift = *tellingDrift
 	cfg.FamineFearGrowthPenalty = *famineFear
 	cfg.LakeMinDepthKm = *lakeMinDepth
+	cfg.WaterConsumptionPerCapita = *waterConsumption
+	cfg.WaterYieldPerCapita = *waterYield
+	cfg.FuelConsumptionPerCapita = *fuelConsumption
+	cfg.FuelYieldPerCapita = *fuelYield
+	cfg.ScarcityMortality = *scarcityMortality
 	eng, err := simulation.New(w, cfg)
 	if err != nil {
 		return err

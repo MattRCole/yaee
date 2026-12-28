@@ -62,11 +62,11 @@ type FactResult struct {
 	Gaps  []string  `json:"gaps"`
 }
 
-// Settlement returns a copy of a settlement's current state.
+// Settlement returns a deep copy of a settlement's current state.
 func (e *Engine) Settlement(id string) (Settlement, bool) {
 	for _, s := range e.settlements {
 		if s.ID == id {
-			return s, true
+			return s.clone(), true
 		}
 	}
 	return Settlement{}, false

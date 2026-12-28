@@ -117,7 +117,9 @@ at 0.85 and 2 hops, a belief arrives at 0.8 on hop 1 and 0.68 on hop 2.
 ## 4. Belief used in a decision
 
 The subsistence mechanism applies the `famine_nearby` belief when it computes
-logistic growth:
+logistic growth (after scaling by `NeedSatisfaction`, which is the least
+satisfaction of food, water, and fuel; see
+[needs-contract.md](needs-contract.md)):
 
 ```
 growth *= 1 - Config.FamineFearGrowthPenalty * clamp01(confidence)

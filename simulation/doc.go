@@ -8,12 +8,16 @@
 // projections of it, and queries never change state.
 //
 // This first slice is subsistence: settlements on habitable substrate cells
-// grow toward their carrying capacity, a seeded annual harvest can fail, a
-// failed harvest can cause a famine, and a famine can abandon a settlement.
-// Literate settlements keep a census and a chronicle; non-literate ones hold
-// mythic beliefs instead. A GM can override state and fork the history with
-// Branch, and can Materialize a settlement into households to exercise the
-// refinement contract.
+// carry food, water, and fuel stocks in person-years (Resources, in fixed
+// order food, water, fuel), grow toward their carrying capacity scaled by
+// NeedSatisfaction (the least resource satisfaction of the step), and journal
+// scarcity when a resource's available supply falls below demand. A seeded
+// annual harvest can fail, a failed harvest can cause a famine, water or fuel
+// scarcity kills a share proportional to ScarcityMortality, and loss of life
+// can abandon a settlement. Literate settlements keep a census and a chronicle;
+// non-literate ones hold mythic beliefs instead. A GM can override state and
+// fork the history with Branch, and can Materialize a settlement into
+// households to exercise the refinement contract.
 //
 // Mechanisms are registered in the package and run in phase order each step
 // (Mechanisms reports them); see docs/mechanism-contract.md. Entities and

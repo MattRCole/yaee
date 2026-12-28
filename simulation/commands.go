@@ -188,7 +188,7 @@ func (e *Engine) Branch(name string) (*Engine, error) {
 		nextRelation:   e.nextRelation,
 		nextBelief:     e.nextBelief,
 		events:         append([]Event(nil), e.events...),
-		settlements:    append([]Settlement(nil), e.settlements...),
+		settlements:    make([]Settlement, len(e.settlements)),
 		snapshots:      make([]Snapshot, len(e.snapshots)),
 		patches:        make(map[string]*Patch, len(e.patches)),
 		entities:       make([]Entity, len(e.entities)),
@@ -199,6 +199,9 @@ func (e *Engine) Branch(name string) (*Engine, error) {
 		nextTelling:    e.nextTelling,
 		records:        make([]Record, len(e.records)),
 		nextRecord:     e.nextRecord,
+	}
+	for i, s := range e.settlements {
+		b.settlements[i] = s.clone()
 	}
 	for i, snap := range e.snapshots {
 		b.snapshots[i] = snap.clone()

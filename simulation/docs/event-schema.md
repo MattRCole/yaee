@@ -75,7 +75,10 @@ descending, then cell index ascending).
   `lat_deg`, `lon_deg` (six decimal places).
 
 Initial population is `max(1, floor(capacity * 0.02))`, food is
-`population` person-years, and `Literate` is
+`population * initialFoodYears` (1 year), water is
+`population * WaterConsumptionPerCapita`, fuel is
+`population * FuelConsumptionPerCapita`, `NeedSatisfaction` is 1,
+`Scarcity` is empty, and `Literate` is
 `newStream(Seed, 1, foundingIndex, 0).Float64() < LiteracyRate`.
 
 ### `poor_harvest`
@@ -92,12 +95,16 @@ Written when a step's harvest index is below `PoorHarvestThreshold`.
 
 ### `famine`
 
-Written when a settlement's food stock goes below zero in a step.
+Written when a settlement's available food (stock before the step plus food
+production) is below food demand in a step. Its `deaths` are only the deaths
+from the food shortfall; deaths from missing water or fuel are recorded in
+separate `scarcity` events (see below) and never in the famine's `deaths`.
 
-- `before`: `population` (before the step's deaths), `food` (before the step's
-  production and consumption).
-- `after`: `population` (after deaths), `food` (always 0), `deaths` (people
-  who died, `min(populationBeforeDeaths, deficit / ConsumptionPerCapita)`).
+- `before`: `population` (before the step's deaths), `food` (stock before the
+  step, before production and consumption).
+- `after`: `population` (after food deaths), `food` (always 0), `deaths`
+  (people who died, `min(populationBeforeDeaths, shortfall_food /
+  ConsumptionPerCapita)`).
 - `cause`: the settlement's `LastPoorHarvest` event ID, which may be from an
   earlier step, or empty when there is none.
 - `reason`: `food stock exhausted`, or
@@ -122,6 +129,35 @@ Written when a settlement's food stock goes below zero in a step.
     0.4; source `myth`.
   
   In the same step, the `information` mechanism also sends `famine_nearby` tellings from the famine settlement to its transport neighbours (see [information-contract.md](information-contract.md)).
+
+### `scarcity`
+
+Written for a resource `r` in fixed order food, water, fuel when
+`satisfaction_r < 1` in a step **and** the previous `Settlement.Scarcity` did
+not contain `r` (the transition into scarcity). Consecutive scarce steps do
+not repeat the event; a resource that recovers and becomes scarce again emits
+a new one. `satisfaction_r = clamp01((stockBefore_r + production_r) /
+demand_r)` (1 when `demand_r <= 0`).
+
+- `subjects`: `[settlement ID]`.
+- `before`: omitted.
+- `after`, in order: `stock` (stock after the step, `stockAfter_r`),
+  `production` (`production_r`), `demand` (`demand_r`), `satisfaction`
+  (`satisfaction_r`), `deaths` (`deaths_r`: food's famine deaths, or the extra
+  water/fuel scarcity deaths).
+- `cause`: for food scarcity, the `famine` event ID of the same step when there
+  was one; otherwise empty.
+- `reason`: `available supply below demand`.
+- `importance`: 0.5.
+- `recorded`: `Literate && 0.5 >= 0.2`, i.e. `Literate`.
+- `evidence`: `derived`.
+- `detail`: `settlement`, `resource` (`food`, `water`, or `fuel`),
+  `stock_before`, `stock_after`, `production`, `demand`, `satisfaction`,
+  `deaths` (floats formatted with `%.6f`).
+- Side effect: `Settlement.Scarcity` ends the step holding every resource with
+  `satisfaction_r < 1`, in fixed order, or nil when none.
+- The production, demand, capacity, satisfaction, and death formulas are in
+  [needs-contract.md](needs-contract.md).
 
 ### `settlement_abandoned`
 
@@ -300,13 +336,14 @@ Written by `AddRecord`.
 
 ## 3. Order of events
 
-Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `subsistence` events for every settlement, then all `information` events (deliveries first, then new famine news), then all `census` events, then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism.
+Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `subsistence` events for every settlement, then all `information` events (deliveries first, then new famine news), then all `census` events, then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order. Within one settlement's subsistence step the order is `poor_harvest` (if any), `famine` (if food shortfall), then `scarcity` events in resource order food, water, fuel for transitions only. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism. Version 0.10.0-alpha added the `scarcity` event type and multi-resource needs.
 
 ## 4. Recording rules
 
 - `Event.Recorded` is set when the event happens, not derived later.
-- For events of a settlement (founded, poor harvest, famine, census, abandoned):
-  `Recorded = settlement.Literate && importance >= 0.2`. Non-literate
+- For events of a settlement (founded, poor harvest, famine, scarcity, census,
+  abandoned): `Recorded = settlement.Literate && importance >= 0.2`
+  (scarcity, importance 0.5, is therefore recorded iff literate). Non-literate
   settlements record nothing.
 - GM commands (`patch_materialized`, `estimate_revised`, `override_applied`)
   set `Recorded = true`; `branch_created`, `entity_added`, `relation_added`,

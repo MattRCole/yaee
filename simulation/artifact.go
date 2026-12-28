@@ -17,9 +17,9 @@ const (
 	ArtifactMagic = "SIMU"
 	// ArtifactFormatVersion is the format version Write produces and Read
 	// accepts.
-	ArtifactFormatVersion = 8
+	ArtifactFormatVersion = 9
 	// Version is the simulation module version recorded in artifacts.
-	Version = "0.9.0-alpha"
+	Version = "0.10.0-alpha"
 )
 
 // ErrMechanismMismatch means the mechanisms recorded in the artifact differ
@@ -80,6 +80,18 @@ func (e *Engine) Write(w io.Writer) error {
 	if records == nil {
 		records = []Record{}
 	}
+	settlements := make([]Settlement, len(e.settlements))
+	for i, s := range e.settlements {
+		settlements[i] = settlementForWrite(s)
+	}
+	snapshots := make([]Snapshot, len(e.snapshots))
+	for i, snap := range e.snapshots {
+		c := snap.clone()
+		for j := range c.Settlements {
+			c.Settlements[j] = settlementForWrite(c.Settlements[j])
+		}
+		snapshots[i] = c
+	}
 	a := artifact{
 		Magic:             ArtifactMagic,
 		FormatVersion:     ArtifactFormatVersion,
@@ -102,8 +114,8 @@ func (e *Engine) Write(w io.Writer) error {
 		Tellings:          tellings,
 		Records:           records,
 		Events:            e.events,
-		Settlements:       e.settlements,
-		Snapshots:         e.snapshots,
+		Settlements:       settlements,
+		Snapshots:         snapshots,
 		Patches:           e.patches,
 	}
 	data, err := json.Marshal(a)
@@ -207,6 +219,18 @@ func Read(r io.Reader) (*Engine, error) {
 	if err := checkRecordList(a.Records, entityIDs, eventIDs); err != nil {
 		return nil, err
 	}
+	for i, s := range a.Settlements {
+		if err := checkSettlement(s, fmt.Sprintf("settlement %d", i)); err != nil {
+			return nil, err
+		}
+	}
+	for i, snap := range a.Snapshots {
+		for j, s := range snap.Settlements {
+			if err := checkSettlement(s, fmt.Sprintf("snapshot %d settlement %d", i, j)); err != nil {
+				return nil, err
+			}
+		}
+	}
 	patches := a.Patches
 	if patches == nil {
 		patches = make(map[string]*Patch)
@@ -256,6 +280,50 @@ func Read(r io.Reader) (*Engine, error) {
 	}
 	eng.travel = buildTravelGraph(eng.settlements, eng.sub.RadiusKm, eng.cfg)
 	return eng, nil
+}
+
+// settlementForWrite returns a deep copy of s whose Resources is always a
+// three-entry food/water/fuel slice, so Write never emits a null resources
+// member.
+func settlementForWrite(s Settlement) Settlement {
+	c := s.clone()
+	if c.Resources == nil {
+		c.Resources = newResourceStocks(func(ResourceKind) float64 { return 0 })
+	}
+	return c
+}
+
+// checkSettlement validates a settlement's resource state: exactly the three
+// resources food, water, fuel in that order, finite non-negative stocks, a
+// finite need satisfaction in [0, 1], and a scarcity list of unique known
+// resource kinds.
+func checkSettlement(s Settlement, where string) error {
+	if len(s.Resources) != len(resourceKinds) {
+		return fmt.Errorf("%w: %s has %d resources, want %d (food, water, fuel)", ErrCorrupt, where, len(s.Resources), len(resourceKinds))
+	}
+	for i, want := range resourceKinds {
+		r := s.Resources[i]
+		if r.Kind != want {
+			return fmt.Errorf("%w: %s resource %d is %q, want %q", ErrCorrupt, where, i, r.Kind, want)
+		}
+		if math.IsNaN(r.Stock) || math.IsInf(r.Stock, 0) || r.Stock < 0 {
+			return fmt.Errorf("%w: %s %s stock %v; stock must be finite and non-negative", ErrCorrupt, where, r.Kind, r.Stock)
+		}
+	}
+	if math.IsNaN(s.NeedSatisfaction) || math.IsInf(s.NeedSatisfaction, 0) || s.NeedSatisfaction < 0 || s.NeedSatisfaction > 1 {
+		return fmt.Errorf("%w: %s has need satisfaction %v outside [0, 1]", ErrCorrupt, where, s.NeedSatisfaction)
+	}
+	seen := make(map[ResourceKind]bool, len(s.Scarcity))
+	for _, k := range s.Scarcity {
+		if !isKnownResource(k) {
+			return fmt.Errorf("%w: %s names unknown scarce resource %q", ErrCorrupt, where, k)
+		}
+		if seen[k] {
+			return fmt.Errorf("%w: %s lists scarce resource %q twice", ErrCorrupt, where, k)
+		}
+		seen[k] = true
+	}
+	return nil
 }
 
 // checkSubstrate validates the stored substrate's ecology fields: every cell

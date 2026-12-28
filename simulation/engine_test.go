@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -108,8 +109,10 @@ func TestAdvanceInvariants(t *testing.T) {
 		if s.Population < 0 {
 			t.Fatalf("settlement %d has negative population %v", i, s.Population)
 		}
-		if s.Food < 0 {
-			t.Fatalf("settlement %d has negative food %v", i, s.Food)
+		for _, r := range s.Resources {
+			if math.IsNaN(r.Stock) || math.IsInf(r.Stock, 0) || r.Stock < 0 {
+				t.Fatalf("settlement %d has invalid %s stock %v", i, r.Kind, r.Stock)
+			}
 		}
 		if s.Capacity <= 0 {
 			t.Fatalf("settlement %d has non-positive capacity %v", i, s.Capacity)
