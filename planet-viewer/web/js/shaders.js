@@ -10,6 +10,8 @@ in float aHeight;
 in float aMask;
 in float aCrust;
 in float aPlate;
+in vec3 aSurface;
+in float aSurfacePresent;
 uniform mat4 uOrbitMvp;
 uniform mat4 uLocalMvp;
 uniform float uExaggeration;
@@ -25,6 +27,8 @@ out float vAngularDistance;
 out float vMask;
 flat out float vCrust;
 flat out float vPlate;
+out vec3 vSurface;
+out float vSurfacePresent;
 void main() {
   vec3 globePoint = aUnit * (1.0 + aHeight * uExaggeration / uRadiusKm);
   float cosine = clamp(dot(aUnit, uFocus), -1.0, 1.0);
@@ -47,6 +51,8 @@ void main() {
   vMask = aMask;
   vCrust = aCrust;
   vPlate = aPlate;
+  vSurface = aSurface;
+  vSurfacePresent = aSurfacePresent;
 }`;
 
 export const FRAGMENT_SHADER = `#version 300 es
@@ -58,6 +64,8 @@ in float vAngularDistance;
 in float vMask;
 flat in float vCrust;
 flat in float vPlate;
+in vec3 vSurface;
+in float vSurfacePresent;
 uniform float uLocalBlend;
 uniform float uLocalLimit;
 uniform float uTerrainShading;
@@ -99,12 +107,15 @@ vec3 scalarRamp(float t) {
 void main() {
   if (uLocalBlend > 0.5 && vAngularDistance > uLocalLimit) discard;
   // uBaseMode picks the colour source: 0 the hypsometric ramp, 1 crust type,
-  // 2 plate number. uColorMix fades it out to neutral grey, so shape and
-  // shading can be inspected without the colour; uFeatureMix fades in the
-  // colour of the selected layer, weighted by its mask.
+  // 2 plate number, 3 the derived Surface albedo (falling back to the
+  // hypsometric ramp for a tile whose /surface request failed).
+  // uColorMix fades it out to neutral grey, so shape and shading can be
+  // inspected without the colour; uFeatureMix fades in the colour of the
+  // selected layer, weighted by its mask.
   vec3 base = elevationColor(vHeight);
   if (uBaseMode == 1) base = crustColor(vCrust);
   else if (uBaseMode == 2) base = plateColor(vPlate);
+  else if (uBaseMode == 3 && vSurfacePresent > 0.5) base = vSurface;
   vec3 color = mix(vec3(0.8), base, uColorMix);
   vec3 featureColor = uFeatureColor;
   float featureMask = vMask;

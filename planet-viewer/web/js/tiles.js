@@ -2,10 +2,13 @@
 // quadtree. The tile scheme is PROTOCOL.md's: level z has 2^z rows and
 // 2^(z+1) columns, so a tile splits into 2x2 children.
 import { angleBetween, length3, normalize, radians, unitAt } from "./math.js";
-import { createTileMesh, deleteTileMesh, updateTileMask } from "./buffers.js";
+import {
+  createTileMesh, deleteTileMesh, updateTileMask, updateTileSurface
+} from "./buffers.js";
 
 export const TILE_BASE_URL = "/tile";
 export const MASK_BASE_URL = "/mask";
+export const SURFACE_BASE_URL = "/surface";
 
 // Refine a visible tile while one of its cells projects to more than this
 // many CSS pixels. Scaling by the tile's cells per side keeps the chosen level
@@ -126,6 +129,41 @@ export async function fetchMask(
   return parseMaskBuffer(await response.arrayBuffer());
 }
 
+// Parse the little-endian PSRF payload (SURFACE.md, "GET /surface/{z}/{x}/{y}").
+export function parseSurfaceBuffer(buffer) {
+  const view = new DataView(buffer);
+  if (buffer.byteLength < 36) throw new Error("surface is shorter than its header");
+  const magic = String.fromCharCode(
+    view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3)
+  );
+  if (magic !== "PSRF") throw new Error(`bad surface magic ${JSON.stringify(magic)}`);
+  const version = view.getUint16(4, true);
+  if (version !== 1) throw new Error(`unsupported surface format version ${version}`);
+  const z = view.getUint16(6, true);
+  const x = view.getUint32(8, true);
+  const y = view.getUint32(12, true);
+  const n = view.getUint32(16, true);
+  const count = (n + 1) * (n + 1);
+  if (buffer.byteLength < 36 + 3 * count) {
+    throw new Error(`surface ${z}/${x}/${y} is truncated`);
+  }
+  return {
+    z, x, y, n,
+    lat0: view.getFloat32(20, true),
+    lon0: view.getFloat32(24, true),
+    lat1: view.getFloat32(28, true),
+    lon1: view.getFloat32(32, true),
+    rgb: new Uint8Array(buffer, 36, 3 * count)
+  };
+}
+
+// Fetch the Surface colour for one tile: the same z/x/y/n grid as the tile.
+export async function fetchSurface(baseUrl, z, x, y, n) {
+  const response = await fetch(`${baseUrl}/${z}/${x}/${y}?n=${n}`);
+  if (!response.ok) throw new Error(`surface ${z}/${x}/${y}: HTTP ${response.status}`);
+  return parseSurfaceBuffer(await response.arrayBuffer());
+}
+
 // A stale tile refreshes just its mask when the mask is all that a change
 // affects: the layer, class, depth, and field feed only the mask block, while
 // the heights, crust type, and plate number are unchanged. Without a layer or
@@ -176,7 +214,9 @@ export function mockTile(z, x, y, n) {
 export class TileManager {
   constructor(gl, program, {
     meta, mock = false, baseUrl = TILE_BASE_URL, maskBaseUrl = MASK_BASE_URL,
+    surfaceBaseUrl = SURFACE_BASE_URL,
     n, layer = "", featureClass = "", featureDepth = 0, field = "", component = 0,
+    baseMode = 0,
     maxCachedMeshes = MAX_CACHED_MESHES, onUpdate = () => {}
   }) {
     this.gl = gl;
@@ -185,12 +225,14 @@ export class TileManager {
     this.mock = mock;
     this.baseUrl = baseUrl;
     this.maskBaseUrl = maskBaseUrl;
+    this.surfaceBaseUrl = surfaceBaseUrl;
     this.n = n;
     this.layer = layer;
     this.featureClass = featureClass;
     this.featureDepth = featureDepth;
     this.field = field;
     this.component = component;
+    this.baseMode = baseMode;
     this.maxCachedMeshes = maxCachedMeshes;
     this.onUpdate = onUpdate;
     this.nodes = new Map();
@@ -198,6 +240,8 @@ export class TileManager {
     this.pendingCount = 0;
     this.meshCount = 0;
     this.failedCount = 0;
+    this.surfaceFailedCount = 0;
+    this.surfaceError = "";
     this.frameNumber = 0;
     this.generation = 0;
     this.leaves = [];
@@ -224,16 +268,44 @@ export class TileManager {
     node = {
       id, z, x, y, bounds, center, angularRadius,
       mesh: null, stale: false, children: null, split: false,
-      queued: false, loading: false, failed: false, lastUsed: 0
+      queued: false, loading: false, failed: false, lastUsed: 0,
+      // Surface RGB stays cached beside the tile data across base-colour
+      // switches and mesh eviction, so an unchanged tile is never refetched.
+      surface: null, surfaceFailed: false, surfaceError: ""
     };
     this.nodes.set(id, node);
     return node;
   }
 
+  // needsSurface reports whether a node still needs a /surface fetch: only
+  // when Surface is the base colour, its surface is not already cached, and a
+  // previous attempt did not fail. Mock mode has no server.
+  needsSurface(node) {
+    return !this.mock && this.baseMode === 3 &&
+      !node.surface && !node.surfaceFailed;
+  }
+
   request(node, priority) {
-    if ((node.mesh && !node.stale) || node.loading || node.queued || node.failed) return;
+    if (node.loading || node.queued || node.failed) return;
+    const needsTile = !node.mesh || node.stale;
+    if (!needsTile && !this.needsSurface(node)) return;
     node.queued = true;
     this.queue.push({ node, priority });
+  }
+
+  // setBaseMode changes the colour source (0 elevation, 1 crust, 2 plate,
+  // 3 surface). Switching to Surface fetches only the missing /surface data:
+  // existing tiles stay loaded and cached surface buffers are reused.
+  setBaseMode(baseMode) {
+    this.baseMode = baseMode;
+  }
+
+  recordSurfaceFailure(node, error) {
+    node.surfaceFailed = true;
+    node.surfaceError = error.message;
+    this.surfaceFailedCount++;
+    this.surfaceError = error.message;
+    console.warn(`planet-viewer: ${error.message}`);
   }
 
   pump() {
@@ -241,31 +313,70 @@ export class TileManager {
     while (this.pendingCount < MAX_PENDING_REQUESTS && this.queue.length) {
       const { node } = this.queue.shift();
       node.queued = false;
-      if ((node.mesh && !node.stale) || node.loading) continue;
+      if (node.loading || node.failed) continue;
+      const needsTile = !node.mesh || node.stale;
+      const needsSurface = this.needsSurface(node);
+      if (!needsTile && !needsSurface) continue;
       node.loading = true;
       this.pendingCount++;
       const generation = this.generation;
       let load;
+      const surfaceLoad = () => fetchSurface(
+        this.surfaceBaseUrl, node.z, node.x, node.y, this.n
+      ).then(
+        surface => ({ surface }),
+        error => ({ surfaceError: error })
+      );
       if (this.mock) {
-        load = Promise.resolve({ tile: mockTile(node.z, node.x, node.y, this.n) });
-      } else if (canRefreshMask(node, this)) {
-        load = fetchMask(
-          this.maskBaseUrl, node.z, node.x, node.y, this.n,
-          this.layer, this.featureClass, this.featureDepth, this.field,
-          this.component
-        ).then(mask => ({ mask }));
+        load = needsTile
+          ? Promise.resolve({ tile: mockTile(node.z, node.x, node.y, this.n) })
+          : Promise.resolve({});
+      } else if (!needsTile) {
+        load = surfaceLoad();
       } else {
-        load = fetchTile(
-          this.baseUrl, node.z, node.x, node.y, this.n,
-          this.layer, this.featureClass, this.featureDepth, this.field,
-          this.component
-        ).then(tile => ({ tile }));
+        const mainLoad = canRefreshMask(node, this)
+          ? fetchMask(
+              this.maskBaseUrl, node.z, node.x, node.y, this.n,
+              this.layer, this.featureClass, this.featureDepth, this.field,
+              this.component
+            ).then(mask => ({ mask }))
+          : fetchTile(
+              this.baseUrl, node.z, node.x, node.y, this.n,
+              this.layer, this.featureClass, this.featureDepth, this.field,
+              this.component
+            ).then(tile => ({ tile }));
+        if (needsSurface) {
+          load = Promise.all([mainLoad, surfaceLoad()]).then(
+            ([main, extra]) => ({ ...main, ...extra })
+          );
+        } else {
+          load = mainLoad;
+        }
       }
       load
-        .then(({ tile, mask }) => {
+        .then(({ tile, mask, surface, surfaceError }) => {
           // A load that started before a stack change is stale: drop it and
           // let the next update request the tile again.
           if (generation !== this.generation) return;
+          if (surfaceError) {
+            this.recordSurfaceFailure(node, surfaceError);
+          }
+          if (surface) {
+            // Uploading a grid other than the tile's would leave the vertex
+            // attribute reading past the buffer.
+            if (surface.z !== node.z || surface.x !== node.x ||
+                surface.y !== node.y || surface.n !== this.n) {
+              this.recordSurfaceFailure(node, new Error(
+                `surface ${surface.z}/${surface.x}/${surface.y} n=${surface.n}, ` +
+                `want ${node.z}/${node.x}/${node.y} n=${this.n}`
+              ));
+            } else {
+              node.surface = surface;
+              node.surfaceFailed = false;
+              node.surfaceError = "";
+              if (node.mesh) updateTileSurface(this.gl, node.mesh, surface);
+            }
+          }
           if (mask) {
             // The mesh can be evicted while the mask is in flight.
             if (!node.mesh?.maskBuffer) return;
@@ -282,13 +393,16 @@ export class TileManager {
             node.stale = false;
             return;
           }
-          if (node.mesh) {
-            deleteTileMesh(this.gl, node.mesh);
-            this.meshCount--;
+          if (tile) {
+            if (node.mesh) {
+              deleteTileMesh(this.gl, node.mesh);
+              this.meshCount--;
+            }
+            tile.surface = node.surface;
+            node.mesh = createTileMesh(this.gl, this.program, tile);
+            node.stale = false;
+            this.meshCount++;
           }
-          node.mesh = createTileMesh(this.gl, this.program, tile);
-          node.stale = false;
-          this.meshCount++;
         })
         .catch(error => {
           node.failed = true;
@@ -440,7 +554,7 @@ export class TileManager {
       node.split = false;
       node.lastUsed = this.frameNumber;
       leaves.push(node);
-      if (!node.mesh) this.request(node, pixels);
+      if (!node.mesh || this.needsSurface(node)) this.request(node, pixels);
     };
 
     for (const root of this.roots) visit(root);
@@ -470,6 +584,8 @@ export class TileManager {
       maxLevel,
       pending: this.pendingCount + this.queue.length,
       failed: this.failedCount,
+      surfaceFailed: this.surfaceFailedCount,
+      surfaceError: this.surfaceError,
       meshes: this.meshCount
     };
   }

@@ -403,7 +403,15 @@ func TestMeta(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := meta{RadiusKm: s.radius, HeightAttribute: s.heightAttr, Attributes: s.attributes, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
+	want := meta{
+		RadiusKm:        s.radius,
+		HeightAttribute: s.heightAttr,
+		Attributes:      s.attributes,
+		MaxLevel:        s.maxLevel,
+		DefaultN:        s.defaultN,
+		MaxN:            maxCells,
+		Surface:         surfaceMetaFor(s.surface),
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("meta = %+v, want %+v", got, want)
 	}

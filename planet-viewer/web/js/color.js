@@ -142,3 +142,77 @@ export function hsvToRgb(h, s, v) {
 export function classColor(index) {
   return hsvToRgb((index * 0.61803398875) % 1, 0.65, 1);
 }
+
+// rgb255ToUnit converts one /meta surface colour (RGB 0..255) to the 0..1
+// floats the shader and CSS helpers use.
+export function rgb255ToUnit(color, fallback = [0, 0, 0]) {
+  if (!Array.isArray(color) || color.length < 3) return [...fallback];
+  return color.slice(0, 3).map(value => {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return 0;
+    return Math.max(0, Math.min(1, number / 255));
+  });
+}
+
+export function parseSurfaceClasses(classes) {
+  if (!Array.isArray(classes)) return [];
+  return classes.map(entry => {
+    const name = typeof entry?.name === "string" ? entry.name : "";
+    const label = typeof entry?.label === "string" && entry.label ? entry.label : name;
+    return { name, label, color: rgb255ToUnit(entry?.color) };
+  });
+}
+
+// Ocean stops are sorted by height so the atlas gradient runs from the
+// deepest stop to sea level even if /meta lists them out of order.
+export function parseSurfaceOceanStops(stops) {
+  if (!Array.isArray(stops)) return [];
+  return stops
+    .map(entry => {
+      const heightKm = Number(entry?.height_km);
+      return {
+        heightKm: Number.isFinite(heightKm) ? heightKm : 0,
+        color: rgb255ToUnit(entry?.color)
+      };
+    })
+    .sort((a, b) => a.heightKm - b.heightKm);
+}
+
+export function parseSurfaceThresholds(thresholds) {
+  if (!thresholds || typeof thresholds !== "object" || Array.isArray(thresholds)) return {};
+  const parsed = {};
+  for (const [key, value] of Object.entries(thresholds)) {
+    const number = Number(value);
+    if (Number.isFinite(number)) parsed[key] = number;
+  }
+  return parsed;
+}
+
+export function parseSurfaceInputs(inputs) {
+  if (!Array.isArray(inputs)) return [];
+  return inputs
+    .filter(value => typeof value === "string" && value.trim() !== "")
+    .map(value => value.trim());
+}
+
+// parseSurface normalises /meta's surface member, or returns null when the
+// world has no usable climate for the Surface view.
+export function parseSurface(surface) {
+  if (!surface || typeof surface !== "object" || surface.available !== true) return null;
+  return {
+    available: true,
+    missing: Array.isArray(surface.missing) ? surface.missing.map(String) : [],
+    summary: typeof surface.summary === "string" ? surface.summary : "",
+    lookFor: typeof surface.look_for === "string" ? surface.look_for : "",
+    inputs: parseSurfaceInputs(surface.inputs),
+    classes: parseSurfaceClasses(surface.classes),
+    oceanStops: parseSurfaceOceanStops(surface.ocean_stops),
+    thresholds: parseSurfaceThresholds(surface.thresholds),
+    riverMinDrainageKm2: Number.isFinite(surface.river_min_drainage_km2)
+      ? surface.river_min_drainage_km2
+      : null,
+    lakeMinDepthKm: Number.isFinite(surface.lake_min_depth_km)
+      ? surface.lake_min_depth_km
+      : null
+  };
+}

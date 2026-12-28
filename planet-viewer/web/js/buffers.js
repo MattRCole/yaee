@@ -40,14 +40,14 @@ export function createGridIndices(rows, columns) {
   return indices;
 }
 
-function byteAttribute(gl, program, name, values) {
+function byteAttribute(gl, program, name, values, size = 1) {
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, values, gl.STATIC_DRAW);
   const location = gl.getAttribLocation(program, name);
   if (location >= 0) {
     gl.enableVertexAttribArray(location);
-    gl.vertexAttribPointer(location, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+    gl.vertexAttribPointer(location, size, gl.UNSIGNED_BYTE, true, 0, 0);
   }
   return buffer;
 }
@@ -105,16 +105,34 @@ export function createTileMesh(gl, program, tile) {
   if (maskBuffer) buffers.push(maskBuffer);
   if (tile.crust) buffers.push(byteAttribute(gl, program, "aCrust", tile.crust));
   if (tile.plate) buffers.push(ushortAttribute(gl, program, "aPlate", tile.plate));
+  // Surface RGB is always bound, even without a /surface response: the
+  // presence flag keeps the shader on the elevation fallback until the bytes
+  // arrive and lets a surface-only refresh update the buffer in place.
+  const surfaceRGB = tile.surface
+    ? (tile.surface.rgb ?? tile.surface)
+    : new Uint8Array(count * 3);
+  const surfacePresent = new Uint8Array(count);
+  if (tile.surface) surfacePresent.fill(255);
+  const surfaceBuffer = byteAttribute(gl, program, "aSurface", surfaceRGB, 3);
+  const surfacePresentBuffer = byteAttribute(
+    gl, program, "aSurfacePresent", surfacePresent
+  );
+  buffers.push(surfaceBuffer, surfacePresentBuffer);
   const indexBuffer = gl.createBuffer();
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
   buffers.push(indexBuffer);
   gl.bindVertexArray(null);
 
-  // maskBuffer is returned separately from buffers so a mask-only refresh can
-  // re-upload into it; the VAO already points at it, and the vertex count does
-  // not change, so nothing else of the mesh has to be touched.
-  return { vao, buffers, maskBuffer, indexCount: indices.length, vertexCount: count };
+  // maskBuffer, surfaceBuffer, and surfacePresentBuffer are returned
+  // separately from buffers so in-place refreshes can re-upload into them; the
+  // VAO already points at them, and the vertex count does not change, so
+  // nothing else of the mesh has to be touched.
+  return {
+    vao, buffers, maskBuffer, surfaceBuffer, surfacePresentBuffer,
+    hasSurface: Boolean(tile.surface),
+    indexCount: indices.length, vertexCount: count
+  };
 }
 
 // updateTileMask replaces the bytes of a mesh's mask buffer in place. The
@@ -123,6 +141,28 @@ export function createTileMesh(gl, program, tile) {
 export function updateTileMask(gl, mesh, mask) {
   gl.bindBuffer(gl.ARRAY_BUFFER, mesh.maskBuffer);
   gl.bufferData(gl.ARRAY_BUFFER, mask, gl.DYNAMIC_DRAW);
+}
+
+// updateTileSurface replaces a mesh's Surface RGB and presence buffers in
+// place. The VAO's attribute pointers stay the same, so the next draw uses the
+// new albedo without rebuilding the mesh.
+export function updateTileSurface(gl, mesh, surface) {
+  if (!mesh.surfaceBuffer) return;
+  const rgb = surface.rgb ?? surface;
+  if (rgb.length !== mesh.vertexCount * 3) {
+    throw new Error(
+      `surface buffer has ${rgb.length} bytes, want ${mesh.vertexCount * 3}`
+    );
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.surfaceBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, rgb, gl.DYNAMIC_DRAW);
+  if (mesh.surfacePresentBuffer) {
+    const present = new Uint8Array(mesh.vertexCount);
+    present.fill(255);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.surfacePresentBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, present, gl.DYNAMIC_DRAW);
+  }
+  mesh.hasSurface = true;
 }
 
 export function deleteTileMesh(gl, mesh) {

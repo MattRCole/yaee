@@ -36,9 +36,34 @@ export function bindSlider(input, onChange, readout, initialValue) {
   show();
 }
 
+// SURFACE_OPTION is the #baseColor option of the Surface base colour. It is
+// present only when /meta says surface.available.
+export const SURFACE_OPTION = Object.freeze({
+  value: "surface",
+  label: "Surface (land cover)"
+});
+
+export function syncBaseColorOptions(select, surfaceAvailable) {
+  const options = select.options ? Array.from(select.options) : [];
+  const existing = options.find(option => option.value === SURFACE_OPTION.value);
+  if (surfaceAvailable) {
+    if (existing) {
+      existing.hidden = false;
+      return existing;
+    }
+    const option = document.createElement("option");
+    option.value = SURFACE_OPTION.value;
+    option.textContent = SURFACE_OPTION.label;
+    select.append(option);
+    return option;
+  }
+  if (existing) existing.remove();
+  return null;
+}
+
 export function initUI({
   onModeChange, onReset, onColorMix, onExaggeration, onBaseColor,
-  initial = {}
+  initial = {}, surfaceAvailable = false
 }) {
   const modeButtons = {
     orbit: document.getElementById("mode-orbit"),
@@ -57,6 +82,7 @@ export function initUI({
     document.getElementById("exaggeration"), onExaggeration,
     document.getElementById("exaggerationValue"), initial.exaggeration
   );
+  syncBaseColorOptions(baseColor, surfaceAvailable);
   if (initial.baseColor !== undefined) baseColor.value = initial.baseColor;
 
   for (const [mode, button] of Object.entries(modeButtons)) {

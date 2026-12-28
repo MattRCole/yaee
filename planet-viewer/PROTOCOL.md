@@ -149,6 +149,16 @@ groups in that order and puts anything unrecognized in `Other`. The grouping is
 stable: it is fixed by the attribute's name, so an attribute keeps its group
 across worlds and versions.
 
+`surface` describes the derived composite base colour, described in
+[SURFACE.md](SURFACE.md). It is always present, with `available` true only when
+the world has a usable climate pair: `tas_monthly` and `pr_monthly`, or the
+annual fallback `temperature_c` and `precipitation_mm_per_year`. When available
+it carries `summary`, `look_for`, `inputs`, `classes` (`name`, `label`,
+`color` as RGB 0..255), `ocean_stops` (`height_km`, `color`), `thresholds`,
+`river_min_drainage_km2`, and `lake_min_depth_km`. When unavailable it is
+`{"available": false, "missing": ["tas_monthly", "pr_monthly"], "inputs": []}`;
+`classes`, `ocean_stops`, and `thresholds` are omitted.
+
     GET /facts?lat={lat}&lon={lon}
 
 returns JSON: the facts whose region covers the point, nearest region centre
@@ -270,6 +280,38 @@ Errors are as for `/tile`: a malformed parameter, an unknown layer or field, a
 `component` without `field`, an out-of-range `component`, or a class the layer
 does not have is `400`; a level past the server's maximum, or `x` or `y` outside
 the level's grid, is `404`.
+
+## Surface requests
+
+    GET /surface/{z}/{x}/{y}?n={n}
+
+returns the derived composite Surface colour of one tile: the same grid and
+box as `/tile`, with `n` optional, default 64, from 1 to 256. It is available
+only when `/meta`'s `surface.available` is true; otherwise it is `400`. A
+malformed path or `n` is `400`, and a level past the server's maximum or `x`
+or `y` outside the level's grid is `404`. The surface classification is
+specified in [SURFACE.md](SURFACE.md).
+
+Little endian:
+
+| offset | size | type | field |
+|--------|------|------|-------|
+| 0 | 4 | bytes | magic, `PSRF` |
+| 4 | 2 | uint16 | format version, 1 |
+| 6 | 2 | uint16 | level `z` |
+| 8 | 4 | uint32 | `x` |
+| 12 | 4 | uint32 | `y` |
+| 16 | 4 | uint32 | `n` |
+| 20 | 4 | float32 | `lat0`, degrees |
+| 24 | 4 | float32 | `lon0`, degrees |
+| 28 | 4 | float32 | `lat1`, degrees |
+| 32 | 4 | float32 | `lon1`, degrees |
+| 36 | 3·(n+1)² | uint8[] | R, G, B per vertex, row-major |
+
+The response is `36 + 3·(n+1)²` bytes. Each RGB triple is the surface albedo
+before lighting, in the same row-major vertex order as the tile. The client
+fetches it alongside the tile only when the Surface base colour is selected and
+uses the tile's height for relief shading.
 
 ## Errors
 

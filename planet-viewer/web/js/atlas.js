@@ -5,7 +5,7 @@
 // values; a feature layer shows its color, its influence range, and its class
 // swatches.
 
-import { classColor, cssColor } from "./color.js";
+import { classColor, cssColor, parseSurface } from "./color.js";
 
 // formatValue writes a number compactly: 1.2M, 15.0k, 3.4, 0.05, 5.0e-3.
 export function formatValue(v) {
@@ -75,6 +75,62 @@ export function convertValue(value, conversion) {
 // unit, keeping their order (scale is positive).
 export function convertTicks(info, conversion) {
   return ticks(info).map(value => convertValue(value, conversion));
+}
+
+// SURFACE_THRESHOLD_FIELDS is the atlas's order and wording for the live
+// Surface thresholds. Unknown keys returned by /meta are appended.
+export const SURFACE_THRESHOLD_FIELDS = Object.freeze([
+  { key: "ice_max_warm_month_c", label: "Ice: warmest month", unit: "°C" },
+  { key: "tundra_max_warm_month_c", label: "Tundra: warmest month", unit: "°C" },
+  { key: "alpine_min_elevation_km", label: "Alpine: min elevation", unit: "km" },
+  { key: "desert_max_aridity_index", label: "Desert: max aridity", unit: "" },
+  { key: "shrubland_max_aridity_index", label: "Shrubland: max aridity", unit: "" },
+  {
+    key: "boreal_max_annual_temperature_c",
+    label: "Boreal forest: max annual temperature",
+    unit: "°C"
+  },
+  {
+    key: "tropical_min_warm_month_c",
+    label: "Tropical forest: min warm month",
+    unit: "°C"
+  },
+  { key: "forest_min_aridity_index", label: "Forest: min aridity", unit: "" },
+  { key: "pet_coefficient_mm_per_c", label: "PET coefficient", unit: "mm/°C" },
+  { key: "river_min_drainage_km2", label: "River: min drainage area", unit: "km²" },
+  { key: "lake_min_depth_km", label: "Lake: min depth", unit: "km" }
+]);
+
+// surfaceThresholdRows turns /meta's surface member into labelled threshold
+// rows, reading meta.surface.thresholds plus the two top-level min fields.
+export function surfaceThresholdRows(surface) {
+  if (!surface || typeof surface !== "object") return [];
+  const thresholds =
+    surface.thresholds && typeof surface.thresholds === "object" &&
+    !Array.isArray(surface.thresholds)
+      ? surface.thresholds
+      : {};
+  const rows = [];
+  const seen = new Set();
+  for (const field of SURFACE_THRESHOLD_FIELDS) {
+    let value;
+    if (field.key === "river_min_drainage_km2") value = surface.river_min_drainage_km2;
+    else if (field.key === "lake_min_depth_km") value = surface.lake_min_depth_km;
+    else value = thresholds[field.key];
+    if (value === undefined || value === null) continue;
+    const number = Number(value);
+    if (!Number.isFinite(number)) continue;
+    rows.push({ ...field, value: number });
+    seen.add(field.key);
+  }
+  for (const [key, raw] of Object.entries(thresholds)) {
+    if (seen.has(key)) continue;
+    const number = Number(raw);
+    if (Number.isFinite(number)) {
+      rows.push({ key, label: key, unit: "", value: number });
+    }
+  }
+  return rows;
 }
 
 // createAtlas builds the atlas box and returns functions that fill or hide it.
@@ -162,6 +218,13 @@ export function createAtlas() {
     body.append(line);
   }
 
+  function addHeading(text) {
+    const heading = document.createElement("div");
+    heading.className = "atlas-heading";
+    heading.textContent = text;
+    body.append(heading);
+  }
+
   function showLayer(type, rgb, classes = [], info = {}) {
     lastField = null;
     title.textContent = type;
@@ -201,9 +264,57 @@ export function createAtlas() {
     root.hidden = false;
   }
 
+  function showSurface(surfaceMeta) {
+    lastField = null;
+    const surface = parseSurface(surfaceMeta);
+    if (!surface) {
+      hide();
+      return;
+    }
+    title.textContent = "Surface";
+    clear();
+    if (surface.classes.length > 0) {
+      const list = document.createElement("ul");
+      list.className = "atlas-classes";
+      for (const entry of surface.classes) {
+        const item = document.createElement("li");
+        const swatch = document.createElement("span");
+        swatch.className = "atlas-swatch";
+        swatch.style.background = cssColor(entry.color);
+        item.append(swatch, document.createTextNode(entry.label));
+        list.append(item);
+      }
+      body.append(list);
+    }
+    if (surface.oceanStops.length > 0) {
+      addHeading("Ocean depth");
+      addBar(gradientCss(surface.oceanStops.map(stop => stop.color)));
+      addLabels(surface.oceanStops.map(stop => `${stop.heightKm} km`));
+    }
+    const thresholds = surfaceThresholdRows(surfaceMeta);
+    if (thresholds.length > 0) {
+      addHeading("Thresholds");
+      const list = document.createElement("ul");
+      list.className = "atlas-thresholds";
+      for (const row of thresholds) {
+        const item = document.createElement("li");
+        const unit = row.unit ? ` ${row.unit}` : "";
+        item.textContent = `${row.label}: ${row.value}${unit}`;
+        list.append(item);
+      }
+      body.append(list);
+    }
+    if (surface.inputs.length > 0) {
+      addText(`Inputs: ${surface.inputs.join(", ")}`);
+    }
+    if (surface.summary) addText(surface.summary);
+    if (surface.lookFor) addText(`Look for: ${surface.lookFor}`);
+    root.hidden = false;
+  }
+
   function hide() {
     root.hidden = true;
   }
 
-  return { showField, showLayer, hide };
+  return { showField, showLayer, showSurface, hide };
 }

@@ -1,7 +1,10 @@
 // Tests for viewer state in the URL query string.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readViewState, viewStateSearch, VIEW_DEFAULTS } from "../js/urlstate.js";
+import {
+  readViewState, viewStateSearch, VIEW_DEFAULTS,
+  baseModeFor, baseColorFor, resolveBaseColor
+} from "../js/urlstate.js";
 
 const defaults = () => ({
   ...VIEW_DEFAULTS,
@@ -108,4 +111,47 @@ test("the altitude ceiling follows the planet radius", () => {
 test("a feature layer name survives URL encoding", () => {
   const state = { ...defaults(), featureLayer: "fold & thrust" };
   assert.equal(readViewState(viewStateSearch(state)).featureLayer, "fold & thrust");
+});
+
+test("base=surface is accepted only when surface is available", () => {
+  assert.equal(readViewState("base=surface").baseColor, "elevation");
+  assert.equal(
+    readViewState("base=surface", { surfaceAvailable: false }).baseColor,
+    "elevation"
+  );
+  assert.equal(
+    readViewState("base=surface", { surfaceAvailable: true }).baseColor,
+    "surface"
+  );
+  // The other modes are unaffected by availability.
+  for (const baseColor of ["elevation", "crust", "plate"]) {
+    assert.equal(readViewState(`base=${baseColor}`).baseColor, baseColor);
+    assert.equal(
+      readViewState(`base=${baseColor}`, { surfaceAvailable: true }).baseColor,
+      baseColor
+    );
+  }
+});
+
+test("surface URL state round-trips only when available", () => {
+  const state = { ...defaults(), baseColor: "surface" };
+  const available = viewStateSearch(state, "", { surfaceAvailable: true });
+  assert.equal(new URLSearchParams(available).get("base"), "surface");
+  assert.deepEqual(readViewState(available, { surfaceAvailable: true }), state);
+  const unavailable = viewStateSearch(state, "", { surfaceAvailable: false });
+  assert.equal(new URLSearchParams(unavailable).get("base"), null);
+  assert.equal(readViewState(unavailable, { surfaceAvailable: false }).baseColor, "elevation");
+});
+
+test("base mode helpers map the four base colours", () => {
+  assert.equal(baseModeFor("elevation"), 0);
+  assert.equal(baseModeFor("crust"), 1);
+  assert.equal(baseModeFor("plate"), 2);
+  assert.equal(baseModeFor("surface"), 3);
+  assert.equal(baseModeFor("banana"), 0);
+  assert.equal(baseColorFor(3), "surface");
+  assert.equal(baseColorFor(99), "elevation");
+  assert.equal(resolveBaseColor("surface", false), "elevation");
+  assert.equal(resolveBaseColor("surface", true), "surface");
+  assert.equal(resolveBaseColor("plate", false), "plate");
 });

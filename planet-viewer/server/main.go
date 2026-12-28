@@ -125,8 +125,11 @@ type server struct {
 	// attributes lists the per-sample float64 attributes a client may draw
 	// in the mask channel.
 	attributes []attributeInfo
-	maxLevel   int
-	defaultN   int
+	// surface holds the climate and hydrology attributes read from the world
+	// for the /surface endpoint and /meta's surface member.
+	surface  surfaceState
+	maxLevel int
+	defaultN int
 }
 
 // newServer reads the world out of a packed artifact and builds the shared
@@ -157,6 +160,7 @@ func newServer(artifact fengine.Artifact, heightAttr string, maxLevel, defaultN 
 		radius:     world.Config.Radius,
 		heightAttr: heightAttr,
 		attributes: attributesOf(world),
+		surface:    newSurfaceState(world),
 		maxLevel:   maxLevel,
 		defaultN:   defaultN,
 	}
@@ -190,6 +194,8 @@ func (s *server) routes(web string) http.Handler {
 	mux.HandleFunc("/tile/", s.handleTile)
 	mux.HandleFunc("/mask", s.handleMask)
 	mux.HandleFunc("/mask/", s.handleMask)
+	mux.HandleFunc("/surface", s.handleSurface)
+	mux.HandleFunc("/surface/", s.handleSurface)
 	mux.HandleFunc("/meta", s.handleMeta)
 	mux.HandleFunc("/facts", s.handleFacts)
 	mux.HandleFunc("/classes", s.handleClasses)
@@ -208,6 +214,7 @@ type meta struct {
 	MaxLevel        int             `json:"max_level"`
 	DefaultN        int             `json:"default_n"`
 	MaxN            int             `json:"max_n"`
+	Surface         surfaceMeta     `json:"surface"`
 }
 
 // handleMeta serves GET /meta.
@@ -217,7 +224,15 @@ func (s *server) handleMeta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	m := meta{RadiusKm: s.radius, HeightAttribute: s.heightAttr, Attributes: s.attributes, MaxLevel: s.maxLevel, DefaultN: s.defaultN, MaxN: maxCells}
+	m := meta{
+		RadiusKm:        s.radius,
+		HeightAttribute: s.heightAttr,
+		Attributes:      s.attributes,
+		MaxLevel:        s.maxLevel,
+		DefaultN:        s.defaultN,
+		MaxN:            maxCells,
+		Surface:         surfaceMetaFor(s.surface),
+	}
 	if err := json.NewEncoder(w).Encode(m); err != nil {
 		log.Printf("meta: %v", err)
 	}

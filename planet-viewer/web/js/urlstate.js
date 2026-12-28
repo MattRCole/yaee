@@ -10,8 +10,10 @@
 //
 // Keys: mode=orbit|local, lat and lon (degrees), alt (km), heading and pitch
 // (degrees), color and featureMix (0..1), relief (1..30),
-// base=elevation|crust|plate, feature=<layer type>, field=<attribute name>,
-// component=<zero-based component index of field>.
+// base=elevation|crust|plate|surface, feature=<layer type>,
+// field=<attribute name>, component=<zero-based component index of field>.
+// Surface is accepted only when /meta.surface.available is true; otherwise
+// it falls back to elevation.
 
 const DEGREE_DECIMALS = 4;
 const VALUE_DECIMALS = 2;
@@ -40,7 +42,24 @@ export const VIEW_DEFAULTS = Object.freeze({
 });
 
 export const CAMERA_MODES = Object.freeze(["orbit", "local"]);
-export const BASE_COLORS = Object.freeze(["elevation", "crust", "plate"]);
+export const BASE_COLORS = Object.freeze(["elevation", "crust", "plate", "surface"]);
+
+// baseModeFor maps a base-colour name to the shader's uBaseMode value:
+// 0 elevation, 1 crust, 2 plate, 3 surface.
+export function baseModeFor(baseColor) {
+  const index = BASE_COLORS.indexOf(baseColor);
+  return index < 0 ? 0 : index;
+}
+
+export function baseColorFor(baseMode) {
+  return BASE_COLORS[baseMode] ?? BASE_COLORS[0];
+}
+
+// resolveBaseColor accepts Surface only when the world has surface data.
+export function resolveBaseColor(baseColor, surfaceAvailable = false) {
+  if (baseColor === "surface" && !surfaceAvailable) return VIEW_DEFAULTS.baseColor;
+  return BASE_COLORS.includes(baseColor) ? baseColor : VIEW_DEFAULTS.baseColor;
+}
 
 // Every key this module owns. Writing replaces them all, so a stale value
 // cannot survive once the state it described is gone.
@@ -95,7 +114,9 @@ function format(value, decimals) {
 // Read viewer state from a query string (window.location.search, or "").
 // Unknown keys are ignored; every invalid or out-of-range value falls back to
 // its default or is clamped, so an old or hand-edited URL still opens a world.
-export function readViewState(search = "", { radiusKm = 6370 } = {}) {
+export function readViewState(
+  search = "", { radiusKm = 6370, surfaceAvailable = false } = {}
+) {
   const params = new URLSearchParams(search);
   const mode = params.get("mode");
   const base = params.get("base");
@@ -119,7 +140,7 @@ export function readViewState(search = "", { radiusKm = 6370 } = {}) {
     exaggeration: clampedParam(
       params, "relief", VIEW_DEFAULTS.exaggeration, 1, MAX_EXAGGERATION
     ),
-    baseColor: BASE_COLORS.includes(base) ? base : VIEW_DEFAULTS.baseColor,
+    baseColor: resolveBaseColor(base, surfaceAvailable),
     featureLayer: feature === null ? VIEW_DEFAULTS.featureLayer : feature.trim(),
     featureMix: clampedParam(params, "featureMix", VIEW_DEFAULTS.featureMix, 0, 1),
     field: field === null ? VIEW_DEFAULTS.field : field.trim(),
@@ -130,7 +151,9 @@ export function readViewState(search = "", { radiusKm = 6370 } = {}) {
 // Serialise viewer state into a query string, keeping parameters this module
 // does not own (?mock, ?n, ...) exactly as they were. Values equal to the
 // default are omitted. The returned string has no leading "?".
-export function viewStateSearch(state, currentSearch = "", { radiusKm = 6370 } = {}) {
+export function viewStateSearch(
+  state, currentSearch = "", { radiusKm = 6370, surfaceAvailable = false } = {}
+) {
   const params = new URLSearchParams(currentSearch);
   for (const key of MANAGED_KEYS) params.delete(key);
 
@@ -153,7 +176,7 @@ export function viewStateSearch(state, currentSearch = "", { radiusKm = 6370 } =
   put("featureMix", state.featureMix);
   put("field", state.field);
   put("component", state.component);
-  const view = readViewState(raw, { radiusKm });
+  const view = readViewState(raw, { radiusKm, surfaceAvailable });
 
   const setIfChanged = (key, value, fallback, decimals) => {
     const text = format(value, decimals);

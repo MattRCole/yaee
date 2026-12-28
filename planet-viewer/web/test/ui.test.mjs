@@ -3,7 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   FIELD_GROUPS, groupAttributes, FEATURE_GROUPS, groupLayers, groupColorEntries,
-  componentLabels, hasComponentControl, resolveComponent
+  componentLabels, hasComponentControl, resolveComponent,
+  SURFACE_OPTION, syncBaseColorOptions
 } from "../js/ui.js";
 
 const attribute = (name, group) => ({ name, unit: "", min: 0, max: 1, log: false, group });
@@ -86,6 +87,50 @@ test("groupLayers without metadata puts everything in Other", () => {
   const grouped = groupLayers([{ type: "caldera" }]);
   assert.deepEqual(grouped.map(([label]) => label), ["Other"]);
   assert.ok(FEATURE_GROUPS.includes("Other"));
+});
+
+function fakeSelect(initialValues = []) {
+  const select = {
+    options: [],
+    append(option) {
+      option.remove = () => {
+        const index = this.options.indexOf(option);
+        if (index >= 0) this.options.splice(index, 1);
+      };
+      this.options.push(option);
+    }
+  };
+  for (const value of initialValues) {
+    select.append({ value, textContent: value, hidden: value === "surface" });
+  }
+  return select;
+}
+
+test("syncBaseColorOptions adds, shows, and removes the Surface option", () => {
+  const realDocument = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      return { value: "", textContent: "", hidden: false };
+    }
+  };
+  try {
+    const hiddenOption = fakeSelect(["elevation", "surface"]);
+    const shown = syncBaseColorOptions(hiddenOption, true);
+    assert.equal(shown.value, "surface");
+    assert.equal(shown.hidden, false);
+    assert.equal(hiddenOption.options.length, 2);
+
+    const removed = syncBaseColorOptions(hiddenOption, false);
+    assert.equal(removed, null);
+    assert.deepEqual(hiddenOption.options.map(option => option.value), ["elevation"]);
+
+    const added = syncBaseColorOptions(hiddenOption, true);
+    assert.equal(added.value, SURFACE_OPTION.value);
+    assert.equal(added.textContent, SURFACE_OPTION.label);
+    assert.deepEqual(hiddenOption.options.map(option => option.value), ["elevation", "surface"]);
+  } finally {
+    globalThis.document = realDocument;
+  }
 });
 
 test("groupColorEntries merges layers and fields without duplicate groups", () => {

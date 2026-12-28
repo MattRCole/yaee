@@ -12,7 +12,9 @@ import { featureColor, FIELD_RAMPS, fieldRamp } from "./color.js";
 import { soloedType } from "./solo.js";
 import { createScaleBar } from "./scale.js";
 import { FACTS_BASE_URL, createFactWindow, fetchFacts, mockFacts } from "./facts.js";
-import { readViewState, viewStateSearch } from "./urlstate.js";
+import {
+  baseColorFor, baseModeFor, readViewState, resolveBaseColor, viewStateSearch
+} from "./urlstate.js";
 
 const FALLBACK_META = { radius_km: 6370, max_level: 9, default_n: 64, max_n: 256, attributes: [] };
 // Mock mode has no server, so it needs its own level cap to stay light.
@@ -64,6 +66,8 @@ function statusText(stats, cells) {
   ];
   if (stats.pending) parts.push(`${stats.pending} loading`);
   if (stats.failed) parts.push(`${stats.failed} failed`);
+  if (stats.surfaceFailed) parts.push(`${stats.surfaceFailed} surface fallback`);
+  if (stats.surfaceError) parts.push(`surface error: ${stats.surfaceError}`);
   if (stats.failed && !stats.loaded) parts.push("no tiles loaded (is the server running? try ?mock=1)");
   return parts.join(" · ");
 }
@@ -97,10 +101,11 @@ async function start() {
   }
 
   const radiusKm = meta.radius_km || 6370;
+  const surfaceAvailable = Boolean(meta.surface?.available);
   const camera = new Camera(radiusKm);
   // Restore the saved view before anything reads the camera: the exaggeration
   // first, because it sets the minimum altitude, then the mode, then the pose.
-  const saved = readViewState(window.location.search, { radiusKm });
+  const saved = readViewState(window.location.search, { radiusKm, surfaceAvailable });
   camera.exaggeration = saved.exaggeration;
   camera.setMode(saved.mode);
   camera.setPose(saved);
@@ -112,7 +117,7 @@ async function start() {
   }
 
   let colorMix = saved.colorMix;
-  let baseMode = saved.baseColor === "crust" ? 1 : saved.baseColor === "plate" ? 2 : 0;
+  let baseMode = baseModeFor(saved.baseColor);
   let exaggeration = saved.exaggeration;
   let featureMix = saved.featureMix;
   let featureLayer = saved.featureLayer;
@@ -142,7 +147,7 @@ async function start() {
       pitch: camera.pose.pitch,
       colorMix,
       exaggeration,
-      baseColor: ["elevation", "crust", "plate"][baseMode],
+      baseColor: baseColorFor(baseMode),
       featureLayer,
       featureMix,
       field: fieldName,
@@ -152,7 +157,9 @@ async function start() {
   function saveNow() {
     clearTimeout(saveTimer);
     saveTimer = 0;
-    const search = viewStateSearch(currentViewState(), window.location.search, { radiusKm });
+    const search = viewStateSearch(
+      currentViewState(), window.location.search, { radiusKm, surfaceAvailable }
+    );
     const url = `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`;
     const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     if (url !== current) history.replaceState(null, "", url);
@@ -166,13 +173,16 @@ async function start() {
 
   const ui = initUI({
     initial: saved,
+    surfaceAvailable,
     onModeChange: mode => { camera.setMode(mode); scheduleSave(); requestDraw(); },
     onReset: () => { camera.reset(); scheduleSave(); requestDraw(); },
     onColorMix: value => { colorMix = value; scheduleSave(); requestDraw(); },
     onBaseColor: value => {
-      baseMode = value === "crust" ? 1 : value === "plate" ? 2 : 0;
+      baseMode = baseModeFor(resolveBaseColor(value, surfaceAvailable));
+      manager.setBaseMode(baseMode);
       scheduleSave();
       requestDraw();
+      updateAtlas();
     },
     onExaggeration: value => {
       exaggeration = value;
@@ -182,7 +192,7 @@ async function start() {
     }
   });
   const manager = new TileManager(gl, program, {
-    meta, mock, n, field: fieldName, onUpdate: requestDraw
+    meta, mock, n, field: fieldName, baseMode, onUpdate: requestDraw
   });
   const atlas = createAtlas();
   let featureRGB = [1, 0.85, 0.3];
@@ -255,6 +265,8 @@ async function start() {
       }
     } else if (featureLayer) {
       atlas.showLayer(featureLayer, featureRGB, featureClasses, featureInfos.get(featureLayer) ?? {});
+    } else if (baseMode === 3) {
+      atlas.showSurface(meta.surface);
     } else {
       atlas.hide();
     }
@@ -349,6 +361,7 @@ async function start() {
     manager.setField("");
     manager.setComponent(0);
   }
+  updateAtlas();
   const uniforms = Object.fromEntries(UNIFORM_NAMES.map(
     name => [name, gl.getUniformLocation(program, name)]
   ));

@@ -20,5 +20,11 @@ not each stage alone. Climate fields, whether from `weather/` (PlaSiC), the
 analytic climate, or an external model such as ExoPlaSim, are displayable
 channels like any other.
 
+The Surface base colour is the first composite view: a server-side derived
+land cover from GCM temperature and precipitation, with lakes and rivers from
+erosion hydrology, drawn without changing the datafile or the tile format.
+[SURFACE.md](SURFACE.md) is its specification; it is a stand-in for a future
+per-sample derived environment/biome attribute shared with `simulation`.
+
 The tile and query contract is [PROTOCOL.md](PROTOCOL.md); a change to what the server
 accepts is a protocol change and is specified there when it happens.
