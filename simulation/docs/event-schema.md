@@ -1,0 +1,272 @@
+# Event schema and journal rules
+
+The schema of `simulation.Event`, the event types of slice 1, how events are
+recorded, and how beliefs update. The journal is the truth layer; see
+[query-contract.md](query-contract.md) for how records and beliefs are
+projected from it.
+
+Normative words: **must**, **should**, **may**.
+
+## 1. Event JSON shape
+
+`Event` is `simulation/event.go`. JSON fields are written in this order; empty
+slices and maps with `omitempty` are omitted.
+
+| Field | JSON name | Type | Presence | Meaning |
+|---|---|---|---|---|
+| `ID` | `id` | string | always | `evt-%06d`, 1-based within the branch's journal |
+| `Branch` | `branch` | string | always | The branch on which the event was written |
+| `Seq` | `sequence` | uint64 | always | Position in the branch's journal, starting at 1 |
+| `Time` | `time_days` | int64 | always | Simulation time in days since the start |
+| `Type` | `type` | string | always | One of the event types below |
+| `Subjects` | `subjects` | string[] | omitted when empty | Affected entity IDs, in order |
+| `Before` | `before` | Field[] | omitted when empty | Changed state before the event |
+| `After` | `after` | Field[] | omitted when empty | Changed state after the event |
+| `Cause` | `cause` | string | omitted when empty | ID of the event that directly caused this one |
+| `Contributors` | `contributors` | string[] | omitted when empty | Enabling event IDs, in journal order |
+| `Reason` | `reason` | string | omitted when empty | Why the mechanism or actor did this |
+| `Importance` | `importance` | float64 | always | 0 to 1, captured when the event happens |
+| `Recorded` | `recorded` | bool | always | Whether it entered a durable in-world record |
+| `Evidence` | `evidence` | string | always | `observed`, `corroborated`, `derived`, `heuristic`, or `uncertain` |
+| `Detail` | `detail` | object of string to string | omitted when empty | Stable name/value pairs |
+
+`Field`:
+
+```json
+{"name": "population", "value": 1234.5}
+```
+
+- Event IDs are assigned in the order events are emitted. A branch created by
+  `Branch` copies its parent's journal unchanged, so the copied prefix keeps its
+  original IDs, sequences, and `branch` values; new events continue the sequence
+  with the new branch name.
+- The recorded artifact has `sequence` equal to the number of events in the
+  journal and the last event's ID suffix equal to that number.
+- `Importance` is never inferred after the fact. It is set by the mechanism
+  when it emits the event.
+- `Evidence` vocabulary: `observed` (stated directly), `corroborated`
+  (independent sources agree), `derived` (computed from recorded data),
+  `heuristic` (uncertain inference), `uncertain` (plausible, not proven).
+  Slice 1 events use `observed` or `derived`; query results for beliefs use
+  `uncertain`.
+
+## 2. Event types
+
+All event constants are in `simulation/event.go`. Unless noted, `subjects` is
+`[settlementID]`, the event's `branch` is the engine's branch, and `contributors`
+is empty.
+
+Constants used below: `recordImportance = 0.2`;
+`harvest ~ Normal(HarvestMean, HarvestStdDev)` clamped to `[0.05, 2.5]`.
+
+### `settlement_founded`
+
+Written once per initial settlement at time 0, in founding order (capacity
+descending, then cell index ascending).
+
+- `before`: omitted.
+- `after`: `population` (initial population), `capacity` (persons).
+- `cause`: empty.
+- `reason`: `habitable cell above the minimum carrying capacity`.
+- `importance`: 0.3.
+- `recorded`: `Literate && 0.3 >= 0.2`, i.e. `Literate`.
+- `evidence`: `derived`.
+- `detail`: `name`, `cell` (decimal integer), `literate` (`true`/`false`),
+  `lat_deg`, `lon_deg` (six decimal places).
+
+Initial population is `max(1, floor(capacity * 0.02))`, food is
+`population` person-years, and `Literate` is
+`newStream(Seed, 1, foundingIndex, 0).Float64() < LiteracyRate`.
+
+### `poor_harvest`
+
+Written when a step's harvest index is below `PoorHarvestThreshold`.
+
+- `after`: `harvest`.
+- `reason`: `annual harvest index below PoorHarvestThreshold`.
+- `importance`: 0.35.
+- `recorded`: `Literate`.
+- `evidence`: `derived`.
+- `detail`: `settlement`, `harvest` (six decimal places).
+- Side effect: `Settlement.LastPoorHarvest` is set to this event's ID.
+
+### `famine`
+
+Written when a settlement's food stock goes below zero in a step.
+
+- `before`: `population` (before the step's deaths), `food` (before the step's
+  production and consumption).
+- `after`: `population` (after deaths), `food` (always 0), `deaths` (people
+  who died, `min(populationBeforeDeaths, deficit / ConsumptionPerCapita)`).
+- `cause`: the settlement's `LastPoorHarvest` event ID, which may be from an
+  earlier step, or empty when there is none.
+- `reason`: `food stock exhausted`, or
+  `food stock exhausted with no recorded poor harvest` when `cause` is empty.
+- `importance`: 0.85.
+- `recorded`: `Literate`.
+- `evidence`: `derived`.
+- `detail`: `settlement`, `deaths`, `harvest` (all six decimal places for the
+  floats; `harvest` is the current step's index).
+- Side effects: `Settlement.LastFamine` is this event's ID, and the famine
+  cause belief is set:
+  - literate settlement: `poor_harvest` with confidence 0.7 when `cause` is
+    non-empty, else `unknown` with confidence 0.3;
+  - non-literate settlement: one of the myth causes (`divine_wrath`,
+    `bad_omens`, `cursed_water`, `ancestral_displeasure`, `wandering_spirits`)
+    chosen by `newStream(Seed, 4, settlementIndex, stepIndex).IntN(5)` with
+    confidence 0.4.
+  `Settlement.FamineBeliefAsOf` is set to the step's target time.
+
+### `settlement_abandoned`
+
+Written when a settlement's population is below 1 person, either after the step's
+deaths and births or at the start of a step if a previous override left it at 0.
+
+- `before`: `population` (the value just below 1, or 0).
+- `after`: `population` = 0.
+- `cause`: the `famine` event of the same step, or empty.
+- `reason`: `population fell below one person`.
+- `importance`: 0.9.
+- `recorded`: `Literate`.
+- `evidence`: `derived`.
+- `detail`: `settlement`.
+- Side effect: `Abandoned = true`, and its materialized patch, if any, is
+  deleted.
+
+### `census`
+
+Written at the end of a step when the settlement is literate, has population
+above 0, and `targetTime - BeliefAsOf >= CensusYears * 365` days.
+
+- `after`: `population` (rounded to the nearest integer).
+- `reason`: `periodic census`.
+- `importance`: 0.2.
+- `recorded`: true (literate and 0.2 >= 0.2).
+- `evidence`: `observed`.
+- `detail`: `settlement`.
+- Side effects: `BelievedPopulation = round(population)`, `BeliefAsOf =
+  targetTime`, `BeliefConfidence = 0.95`.
+
+### `patch_materialized`
+
+Written by `Materialize` when it builds a patch.
+
+- `after`: `population` (the rounded total), `households` (the count).
+- `reason`: `GM requested fine detail`.
+- `importance`: 0.2.
+- `recorded`: true.
+- `evidence`: `derived`.
+- `detail`: `settlement`.
+- Side effect: the `Patch` is stored for the settlement.
+
+### `estimate_revised`
+
+Written by `Materialize` when the household worker share is below the coarse
+assumption of 0.40 and the proposed capacity reduction is below the current
+capacity.
+
+- `before`: `capacity`.
+- `after`: `capacity` (the new value).
+- `cause`: the `patch_materialized` event ID.
+- `reason`: `materialized household composition has fewer workers than the
+  coarse estimate assumed`.
+- `importance`: 0.4.
+- `recorded`: true.
+- `evidence`: `derived`.
+- `detail`: `settlement`, `worker_share` (six decimals), `assumed` (six
+  decimals, `0.400000`).
+
+### `override_applied`
+
+Written by `Override`.
+
+- `before`: `population`.
+- `after`: `population`.
+- `reason`: `GM override`.
+- `importance`: 0.95.
+- `recorded`: true.
+- `evidence`: `observed`.
+- `detail`: `kind` (`population`), `footprint` (`state_only`), `settlement`.
+
+### `branch_created`
+
+Written first on a new branch by `Branch`.
+
+- `subjects`, `before`, `after`: omitted.
+- `reason`: `GM forked history from branch <parent>`.
+- `importance`: 0.1.
+- `recorded`: false.
+- `evidence`: `observed`.
+- `detail`: `parent` (parent branch name), `branch` (new branch name).
+
+### `entity_added`
+
+Written by `AddEntity`.
+
+- `subjects`: `[entity ID]` (`entity-%04d`).
+- `before`/`after`: omitted.
+- `reason`: `GM added an entity`.
+- `importance`: 0.1.
+- `recorded`: false.
+- `evidence`: `observed`.
+- `detail`: `kind`, `name`.
+
+Settlement entities are created together with their `settlement_founded` event and do not get a separate `entity_added` event.
+
+### `relation_added`
+
+Written by `AddRelation`.
+
+- `subjects`: `[from entity ID, to entity ID]`.
+- `before`/`after`: omitted.
+- `reason`: `GM added a relation`.
+- `importance`: 0.1.
+- `recorded`: false.
+- `evidence`: `observed`.
+- `detail`: `kind`, `from`, `to`, `strength` (six decimals).
+
+## 3. Order of events
+
+Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `subsistence` events for every settlement, then all `census` events, then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order. In version 0.1.0-alpha the three were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed.
+
+## 4. Recording rules
+
+- `Event.Recorded` is set when the event happens, not derived later.
+- For events of a settlement (founded, poor harvest, famine, census, abandoned):
+  `Recorded = settlement.Literate && importance >= 0.2`. Non-literate
+  settlements record nothing.
+- GM commands (`patch_materialized`, `estimate_revised`, `override_applied`)
+  set `Recorded = true`; `branch_created`, `entity_added`, and
+  `relation_added` set `Recorded = false`.
+- The record view (`View == Record`) is exactly the projection over events whose
+  `Recorded` is true.
+
+## 5. Deterministic random streams
+
+Every random draw comes from a PCG generator built by `newStream`:
+
+```
+mix64(x):
+    x = x + 0x9e3779b97f4a7c15
+    x = (x xor (x >> 30)) * 0xbf58476d1ce4e5b9
+    x = (x xor (x >> 27)) * 0x94d049bb133111eb
+    return x xor (x >> 31)
+
+newStream(seed, stream, entity, step):
+    a = mix64(seed xor (stream << 48) xor (entity * 0x9e3779b97f4a7c15) xor mix64(step + 1))
+    b = mix64(a xor 0xd1b54a32d192ed03)
+    return math/rand/v2.New(rand.NewPCG(a, b))
+```
+
+Stream numbers:
+
+| Stream | Number | Entity | Step | Used for |
+|---|---|---|---|---|
+| founding | 1 | founding index (0-based) | 0 | literacy draw |
+| harvest | 2 | settlement index (0-based, founding order) | step index (`now / StepDays`) | harvest index via `NormFloat64()` |
+| naming | 3 | founding index | 0 | cosmetic settlement name |
+| myth | 4 | settlement index | step index | mythic famine cause |
+| patch | 5 | settlement index | `uint64(now)` in days | household sizes |
+
+`NormFloat64()` and `IntN` are those of Go's `math/rand/v2`. No global random
+source and no clock is read.

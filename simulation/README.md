@@ -1,0 +1,330 @@
+# simulation
+
+The history and society layer of the yaee world pipeline. It reads the static
+surface a yaee world carries, runs a seeded deterministic simulation over it,
+and writes a simulation artifact that can be queried for what happened
+(truth), what was written down (record), and what inhabitants believe (belief).
+
+It is a separate Go module, `github.com/mattrcole/yaee/simulation`, nested in
+the yaee repository with a `replace` directive to the parent module. It never
+changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
+`docs/` holds the normative contracts.
+
+## Status
+
+The module is at version `0.2.0-alpha`. It has the simulation kernel and the
+first subsistence slice, and now a mechanism scheduler and a plural entity and
+relation store:
+
+- a static `Substrate` read from a yaee world (coarse lat/lon cells with land
+  fraction, elevation, temperature, precipitation, coastal distance,
+  suitability, and carrying capacity);
+- initial `Settlement`s founded on habitable cells, each registered as an
+  `Entity` of kind `settlement`;
+- an ordered mechanism schedule (phases; see `docs/mechanism-contract.md`) with
+  three built-in mechanisms: `subsistence`, `census`, and `settlement-fate`;
+- a yearly step in which each settlement has a seeded harvest, grows
+  logistically toward capacity, stores food, can suffer a famine, can hold a
+  mythic or empirical belief about the famine, gets a census if literate, and
+  can be abandoned;
+- an entity and relation store where membership, allegiance, authority, and
+  territorial control are typed, time-scoped relations, so a people or polity
+  may have no territory and a place may be controlled by several entities;
+- an append-only journal of `Event`s;
+- pure queries for truth, record, and belief, with gaps reported rather than
+  hidden;
+- GM commands: `Override` (state-only, journaled), `Branch` (isolated copy on a
+  new branch), `Materialize` (fine household detail with conservation and a
+  surprise budget), `AddEntity`, and `AddRelation`;
+- a JSON simulation artifact with a versioned magic header;
+- the `cmd/simulation` development command.
+
+Deliberately not modelled yet: flora, fauna, freshwater features (rivers,
+lakes, aquifers), institutions as behaviour, trade, conflict, technology,
+language, and multiple materialization levels. The substrate is the seam where
+environment inputs will arrive; `Substrate` currently falls back to
+latitude/elevation formulas when the climate attributes are absent. See
+`PLAN.md` for the slice list.
+
+## Inputs
+
+The simulation reads any yaee datafile; it does not require erosion, weather, or
+feature attributes, and it does not reject a file that has them.
+
+Attributes it uses today:
+
+| Attribute | Use in slice 1 |
+|---|---|
+| `eroded_elevation` | Read as elevation when present and `Config.HeightAttribute` is empty; otherwise `elevation` is used. `Config.HeightAttribute` overrides both. |
+| `temperature_c` | Read as temperature when present as single-component float64. Otherwise a latitude and elevation fallback is used. |
+| `precipitation` | Read as relative precipitation when present as single-component float64. Otherwise a latitude fallback is used. |
+
+Every other attribute is ignored by the slice: `runoff`, `rain_shadow`,
+`drainage_area`, `receiver`, `soil_depth`, `sediment_depth`,
+`fluvial_erosion_km`, `hillslope_change_km`, `soil_change_km`, `erosion_power`,
+`baked_elevation`, `rock_type`, `crust_type`, `plate`, the tectonic records,
+and any unknown attribute (yaee's reader skips unknown attribute types). They
+remain in the file and will feed later substrate stages: freshwater from
+`drainage_area`/`receiver`, rock and soil from `rock_type`/`soil_depth`,
+climate variability from `runoff`/`rain_shadow`. Which attributes were actually
+used is recorded in the artifact's `substrate` object
+(`height_attribute`, `temperature_attribute`, `precipitation_attribute`).
+
+## Three layers
+
+| Layer | What it is | Example | Changes history? |
+|---|---|---|---|
+| Static substrate | A pure read of the yaee world and its attributes | elevation, temperature, carrying capacity of a cell | no |
+| History kernel | Seeded mechanisms advancing an integer clock, writing events and snapshots | a poor harvest, a famine, a census | yes |
+| Projections | Pure reads over the state and journal | truth/belief/record queries, `Explain` | no |
+
+The journal is the truth layer. A settlement's record is the set of events
+that were recorded when they happened (`Event.Recorded`). A belief is what a
+settlement holds, kept separately from truth and allowed to be stale or wrong.
+No query changes state: only `Advance`, `Override`, `Materialize`, `Branch`,
+`AddEntity`, and `AddRelation` do, and each journals what it did.
+
+## Model
+
+| Type | Meaning |
+|---|---|
+| `Substrate` | The static coarse cell grid read from one yaee world. Holds `Cells`, the attributes it used, and a `Hash`. |
+| `Cell` | One coarse cell: centre, area, land fraction, means, coast distance, suitability, habitable area, capacity. |
+| `Settlement` | One inhabited place: population, food stock, capacity, literacy, beliefs, event references. |
+| `Entity` | A thing with stable identity: settlement, person, people, polity, institution, or another kind. Not tied to territory. |
+| `Relation` | A typed, time-scoped edge between entities (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or another kind), with strength 0 to 1. |
+| `MechanismInfo` | The name, phase, stream, and description of one registered mechanism. |
+| `Event` | One immutable journal entry: id, branch, sequence, time, type, subjects, before/after fields, cause, contributors, reason, importance, recorded flag, evidence, detail. |
+| `Snapshot` | The authoritative settlement state at one time, plus total population. |
+| `Patch` | Materialized fine detail for one settlement: households with members and workers. |
+| `Engine` | One branch of one running simulation. |
+| `Fact` | One answer to a `FactQuery`, or a gap. |
+| `CausalChain` | An event with its cause chain and its consequences. |
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `doc.go` | Package documentation and a runnable shape of the API |
+| `config.go` | `Config`, `DefaultConfig`, `Validate`, `ErrInvalidConfig` |
+| `time.go` | `Time` in days and the day/year constants |
+| `event.go` | `Event`, `EventType`, `EventID`, `Evidence`, `Field`, `ErrEventNotFound` |
+| `substrate.go` | `Substrate`, `Cell`, `NewSubstrate` and the yaee world reader |
+| `mechanisms.go` | `Phase`, `MechanismInfo`, the mechanism registry, `Mechanisms()`, and the built-in mechanisms |
+| `entity.go` | `Entity`, `Relation`, entity/relation queries, `AddEntity`, `AddRelation` |
+| `engine.go` | `Engine`, `New`, `Settlement`, `Snapshot`, `Advance`, step, subsistence, update helpers |
+| `commands.go` | `Materialize`, `Override`, `Branch` |
+| `query.go` | `Query`, `QueryEvents`, `Explain` and their types |
+| `artifact.go` | `Write`, `Read`, `Marshal`, artifact magic, format and module version |
+| `internal/cerrs` | Constant sentinel errors |
+| `cmd/simulation` | The development command |
+| `docs/mechanism-contract.md` | Mechanism registration, phases, streams, and step order |
+| `docs/level-contract.md` | How coarse and fine levels refine each other |
+| `docs/event-schema.md` | Event schema, event types, recording and belief rules |
+| `docs/query-contract.md` | Views, queries, facts, gaps, causal chains |
+| `docs/artifact.md` | Simulation artifact byte layout and validation |
+
+## Public API
+
+The root package `simulation` is the public surface.
+
+Configuration:
+
+```go
+cfg := simulation.DefaultConfig() // Earth-like, 5 degree cells, 365 day steps
+cfg.Seed = 42
+err := cfg.Validate()
+```
+
+Creating and advancing a simulation:
+
+```go
+eng, err := simulation.New(world, cfg) // founds settlements, writes time-0 snapshot
+err = eng.Advance(ctx, 100)            // 100 steps of cfg.StepDays
+```
+
+Querying (read-only):
+
+```go
+res, err := eng.Query(simulation.FactQuery{
+    Property: simulation.PropertyPopulation,
+    View:     simulation.Truth,
+})
+evs := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventFamine})
+chain, err := eng.Explain(simulation.EventID("evt-000012"))
+```
+
+Changing state (journaled):
+
+```go
+patch, err := eng.Materialize("settlement-0001")
+ev, err := eng.Override(simulation.Override{
+    Kind: simulation.OverridePopulation, Settlement: "settlement-0001", Population: 5000,
+})
+branch, err := eng.Branch("what-if")
+
+polity, err := eng.AddEntity(simulation.EntityPolity, "Kingdom")
+rel, err := eng.AddRelation(simulation.RelationControls, polity.ID, "settlement-0001", 1)
+```
+
+Mechanisms and the entity store (read-only):
+
+```go
+mechs := simulation.Mechanisms()
+entities := eng.Entities()
+authorities := eng.RelationsTo("settlement-0001")
+```
+
+Saving and loading:
+
+```go
+err = eng.Write(file)
+loaded, err := simulation.Read(file)
+```
+
+For full detail on every function and error, read the doc comments and the
+contracts under `docs/`.
+
+## Use
+
+```sh
+cd simulation
+
+# Run over a yaee datafile and write an artifact.
+go run ./cmd/simulation run -in ../tmp/erosion-in.yaee -out ../tmp/sim.json \
+  -seed 7 -years 20 -cell-degrees 30
+
+# Query truth, record, or belief.
+go run ./cmd/simulation query -in ../tmp/sim.json -view truth -property population
+
+# List events, print a readable timeline, or explain one.
+go run ./cmd/simulation events -in ../tmp/sim.json -type famine -min-importance 0.8
+go run ./cmd/simulation log -in ../tmp/sim.json -settlement settlement-0001
+go run ./cmd/simulation log -in ../tmp/sim.json -view record > ../tmp/sim.log
+go run ./cmd/simulation explain -in ../tmp/sim.json -event evt-000019
+
+# Inspect mechanisms and entities.
+go run ./cmd/simulation mechanisms
+go run ./cmd/simulation entities -in ../tmp/sim.json -kind settlement
+
+# Materialize a settlement, override it, or fork the history.
+go run ./cmd/simulation materialize -in ../tmp/sim.json -out ../tmp/sim-mat.json \
+  -settlement settlement-0001
+go run ./cmd/simulation override -in ../tmp/sim-mat.json -out ../tmp/sim-ovr.json \
+  -settlement settlement-0001 -population 5000
+go run ./cmd/simulation branch -in ../tmp/sim-ovr.json -out ../tmp/sim-br.json -name what-if
+```
+
+### Commands and flags
+
+`run` reads a yaee datafile, builds a default `Config` with these flags, and
+writes an artifact. Every other `Config` field keeps its `DefaultConfig` value.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `-in` | string | required | input yaee datafile |
+| `-out` | string | required | output simulation artifact |
+| `-seed` | uint64 | 1 | master seed |
+| `-years` | int | 100 | number of steps (years with the default `StepDays` of 365) |
+| `-cell-degrees` | float64 | 5 | side of one coarse substrate cell, degrees |
+| `-max-settlements` | int | 0 | cap on initial settlements; 0 means no cap |
+| `-literacy-rate` | float64 | 0.5 | share of literate settlements |
+
+`query`
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `-in` | string | required | simulation artifact |
+| `-view` | string | `truth` | `truth`, `record`, or `belief` |
+| `-property` | string | `population` | `population` or `famine_cause` |
+| `-settlement` | string | all | settlement id |
+| `-as-of-days` | int64 | 0 | latest state at or before this day; 0 means current time |
+
+`events`
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `-in` | string | required | simulation artifact |
+| `-settlement` | string | all | settlement id |
+| `-type` | string | all | event type |
+| `-min-importance` | float64 | 0 | least importance |
+| `-recorded-only` | bool | false | keep only recorded events |
+| `-from-days` | int64 | 0 | first day, inclusive |
+| `-to-days` | int64 | 0 | last day, inclusive; 0 means current time |
+
+`log` prints the journal as a plain-text timeline, one line per event, for
+people rather than programs.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `-in` | string | required | simulation artifact |
+| `-settlement` | string | all | settlement id |
+| `-view` | string | `truth` | `truth` prints every event; `record` prints recorded events only |
+| `-type` | string | all | event type |
+| `-min-importance` | float64 | 0 | least importance |
+| `-from-days` | int64 | 0 | first day, inclusive |
+| `-to-days` | int64 | 0 | last day, inclusive; 0 means current time |
+
+Each line has the form `day <n> (<y>y) <event id> <type> <subjects>:
+<before/after fields>, cause=<id>, name="...", importance=<v>
+recorded=true`. Fields that were only set after the event print as `name=value`;
+fields changed by it print `name before -> after`.
+
+`mechanisms` takes no flags and prints the registered mechanisms in run order
+as JSON.
+
+`entities` lists entities and relations from an artifact.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `-in` | string | required | simulation artifact |
+| `-kind` | string | all | entity kind |
+| `-relation` | string | all | relation kind |
+| `-entity` | string | all | only this entity and its relations |
+
+`explain`: `-in` (required), `-event` (required).
+`materialize`: `-in`, `-out`, `-settlement` (all required).
+`override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
+default 0).
+`branch`: `-in`, `-out`, `-name` (all required).
+`version` prints `0.2.0-alpha`.
+`help` prints command help.
+
+Every command prints JSON on standard output (except `log`, which prints text)
+and errors on standard error.
+Exit status is 0 on success, 1 on failure, and 2 on a usage error.
+`simulation <command> -help` prints that command's flags.
+
+## Determinism
+
+Every random draw comes from a stream derived from `Config.Seed`, a stream
+number, an entity index, and a step; nothing reads the clock or global random
+state. Mechanisms run in phase order, settlements run in founding order,
+events are numbered in order, and JSON map keys are written in sorted order.
+The same world, config, and command sequence give the same artifact bytes on
+the same CPU architecture; ARM and AMD may differ in floating-point rounding,
+as everywhere in this repository.
+
+The artifact records `simulation_version`, `format_version`, the mechanism
+schedule, the full `Config`, the embedded `Substrate` with its `Hash`, the
+`Branch` name, the `time_days`, the event sequence, every `Entity` and
+`Relation`, every `Event`, every `Settlement`, every `Snapshot`, and every
+`Patch`. `Read` validates all of them. The exact layout is in
+`docs/artifact.md`.
+
+## Development
+
+From `simulation/`:
+
+```sh
+go vet ./...
+go test ./...
+```
+
+The tests use a tiny generated yaee world (4 plates, 2000 km sample spacing,
+no tectonic motion) and a famine-prone config so that a full run takes
+milliseconds. They cover config validation, substrate coverage and attributes,
+mechanism order and no-op invariance, entity/relation store invariants,
+determinism, invariants, causal chains, query views and gaps, artifact round
+trips and errors, branch isolation, override journaling, and materialization
+conservation and surprise budgets.

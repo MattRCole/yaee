@@ -1,0 +1,507 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Command simulation is the development command of the simulation module: it
+// runs a simulation over a yaee datafile, writes an artifact, and queries or
+// changes that artifact. Run "simulation help" for its commands, flags, and
+// exit statuses.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/simulation"
+)
+
+const (
+	exitOK     = 0
+	exitFailed = 1
+	exitUsage  = 2
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	os.Exit(run(ctx, os.Args[1:]))
+}
+
+const mainHelp = `simulation runs the history and society layer over a yaee world.
+
+Usage:
+  simulation <command> [flags]
+
+Commands:
+  run         Read a yaee datafile, run the simulation, and write an artifact.
+  query       Answer a fact query from an artifact as JSON.
+  events      List journal events from an artifact as JSON.
+  log         Print journal events from an artifact as a plain-text timeline.
+  explain     Show an event's cause chain and consequences as JSON.
+  mechanisms  List the registered mechanisms in run order as JSON.
+  entities    List an artifact's entities and relations as JSON.
+  materialize Materialize a settlement's fine detail in an artifact.
+  override    Apply a GM override to an artifact.
+  branch      Fork an artifact onto a new branch.
+  version     Print the simulation module version.
+  help        Print this text. "simulation <command> -help" prints a command's flags.
+
+Commands never prompt and never read standard input. Errors go to standard
+error.
+
+Exit status:
+  0  Success.
+  1  The command failed: a file, world, flag value, or artifact error.
+  2  Usage error: an unknown command, a missing required flag, or an
+     unexpected argument.
+`
+
+// usageError is a mistake in how a command was invoked. It exits with status
+// 2; every other error exits with status 1.
+type usageError struct{ msg string }
+
+func (e usageError) Error() string { return e.msg }
+
+// errHelp means the command's -help flag was given.
+var errHelp = errors.New("help requested")
+
+func run(ctx context.Context, args []string) int {
+	if len(args) == 0 {
+		fmt.Fprint(os.Stderr, "simulation: no command given\n\n", mainHelp)
+		return exitUsage
+	}
+	var err error
+	switch args[0] {
+	case "run":
+		err = runCommand(ctx, args[1:])
+	case "query":
+		err = queryCommand(args[1:])
+	case "events":
+		err = eventsCommand(args[1:])
+	case "log":
+		err = logCommand(args[1:])
+	case "explain":
+		err = explainCommand(args[1:])
+	case "mechanisms":
+		err = mechanismsCommand(args[1:])
+	case "entities":
+		err = entitiesCommand(args[1:])
+	case "materialize":
+		err = materializeCommand(args[1:])
+	case "override":
+		err = overrideCommand(args[1:])
+	case "branch":
+		err = branchCommand(args[1:])
+	case "version":
+		fmt.Println(simulation.Version)
+	case "help", "-h", "--help":
+		fmt.Print(mainHelp)
+	default:
+		fmt.Fprintf(os.Stderr, "simulation: unknown command %q\n\n", args[0])
+		fmt.Fprint(os.Stderr, mainHelp)
+		return exitUsage
+	}
+	if err != nil {
+		if errors.Is(err, errHelp) {
+			return exitOK
+		}
+		fmt.Fprintln(os.Stderr, "simulation:", err)
+		var ue usageError
+		if errors.As(err, &ue) {
+			return exitUsage
+		}
+		return exitFailed
+	}
+	return exitOK
+}
+
+// fail prints err and exits with status 1. It is used by helpers that cannot
+// return an error.
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "simulation:", err)
+	os.Exit(exitFailed)
+}
+
+// parseFlags parses args, turning flag errors into usage errors.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return errHelp
+		}
+		return usageError{msg: err.Error()}
+	}
+	if fs.NArg() != 0 {
+		return usageError{msg: fmt.Sprintf("unexpected arguments: %v", fs.Args())}
+	}
+	return nil
+}
+
+// writeJSON prints v as indented JSON on standard output.
+func writeJSON(v any) {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		fail(err)
+	}
+	data = append(data, '\n')
+	_, _ = os.Stdout.Write(data)
+}
+
+func loadWorld(path string) *yaee.World {
+	f, err := os.Open(path)
+	if err != nil {
+		fail(err)
+	}
+	defer f.Close()
+	w, err := yaee.Read(f)
+	if err != nil {
+		fail(err)
+	}
+	return w
+}
+
+func loadEngine(path string) *simulation.Engine {
+	f, err := os.Open(path)
+	if err != nil {
+		fail(err)
+	}
+	defer f.Close()
+	eng, err := simulation.Read(f)
+	if err != nil {
+		fail(err)
+	}
+	return eng
+}
+
+func saveEngine(eng *simulation.Engine, path string) {
+	f, err := os.Create(path)
+	if err != nil {
+		fail(err)
+	}
+	if err := eng.Write(f); err != nil {
+		f.Close()
+		fail(err)
+	}
+	if err := f.Close(); err != nil {
+		fail(err)
+	}
+}
+
+func runCommand(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	in := fs.String("in", "", "input yaee datafile (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	seed := fs.Uint64("seed", 1, "master seed")
+	years := fs.Int("years", 100, "number of simulated years (steps)")
+	cellDegrees := fs.Float64("cell-degrees", 5, "side of one coarse substrate cell, degrees")
+	maxSettlements := fs.Int("max-settlements", 0, "cap on initial settlements; 0 means no cap")
+	literacy := fs.Float64("literacy-rate", 0.5, "share of literate settlements")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" {
+		return usageError{msg: "run needs -in and -out"}
+	}
+	if *years < 0 {
+		return fmt.Errorf("-years must not be negative")
+	}
+	w := loadWorld(*in)
+	cfg := simulation.DefaultConfig()
+	cfg.Seed = *seed
+	cfg.CellDegrees = *cellDegrees
+	cfg.MaxSettlements = *maxSettlements
+	cfg.LiteracyRate = *literacy
+	eng, err := simulation.New(w, cfg)
+	if err != nil {
+		return err
+	}
+	if err := eng.Advance(ctx, *years); err != nil {
+		return err
+	}
+	saveEngine(eng, *out)
+	writeJSON(map[string]any{
+		"branch":           eng.BranchName(),
+		"time_days":        eng.Now(),
+		"settlements":      len(eng.Settlements()),
+		"events":           len(eng.Events()),
+		"substrate_hash":   eng.Substrate().Hash,
+		"substrate_cells":  len(eng.Substrate().Cells),
+		"substrate_height": eng.Substrate().HeightAttribute,
+	})
+	return nil
+}
+
+func queryCommand(args []string) error {
+	fs := flag.NewFlagSet("query", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	view := fs.String("view", "truth", "truth, record, or belief")
+	property := fs.String("property", "population", "population or famine_cause")
+	subject := fs.String("settlement", "", "settlement id; empty means every settlement")
+	asOf := fs.Int64("as-of-days", 0, "latest state at or before this day; 0 means current time")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "query needs -in"}
+	}
+	eng := loadEngine(*in)
+	res, err := eng.Query(simulation.FactQuery{
+		Subject:  *subject,
+		Property: *property,
+		View:     simulation.View(*view),
+		AsOf:     simulation.Time(*asOf),
+	})
+	if err != nil {
+		return err
+	}
+	writeJSON(res)
+	return nil
+}
+
+func eventsCommand(args []string) error {
+	fs := flag.NewFlagSet("events", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	subject := fs.String("settlement", "", "settlement id")
+	typ := fs.String("type", "", "event type")
+	minImportance := fs.Float64("min-importance", 0, "least importance")
+	recordedOnly := fs.Bool("recorded-only", false, "keep only recorded events")
+	from := fs.Int64("from-days", 0, "first day, inclusive")
+	to := fs.Int64("to-days", 0, "last day, inclusive; 0 means current time")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "events needs -in"}
+	}
+	eng := loadEngine(*in)
+	evs := eng.QueryEvents(simulation.EventQuery{
+		Subject:       *subject,
+		Type:          simulation.EventType(*typ),
+		MinImportance: *minImportance,
+		RecordedOnly:  *recordedOnly,
+		From:          simulation.Time(*from),
+		To:            simulation.Time(*to),
+	})
+	writeJSON(evs)
+	return nil
+}
+
+func logCommand(args []string) error {
+	fs := flag.NewFlagSet("log", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	subject := fs.String("settlement", "", "settlement id")
+	view := fs.String("view", "truth", "truth (every event) or record (recorded events only)")
+	typ := fs.String("type", "", "event type")
+	minImportance := fs.Float64("min-importance", 0, "least importance")
+	from := fs.Int64("from-days", 0, "first day, inclusive")
+	to := fs.Int64("to-days", 0, "last day, inclusive; 0 means current time")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "log needs -in"}
+	}
+	if *view != "truth" && *view != "record" {
+		return usageError{msg: "-view must be truth or record"}
+	}
+	eng := loadEngine(*in)
+	evs := eng.QueryEvents(simulation.EventQuery{
+		Subject:       *subject,
+		Type:          simulation.EventType(*typ),
+		MinImportance: *minImportance,
+		RecordedOnly:  *view == "record",
+		From:          simulation.Time(*from),
+		To:            simulation.Time(*to),
+	})
+	for _, ev := range evs {
+		fmt.Println(formatEventLine(ev))
+	}
+	return nil
+}
+
+// formatEventLine renders one event as a single plain-text line.
+func formatEventLine(ev simulation.Event) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "day %d (%.1fy) %s %s", ev.Time, float64(ev.Time)/float64(simulation.DaysPerYear), ev.ID, ev.Type)
+	if len(ev.Subjects) > 0 {
+		fmt.Fprintf(&b, " %s", strings.Join(ev.Subjects, ","))
+	}
+	b.WriteString(":")
+
+	parts := make([]string, 0, len(ev.Before)+len(ev.After)+3)
+	after := make(map[string]float64, len(ev.After))
+	for _, f := range ev.After {
+		after[f.Name] = f.Value
+	}
+	seen := make(map[string]bool, len(ev.Before))
+	for _, f := range ev.Before {
+		seen[f.Name] = true
+		if v, ok := after[f.Name]; ok {
+			parts = append(parts, fmt.Sprintf("%s %.2f -> %.2f", f.Name, f.Value, v))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s %.2f -> (removed)", f.Name, f.Value))
+		}
+	}
+	for _, f := range ev.After {
+		if seen[f.Name] {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s=%.2f", f.Name, f.Value))
+	}
+	if ev.Cause != "" {
+		parts = append(parts, "cause="+string(ev.Cause))
+	}
+	if ev.Detail["name"] != "" {
+		parts = append(parts, fmt.Sprintf("name=%q", ev.Detail["name"]))
+	}
+	parts = append(parts, fmt.Sprintf("importance=%.2f", ev.Importance))
+	if ev.Recorded {
+		parts = append(parts, "recorded=true")
+	}
+	fmt.Fprintf(&b, " %s", strings.Join(parts, ", "))
+	return b.String()
+}
+
+func mechanismsCommand(args []string) error {
+	fs := flag.NewFlagSet("mechanisms", flag.ContinueOnError)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	writeJSON(simulation.Mechanisms())
+	return nil
+}
+
+func entitiesCommand(args []string) error {
+	fs := flag.NewFlagSet("entities", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	kind := fs.String("kind", "", "only entities of this kind")
+	relation := fs.String("relation", "", "only relations of this kind")
+	entityID := fs.String("entity", "", "only this entity and its relations")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "entities needs -in"}
+	}
+	eng := loadEngine(*in)
+	entities := []simulation.Entity{}
+	for _, en := range eng.Entities() {
+		if *kind != "" && en.Kind != *kind {
+			continue
+		}
+		if *entityID != "" && en.ID != *entityID {
+			continue
+		}
+		entities = append(entities, en)
+	}
+	relations := []simulation.Relation{}
+	for _, r := range eng.Relations() {
+		if *relation != "" && r.Kind != *relation {
+			continue
+		}
+		if *entityID != "" && r.From != *entityID && r.To != *entityID {
+			continue
+		}
+		relations = append(relations, r)
+	}
+	writeJSON(struct {
+		Entities  []simulation.Entity   `json:"entities"`
+		Relations []simulation.Relation `json:"relations"`
+	}{entities, relations})
+	return nil
+}
+
+func explainCommand(args []string) error {
+	fs := flag.NewFlagSet("explain", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	event := fs.String("event", "", "event id (required)")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *event == "" {
+		return usageError{msg: "explain needs -in and -event"}
+	}
+	eng := loadEngine(*in)
+	chain, err := eng.Explain(simulation.EventID(*event))
+	if err != nil {
+		return err
+	}
+	writeJSON(chain)
+	return nil
+}
+
+func materializeCommand(args []string) error {
+	fs := flag.NewFlagSet("materialize", flag.ContinueOnError)
+	in := fs.String("in", "", "input simulation artifact (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	settlement := fs.String("settlement", "", "settlement id (required)")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" || *settlement == "" {
+		return usageError{msg: "materialize needs -in, -out, and -settlement"}
+	}
+	eng := loadEngine(*in)
+	patch, err := eng.Materialize(*settlement)
+	if err != nil {
+		return err
+	}
+	saveEngine(eng, *out)
+	writeJSON(patch)
+	return nil
+}
+
+func overrideCommand(args []string) error {
+	fs := flag.NewFlagSet("override", flag.ContinueOnError)
+	in := fs.String("in", "", "input simulation artifact (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	settlement := fs.String("settlement", "", "settlement id (required)")
+	population := fs.Float64("population", 0, "new population")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" || *settlement == "" {
+		return usageError{msg: "override needs -in, -out, and -settlement"}
+	}
+	eng := loadEngine(*in)
+	ev, err := eng.Override(simulation.Override{
+		Kind:       simulation.OverridePopulation,
+		Settlement: *settlement,
+		Population: *population,
+	})
+	if err != nil {
+		return err
+	}
+	saveEngine(eng, *out)
+	writeJSON(ev)
+	return nil
+}
+
+func branchCommand(args []string) error {
+	fs := flag.NewFlagSet("branch", flag.ContinueOnError)
+	in := fs.String("in", "", "input simulation artifact (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	name := fs.String("name", "", "new branch name (required)")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" || *name == "" {
+		return usageError{msg: "branch needs -in, -out, and -name"}
+	}
+	eng := loadEngine(*in)
+	branch, err := eng.Branch(*name)
+	if err != nil {
+		return err
+	}
+	saveEngine(branch, *out)
+	writeJSON(map[string]any{
+		"branch":    branch.BranchName(),
+		"time_days": branch.Now(),
+		"events":    len(branch.Events()),
+	})
+	return nil
+}

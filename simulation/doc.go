@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package simulation runs the history and society layer over a yaee world.
+//
+// A simulation reads a static substrate from a yaee world, founds settlements,
+// advances them with seeded deterministic mechanisms, and journals what
+// happened. The journal is the truth layer. Records and beliefs are pure
+// projections of it, and queries never change state.
+//
+// This first slice is subsistence: settlements on habitable substrate cells
+// grow toward their carrying capacity, a seeded annual harvest can fail, a
+// failed harvest can cause a famine, and a famine can abandon a settlement.
+// Literate settlements keep a census and a chronicle; non-literate ones hold
+// mythic beliefs instead. A GM can override state and fork the history with
+// Branch, and can Materialize a settlement into households to exercise the
+// refinement contract.
+//
+// Mechanisms are registered in the package and run in phase order each step
+// (Mechanisms reports them); see docs/mechanism-contract.md. Entities and
+// typed, time-scoped relations (AddEntity, AddRelation, Entities, Relations)
+// are independent of territory, so a people or polity may have no territory
+// and a place may have overlapping authorities.
+//
+// Start from DefaultConfig and a world produced by yaee:
+//
+//	cfg := simulation.DefaultConfig()
+//	cfg.Seed = 42
+//	eng, err := simulation.New(world, cfg)
+//	err = eng.Advance(ctx, 100)
+//	res, err := eng.Query(simulation.FactQuery{
+//		View: simulation.Truth, Property: simulation.PropertyPopulation,
+//	})
+//
+// The architecture, contracts, and data formats are documented in README.md
+// and docs/.
+package simulation

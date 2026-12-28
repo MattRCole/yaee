@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package simulation
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestDefaultConfigValid(t *testing.T) {
+	cfg := DefaultConfig()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("DefaultConfig is invalid: %v", err)
+	}
+}
+
+func TestValidateRejectsEachField(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*Config)
+	}{
+		{"StepDays zero", func(c *Config) { c.StepDays = 0 }},
+		{"StepDays too large", func(c *Config) { c.StepDays = 40000 }},
+		{"CellDegrees zero", func(c *Config) { c.CellDegrees = 0 }},
+		{"CellDegrees too large", func(c *Config) { c.CellDegrees = 91 }},
+		{"CarryingCapacityPerKm2 zero", func(c *Config) { c.CarryingCapacityPerKm2 = 0 }},
+		{"MinimumCapacity negative", func(c *Config) { c.MinimumCapacity = -1 }},
+		{"GrowthRatePerYear negative", func(c *Config) { c.GrowthRatePerYear = -0.1 }},
+		{"ConsumptionPerCapita zero", func(c *Config) { c.ConsumptionPerCapita = 0 }},
+		{"YieldPerCapita negative", func(c *Config) { c.YieldPerCapita = -1 }},
+		{"HarvestMean zero", func(c *Config) { c.HarvestMean = 0 }},
+		{"HarvestStdDev negative", func(c *Config) { c.HarvestStdDev = -1 }},
+		{"PoorHarvestThreshold negative", func(c *Config) { c.PoorHarvestThreshold = -0.1 }},
+		{"PoorHarvestThreshold above one", func(c *Config) { c.PoorHarvestThreshold = 1.1 }},
+		{"StorageYears zero", func(c *Config) { c.StorageYears = 0 }},
+		{"LiteracyRate negative", func(c *Config) { c.LiteracyRate = -0.1 }},
+		{"LiteracyRate above one", func(c *Config) { c.LiteracyRate = 1.1 }},
+		{"CensusYears zero", func(c *Config) { c.CensusYears = 0 }},
+		{"MaxSettlements negative", func(c *Config) { c.MaxSettlements = -1 }},
+		{"SurpriseBudget negative", func(c *Config) { c.SurpriseBudget = -0.1 }},
+		{"SurpriseBudget above one", func(c *Config) { c.SurpriseBudget = 1.1 }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			tc.change(&cfg)
+			err := cfg.Validate()
+			if err == nil {
+				t.Fatal("Validate accepted an invalid config")
+			}
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("error %v does not wrap ErrInvalidConfig", err)
+			}
+		})
+	}
+}

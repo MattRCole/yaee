@@ -2,13 +2,13 @@
 
 Written for coding agents.
 It maps how a world travels from the tectonic simulation to the viewer and
-out to the planned simulation: which tool makes what, from which input, at
+out to the simulation: which tool makes what, from which input, at
 which resolution, and where the files land.
 It is a map, not a manual: for a stage's algorithm read its code and plan; for
 a file format read its specification.
 
-Scope is `yaee`, `feature-engine`, `erosion`, `weather`, and `planet-viewer` in this
-repository, plus the planned `simulation` module.
+Scope is `yaee`, `feature-engine`, `erosion`, `weather`, `simulation`, and
+`planet-viewer` in this repository.
 The built GCM adapter is `weather/` driving PlaSiC; ExoPlaSim is an optional external climate provider.
 The project vision is in [docs/vision.md](vision.md).
 
@@ -24,11 +24,12 @@ In this repository:
 | Climate means (GCM) | `weather surface`, `weather run`, `weather attach` (`weather/cmd/weather`) | an eroded or pre-erosion yaee datafile | PlaSiC monthly/annual fields plus compatibility `temperature_c`, `precipitation`, `precipitation_mm_per_year`, and `runoff` attributes | the base world's sample spacing; PlaSiC grid T21/T42/T85/T170 |
 | Climate means (fallback) | `erode -climate` (`erosion/cmd/erode`) | a yaee datafile | `temperature_c`, `precipitation`, `rain_shadow`, and `runoff` attributes | the base world's sample spacing |
 | Erosion and hydrology | `erode` (`erosion/cmd/erode`) | a yaee datafile, optionally a baked height attribute and climate fields | the same world with `eroded_elevation`, `drainage_area`, `receiver`, per-process fields, and optional `soil_depth`, `sediment_depth`, `erosion_power` | the base world's sample spacing |
+| Simulation and history | `simulation run` (`simulation/cmd/simulation`) | a yaee datafile, optionally with erosion, weather, and feature attributes | a simulation artifact (`SIMU` JSON), such as `tmp/sim.json` | coarse substrate cells of `CellDegrees` (default 5°); coarse settlements everywhere, households materialized on demand |
 | Display and query | `server` (`planet-viewer/server`) | a feature artifact or a plain yaee datafile | `PTIL` tiles, `/meta`, `/facts`, `/stack`, and the web front end | tile ground spacing from level and `n`: about 313 km at level 0 with `n=64`, down to about 0.15 km at level 9 with `n=256` |
 
 The commands run from different directories because they are different Go
-modules: the root module, `erosion`, `weather`, `feature-engine`, and `planet-viewer/server`.
-`simulation/` is planned as another module in this repository.
+modules: the root module, `erosion`, `weather`, `feature-engine`, `simulation`,
+and `planet-viewer/server`.
 
 The erosion module is a YAEE-side stream-power model.
 A climate field (precipitation, temperature, runoff) is an input to erosion, not

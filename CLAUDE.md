@@ -62,7 +62,7 @@ This repository implements the pipeline:
 - [`weather/`](weather/README.md): drives PlaSiC over a yaee world and attaches monthly/annual climate attributes.
   The target flow is a quick/slab PlaSiC run to get a GCM artifact, eroding with that output, then a 3D-ocean PlaSiC run warm-started from the previous run's final year; that flow is still being completed.
 - [`planet-viewer/`](planet-viewer/README.md): displays a packed artifact as tiles and facts.
-- `simulation/` (planned): populations, resources, institutions, events, records, beliefs, and narrative facts.
+- [`simulation/`](simulation/README.md): populations, resources, institutions, events, records, beliefs, and narrative facts. Slice 1 (subsistence) is built; its contracts are `simulation/PLAN.md` and `simulation/docs/`.
 
 Biomes are in scope for the project and are not a client responsibility; they are likely a derived environment stage, implemented as a package inside `simulation` or as a separate module if they grow their own artifact or CLI.
 `docs/research/papers/papers.md` lists the erosion papers (Cordonnier et al. 2016; Tzathas et al. 2024) as references.
@@ -153,7 +153,7 @@ The command is used by agents too: it never prompts, it reports errors on standa
 | `erosion/` | A separate Go module: routes water over a yaee world, erodes its land with the stream-power law, and writes the result back as a datafile with added attributes. Its `README.md` and `PLAN.md` are its documentation |
 | `weather/` | A separate Go module: drives PlaSiC over a yaee world and attaches climate attributes. Its `README.md` is its documentation |
 | `planet-viewer/` | A viewer for a packed artifact: a Go tile server and a WebGL2 front end. `PROTOCOL.md` is the contract between them; the tile format is specified there, and `PLAN.md` states what it is meant to show |
-| `simulation/` | Planned module for the history and society layer described in `docs/vision.md` |
+| `simulation/` | Separate Go module: the history and society layer described in `docs/vision.md`. Its `README.md`, `PLAN.md`, and `docs/` are its documentation |
 | `tmp/` | All scratch output: binaries, generated worlds, images. Git-ignored, and excluded from `./...` by the `ignore` directive in `go.mod` |
 
 ## Conventions

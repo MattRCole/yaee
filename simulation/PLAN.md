@@ -1,0 +1,295 @@
+# simulation plan
+
+The plan for the `simulation` module: the history and society layer of the
+yaee world pipeline. It turns a static yaee world (with optional feature,
+erosion, and climate attributes) into a running, queryable history with
+journaled mechanisms, GM overrides, branching, and fine detail materialized on
+demand. It follows [docs/vision.md](../docs/vision.md) and
+[docs/project-direction.md](../docs/project-direction.md); the research notes
+under [docs/research/simulation/](../docs/research/simulation/) are the method
+background, not a specification.
+
+## Status
+
+Version `0.2.0-alpha`. These milestones are done:
+
+1. The kernel and the subsistence vertical slice (0.1.0-alpha).
+2. The mechanism registry and scheduler; the plural entity and relation store
+   (0.2.0-alpha).
+
+`go test ./...` in `simulation/` passes and covers config validation,
+substrate construction, mechanism order and no-op invariance, entity and
+relation invariants, deterministic runs, journal invariants, causal chains, the
+three query views, artifact round trips and errors, branch isolation,
+overrides, and materialization conservation and the surprise budget.
+
+The old 0.1.0-alpha output ordering changed: events now run in mechanism phase
+order (all settlements' subsistence events, then all censuses, then all
+abandonments) instead of being interleaved per settlement. Settlement state and
+snapshots for a given world, config, and seed are unchanged; event IDs and
+order differ. The version and artifact format version were bumped for this
+change.
+
+Next work is the vertical slices below, starting with freshwater and land-use in
+the substrate, then flora, fauna, and carrying capacity. The mechanism registry
+and entity store are now in place for every later social mechanism to plug into.
+
+## Representing a simulation: records and projections
+
+feature-engine's insight is that a world can be represented as pure functions
+of a query point; detail is recomputed analytically and levels nest as
+coarse + residual bands. A simulation cannot do that, because history is
+path-dependent and decisions are irreversible. The simulation keeps the same
+*interface spirit* - answer any question at the level of detail asked for - by
+splitting the world into three layers with different natures:
+
+| Aspect | feature-engine | simulation |
+|---|---|---|
+| Source of truth | parameters + pure functions | append-only journal of events plus snapshots |
+| Spatial detail | evaluate the same function at finer `SpacingKm` | materialize finer levels around agents/events; persist them |
+| Refining a coarse answer | add residual bands; coarse answer is a prefix of the fine one | forward continuation from a checkpoint; coarse state is a *constraint* (record, estimate, event), not a prediction |
+| Asking a new detail | pure query, nothing stored | read-only projections always; new materialized state only through commands, all journaled |
+| Information vs shape | one stack, two channels (topology and oracle) | one journal, projections for truth, record, and belief |
+| Extending the model | register a feature layer | register a mechanism in a phase, and add entities and relations |
+| Determinism | same artifact + query = same answer | same world + config + input sequence = same artifact bytes on one architecture |
+| Storage | small artifact, recompute detail | journal and snapshots; fine state only where materialized |
+
+"Arbitrary detail" in the simulation therefore has two concrete meanings:
+
+1. **Spatial and social detail** is materialized lazily where needed (settlements
+   into households/agents, regions into local areas, events into scenes), with
+   the coarse aggregate kept consistent through conservation and a surprise
+   budget.
+2. **Explanatory detail** is always available through projections: any fact
+   decomposes into the events that produced it (`Explain` walks causes and
+   consequences), into the views that hold it (truth, record, belief), and into
+   explicit gaps when the model has no finer information. A query never invents
+   a cause or a number it does not have.
+
+Milestone 2 added the two structural pieces this needs: mechanisms that run in
+declared phases with declared RNG streams, and entities with typed, time-scoped
+relations so membership, authority, and territorial control are not fields on a
+settlement and need not be territorial.
+
+## Architecture
+
+### Layering
+
+```
+yaee datafile (+ optional fengine/erosion/weather attributes)
+        |
+        v
+  Substrate  (static, pure, coarse cells)
+        |
+        v
+  Engine  (one branch)
+    - clock: Time in days
+    - mechanisms: []mechanism  (phase-ordered schedule)
+    - journal: []Event  (truth layer, append-only)
+    - settlements: coarse state
+    - entities / relations  (plural social entities)
+    - snapshots: []Snapshot  (state at each step)
+    - patches: map[settlement]Patch  (materialized fine detail)
+        |
+        +--> Query / QueryEvents / Explain  (pure projections)
+        +--> Advance / Override / Materialize / Branch / AddEntity / AddRelation  (journaled commands)
+        +--> Write / Read  (SIMU artifact)
+```
+
+### Concrete components
+
+- **Clock**: `Time` is int64 days; a step is `Config.StepDays` (default 365).
+  Events and snapshots are timestamped in days.
+- **Substrate**: builds a lat/lon cell grid from a `yaee.World` with
+  `yaee.NewLocator`. Each cell reads 3x3 nearest samples for elevation and,
+  when present, `temperature_c` and `precipitation`. When absent, it uses the
+  documented fallbacks `30 - 55 sin²(lat) - 6.5 max(elev,0)` and
+  `0.5 + 0.5 cos(2 lat)`. Suitability is a heuristic product of temperature,
+  water, coast proximity, and elevation; capacity is
+  `CarryingCapacityPerKm2 * AreaKm2 * LandFraction * Suitability`. The
+  substrate records a SHA-256 `Hash` of its cells and radius.
+- **Mechanisms** (`mechanisms.go`): a mechanism has a unique name, a `Phase`
+  (lower runs first), an optional RNG stream number, and a step function.
+  `orderedMechanisms` sorts stably by phase; `Engine` snapshots the ordered
+  list. Built in: `subsistence` (phase 10, stream 2), `census` (phase 20),
+  and `settlement-fate` (phase 30). The contract is
+  `docs/mechanism-contract.md`.
+- **Founding**: candidates are cells with capacity at least
+  `MinimumCapacity`, sorted by capacity descending then cell index; at most
+  `MaxSettlements` are used. Each founds a settlement with 2% of capacity as
+  population (at least 1), one year of food, a deterministic name, and
+  `Literate` drawn from the founding RNG stream against `LiteracyRate`. Each
+  settlement also gets an `Entity` of kind `settlement`.
+- **Entities and relations** (`entity.go`): entities have IDs, open-vocabulary
+  kinds, optional names, created times, and attributes. Relations are typed
+  edges (`member_of`, `subject_of`, `controls`, `claims`, `meets_at`, or any
+  other kind) with `from_days`, optional `to_days`, and strength 0 to 1.
+  Territorial control is an optional, non-exclusive relation, so a people or
+  polity can have no territory, a polity can be nested in another, and a place
+  can be controlled by several entities. `AddEntity` and `AddRelation` are
+  journaled commands.
+- **Subsistence mechanism**: per settlement and step, a seeded harvest index
+  `N(HarvestMean, HarvestStdDev)` clamped to `[0.05, 2.5]`; production
+  `pop * YieldPerCapita * harvest`; consumption `pop * ConsumptionPerCapita`;
+  storage capped at `StorageYears` of consumption; food deficit causes deaths
+  `deficit / ConsumptionPerCapita` and a famine event with a poor-harvest cause
+  when one exists; logistic growth toward capacity scaled by food availability;
+  patches are reconciled with the aggregate.
+- **Census mechanism**: for literate settlements with positive population,
+  every `CensusYears` from the last census (`target - BeliefAsOf >=
+  CensusYears * 365`): updates the population belief and journals a census.
+- **Settlement-fate mechanism**: for active settlements whose population fell
+  below 1 person: empties and abandons them, deletes any patch, and journals
+  the abandonment with the same step's famine as cause when there was one.
+- **Journal**: every event has an ID `evt-%06d`, branch, sequence, time, type,
+  subjects, before/after numeric fields, optional cause and contributors,
+  reason, importance, recorded flag, evidence label, and string detail map.
+  Records are events with `Recorded` true; beliefs live on the settlement.
+- **Projections**: `Query` answers `population` and `famine_cause` in the
+  truth, record, or belief view. `QueryEvents` filters the journal. `Explain`
+  walks `Cause` and finds descendants.
+- **Materialization**: `Materialize` turns a settlement's population into
+  households, journals it, and revises carrying capacity down when the
+  household worker share is below the coarse assumption, bounded by
+  `SurpriseBudget`. Patches persist and are reconciled with the aggregate on
+  every step and override.
+- **Artifact**: a single JSON object with `magic: "SIMU"`,
+  `format_version: 2`, and `simulation_version: "0.2.0-alpha"`, specified in
+  `docs/artifact.md`. It records the mechanism schedule and rejects an artifact
+  whose mechanisms differ from the running build (`ErrMechanismMismatch`).
+
+## Decisions
+
+Settled:
+
+| Decision | Answer |
+|---|---|
+| Module boundary | A separate Go module `github.com/mattrcole/yaee/simulation`; it reads yaee worlds and never changes a yaee datafile. |
+| Truth layer | An append-only journal of `Event`s; records and beliefs are projections, never the truth layer. |
+| Query purity | `Query`, `QueryEvents`, and `Explain` are read-only. State changes only through `Advance`, `Override`, `Materialize`, `Branch`, `AddEntity`, and `AddRelation`, and each journals an event. |
+| Three views | Truth, record, and belief are separate query views. A record is an event written down when it happened; a belief may be stale or false. |
+| Time base | Integer days (`Time` int64), never floating-point time. |
+| Randomness | SplitMix64-seeded PCG streams keyed by `(Seed, stream, entity, step)`; one stream per mechanism, never a shared or clock-seeded source. |
+| Mechanism schedule | Mechanisms have a unique name, a phase (lower runs first; registration order breaks ties within a phase), an optional stream number, and a description. The schedule is recorded in the artifact and checked on read. |
+| Entities and membership | Entities are independent of substrate cells; membership, allegiance, authority, and territory are typed, time-scoped relations. Polities may be non-territorial, nested, or overlapping. |
+| Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. |
+| Missing inputs in slice 1 | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora, fauna, and freshwater features are not modelled yet. |
+| Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
+| Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
+| Artifact | JSON object, magic `SIMU`, format version 2, embedding the mechanism schedule, config, substrate, branch, time, entities, relations, events, settlements, snapshots, patches. |
+| Command | Development command only; never used by the library. |
+
+Open questions:
+
+- Should external packages be able to register mechanisms (a public
+  `RegisterMechanism` and a public state-mutation API), or stay built-in?
+- What is the first-class shape of a materialized patch once agents exist
+  (households, cohorts, named individuals)? Slice 1 has only households.
+- How does the GM request "more detail" without knowing internal IDs? The
+  command has a settlement ID; a world query by lat/lon is an obvious addition.
+- Should snapshots carry the entity and relation store as well, so as-of
+  queries can see past membership and territory? Today snapshots hold
+  settlements only and entities/relations are current state.
+- Which evidence labels belong on beliefs and records versus events? Slice 1
+  uses `uncertain` for beliefs and `observed`/`derived` for events.
+- How are snapshots spaced at full scale (every step, every N steps, or
+  keyframe + replay)? Slice 1 stores one per step because the state is small.
+- What is the JSON/query schema for regions and map overlays for
+  `planet-viewer`?
+
+## Milestones
+
+### 1. The kernel and subsistence vertical slice (done, 0.1.0-alpha)
+
+Build the module, the substrate reader, the journal and snapshots, the
+subsistence mechanism, the three views, overrides, branching, materialization,
+the artifact, and the command.
+
+Done when:
+
+- `go test ./...` and `go vet ./...` pass in `simulation/`.
+- Two engines with the same world and config produce identical artifact bytes.
+- Every event has an increasing sequence number, a known branch, and a cause
+  that precedes it when non-empty.
+- A famine has a cause chain from poor harvest; an abandonment descends from a
+  famine; consequences are transitive.
+- Record and belief queries differ from truth where the model says they must:
+  non-literate settlements have no records and stale/mythic beliefs; literate
+  ones have recorded censuses and empirical beliefs.
+- An artifact round-trips byte for byte and continuing from it matches
+  continuing the live engine.
+- A branch and its overrides do not change the parent.
+- A materialized patch conserves population with the aggregate, survives steps,
+  and its capacity revision is bounded by `SurpriseBudget`.
+- The command runs end to end on a real yaee datafile.
+
+### 2. Mechanism registry and entity/relation store (done, 0.2.0-alpha)
+
+Replace the hard-coded per-settlement step with a phase-ordered mechanism
+registry; add the plural entity and relation store ahead of further substrate
+work, so every later social mechanism plugs into both.
+
+Done when:
+
+- Mechanisms have a unique name, a phase, an optional stream number, and a
+  description; `Mechanisms()` lists them in run order; the same world and config
+  produces deterministic output.
+- Adding a no-op mechanism changes no journal event, settlement state, or
+  snapshot.
+- A step runs mechanisms in phase order, and registration order within a
+  phase.
+- Mechanisms are recorded in the artifact, and reading an artifact produced with
+  a different mechanism schedule fails with `ErrMechanismMismatch`.
+- Settlement entities exist at founding; `AddEntity` and `AddRelation` are
+  journaled; a non-territorial people or institution can exist; a place can have
+  overlapping authorities; a polity can be nested in another; entities and
+  relations survive artifact round trips and branches.
+- State and snapshots for a given seed are unchanged from 0.1.0-alpha; the
+  event-order change is documented and versioned.
+
+### 3. Freshwater and land-use substrate
+
+Add water features to the substrate: rivers and lakes from erosion's
+`drainage_area`/`receiver` attributes when present, groundwater proxies, and
+habitable-area refinement from them. Settlements should site on water and
+agriculture should depend on it. Done when the substrate exposes per-cell
+freshwater and the siting test shows settlements prefer it and the result is
+deterministic.
+
+### 4. Flora, fauna, and carrying capacity
+
+Add biome/plant/animal resources as substrate or coarse state, with
+carrying capacity driven by them rather than the slice-1 heuristic. Done when a
+world with the same seed has different capacities from climate/biome changes,
+and the fallback remains available for worlds without those attributes.
+
+### 5. Information, records, and multi-settlement interaction
+
+Trade and news on a graph, records and tellings produced by mechanisms, and a
+belief that is updated by arrivals rather than directly by truth. Entities and
+relations are the actors. Done when information cannot arrive before its travel
+time, a belief can diverge from truth and change a decision, and a query
+reports the channel and evidence.
+
+### 6. Materialization and GM operations
+
+Multiple levels (settlement, locality, scene), event-refinement budgets, the
+repair ladder, and branch/rewind operations with the bill shown before applying.
+Done when the same history can be queried at coarse and fine levels without
+contradictions, and every revision is journaled with a cause.
+
+### 7. Full-scale runs and calibration
+
+Run on the 25 km default world over a long history, measure runtime, artifact
+size, and memory, and calibrate mechanisms against the research notes'
+patterns. Done when a run produces a history that passes a documented set of
+calibration checks and stays within the stated storage budget.
+
+## How to use this plan
+
+- Work on the earliest milestone whose "done when" is unmet.
+- A milestone is done when every item is true, not when the code exists.
+- Update this file in the same commit when the plan changes.
+- Keep every contract (`docs/mechanism-contract.md`, `docs/level-contract.md`,
+  `docs/event-schema.md`, `docs/query-contract.md`, `docs/artifact.md`) in step
+  with the code.

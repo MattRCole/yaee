@@ -1,0 +1,243 @@
+# Simulation artifact format
+
+The byte layout of a simulation artifact, written by `(*Engine).Write` and
+read by `simulation.Read` (`simulation/artifact.go`).
+
+Normative words: **must**, **should**, **may**.
+
+## 1. Overview
+
+An artifact is **one JSON object**, followed by one newline (`0x0a`). It is
+written by Go's `encoding/json` with no indentation. JSON object member order
+is the struct field order below; maps (`detail`, `attributes`, `patches`) are
+written with keys sorted.
+
+There is no separate header section: the first two members are the magic and
+the format version.
+
+Constants:
+
+| Name | Value |
+|---|---|
+| `ArtifactMagic` | `SIMU` |
+| `ArtifactFormatVersion` | `2` |
+| `Version` (`simulation_version`) | `0.2.0-alpha` |
+
+A reader **must** reject a file whose `magic` is not `SIMU` and a file whose
+`format_version` is not `2`. A reader should ignore unknown members if a
+newer writer adds them, but must not assume the meaning of a member absent
+from this document.
+
+## 2. Top-level members, in order
+
+| JSON member | Type | Meaning |
+|---|---|---|
+| `magic` | string | Must be `SIMU` |
+| `format_version` | integer | Must be 2 |
+| `simulation_version` | string | Version of the simulation module that wrote it, `0.2.0-alpha` today |
+| `mechanisms` | array | The mechanisms in run order (section 3) |
+| `config` | object | The full `Config` (section 4) |
+| `substrate` | object | The static `Substrate` (section 5), including the cell table |
+| `branch` | string | The branch name; `main` for a new engine |
+| `time_days` | integer | Current simulation time in days |
+| `sequence` | integer | Number of events in the journal |
+| `next_settlement` | integer | Next settlement counter |
+| `next_entity` | integer | Next generated entity counter |
+| `next_relation` | integer | Next generated relation counter |
+| `entities` | array | Entities in creation order (section 6) |
+| `relations` | array | Relations in creation order (section 7) |
+| `events` | array | Every `Event` in the branch's journal, in sequence order (section 8) |
+| `settlements` | array | Current `Settlement` state (section 9) |
+| `snapshots` | array | `Snapshot` state at time 0 and after every step (section 10) |
+| `patches` | object | Map from settlement ID to `Patch` (section 11); `{}` when none |
+
+The artifact does not embed the yaee datafile. It embeds the derived substrate
+and its SHA-256 `hash`, so it can be queried and advanced on its own.
+
+## 3. `mechanisms`
+
+An array of mechanism records in the order they run in a step. Each member
+has:
+
+| JSON member | Type | Presence | Meaning |
+|---|---|---|---|
+| `name` | string | always | Unique mechanism name |
+| `phase` | integer | always | Phase number; lower runs first |
+| `phase_name` | string | always | `subsistence`, `society`, `settlement`, or `phase-<n>` |
+| `stream` | integer | omitted when 0 | RNG stream number the mechanism draws from |
+| `description` | string | omitted when empty | What the mechanism does |
+
+`Read` compares the recorded mechanisms with the mechanisms registered in the
+running build: same count, and for each position the same `name`, `phase`, and
+`stream`. A difference returns an error wrapping `ErrMechanismMismatch`. The
+contract is in [mechanism-contract.md](mechanism-contract.md).
+
+## 4. `config`
+
+JSON names, in order:
+
+| JSON member | Type | Default | Unit / meaning |
+|---|---|---|---|
+| `seed` | integer | 1 | master seed |
+| `step_days` | integer | 365 | days per step |
+| `cell_degrees` | number | 5 | substrate cell side, degrees |
+| `carrying_capacity_per_km2` | number | 2 | persons per km² of fully suitable land |
+| `minimum_capacity` | number | 5000 | least capacity for a settlement, persons |
+| `growth_rate_per_year` | number | 0.02 | logistic growth rate, per year |
+| `consumption_per_capita` | number | 1 | person-years per person per year |
+| `yield_per_capita` | number | 1.05 | person-years per person per year at harvest 1 |
+| `harvest_mean` | number | 1 | mean annual harvest index |
+| `harvest_std_dev` | number | 0.25 | standard deviation of the annual harvest index |
+| `poor_harvest_threshold` | number | 0.75 | harvest index below which a poor harvest is journaled |
+| `storage_years` | number | 3 | years of consumption that can be stored |
+| `literacy_rate` | number | 0.5 | share of settlements that keep records |
+| `census_years` | integer | 10 | years between censuses of a literate settlement |
+| `max_settlements` | integer | 0 | cap on initial settlements; 0 means no cap |
+| `surprise_budget` | number | 0.05 | largest share of capacity one materialization may revise |
+| `height_attribute` | string | omitted | height attribute override; omitted when empty |
+
+## 5. `substrate`
+
+| JSON member | Type | Meaning |
+|---|---|---|
+| `radius_km` | number | world radius |
+| `cell_degrees` | number | nominal cell size |
+| `rows`, `cols` | integer | grid dimensions |
+| `cells` | array | `Cell`s in row-major order, index `row*cols + col` |
+| `height_attribute` | string | attribute read as elevation |
+| `temperature_attribute` | string | attribute read as temperature; omitted when the fallback was used |
+| `precipitation_attribute` | string | attribute read as precipitation; omitted when the fallback was used |
+| `hash` | string | lowercase hex SHA-256 of the radius, rows, cols, and per-cell values |
+
+`Cell` members in order: `index`, `row`, `col`, `lat_deg`, `lon_deg`,
+`area_km2`, `land_fraction`, `elevation_km`, `temperature_c`, `precipitation`,
+`coast_distance_km`, `suitability`, `habitable_area_km2`, `capacity`.
+
+The hash is computed over the little-endian IEEE-754 float64 bits of:
+`radius_km`, `rows`, `cols`, then for each cell in order: `index`, `lat_deg`,
+`lon_deg`, `area_km2`, `land_fraction`, `elevation_km`, `temperature_c`,
+`precipitation`, `coast_distance_km`, `suitability`, `habitable_area_km2`,
+`capacity`.
+
+## 6. `entities`
+
+An array of `Entity` objects in creation order. Each has:
+
+| JSON member | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | string | always | Unique ID; settlements use their settlement ID, generated entities use `entity-%04d` |
+| `kind` | string | always | Open-vocabulary kind: `settlement`, `person`, `people`, `polity`, `institution`, or another name |
+| `name` | string | omitted when empty | Display name |
+| `created_days` | integer | always | When the entity came into being |
+| `attributes` | object of string to string | omitted when empty | Extra stable data |
+
+A polity or people does not need a territory; territorial relationships are `relations`, not fields. Entities are not created for built-in things without a relation: settlement entities are created at founding.
+
+## 7. `relations`
+
+An array of `Relation` objects in creation order. Each has:
+
+| JSON member | Type | Presence | Meaning |
+|---|---|---|---|
+| `id` | string | always | Unique ID, `relation-%04d` |
+| `kind` | string | always | Open-vocabulary relation kind |
+| `from` | string | always | Source entity ID |
+| `to` | string | always | Target entity ID |
+| `from_days` | integer | always | When the relation began |
+| `to_days` | integer | omitted when 0 | When it ended; 0 means it still holds |
+| `strength` | number | always | 0 to 1 |
+| `attributes` | object of string to string | omitted when empty | Extra stable data |
+
+Standard relation kinds: `member_of` (member to group; no territory implied), `subject_of` (subject to polity or institution), `controls` (polity/institution to place; optional and non-exclusive), `claims` (polity/institution to place), `meets_at` (group to place; no control).
+
+## 8. `events`
+
+Each event is an array entry with these members in order (omitted when empty:
+`subjects`, `before`, `after`, `cause`, `contributors`, `reason`, `detail`):
+
+`id` (string), `branch` (string), `sequence` (integer), `time_days`
+(integer), `type` (string), `subjects` (string[]), `before` (Field[]), `after`
+(Field[]), `cause` (string), `contributors` (string[]), `reason` (string),
+`importance` (number), `recorded` (bool), `evidence` (string), `detail`
+(object of string to string).
+
+Each `Field` is `{"name": string, "value": number}`.
+
+The event types, their `before`/`after` fields, and their recording and
+belief rules are specified in [event-schema.md](event-schema.md).
+
+## 9. `settlements`
+
+Each entry has these members in order:
+
+| JSON member | Type | Meaning |
+|---|---|---|
+| `id` | string | `settlement-%04d` |
+| `name` | string | cosmetic generated name |
+| `cell` | integer | substrate cell index |
+| `lat_deg`, `lon_deg` | number | cell centre, degrees |
+| `population` | number | people |
+| `food_person_years` | number | food stock |
+| `capacity_persons` | number | carrying capacity |
+| `literate` | bool | keeps a chronicle and census |
+| `founded_days` | integer | founding time |
+| `abandoned` | bool | emptied |
+| `believed_population` | number | settlement's own last figure |
+| `belief_as_of_days` | integer | when that figure was last updated |
+| `belief_confidence` | number | confidence in it |
+| `famine_cause_belief` | string | omitted when empty |
+| `famine_cause_confidence` | number | omitted when 0 |
+| `famine_cause_belief_as_of_days` | integer | omitted when 0 |
+| `last_poor_harvest_event` | string | omitted when empty |
+| `last_famine_event` | string | omitted when empty |
+
+## 10. `snapshots`
+
+Each entry: `time_days` (integer), `sequence` (integer), `settlements` (array
+of `Settlement`), `total_population` (number).
+
+The first snapshot is at time 0; one is appended after each step. The last
+snapshot's `time_days` **must** equal the top-level `time_days`.
+
+## 11. `patches`
+
+An object keyed by settlement ID. Each `Patch` has `settlement` (string),
+`created_at_days` (integer), and `households` (array of `Household`).
+
+Each `Household` has `id` (integer, 1-based within the patch), `members`
+(integer), and `workers` (integer).
+
+## 12. Validation on read
+
+`Read` checks, in this order:
+
+1. The bytes decode as one JSON value and have no trailing non-whitespace data;
+   otherwise the error wraps `ErrCorrupt`.
+2. `magic == "SIMU"`; otherwise `ErrNotArtifact`.
+3. `format_version == 2`; otherwise `ErrUnsupportedVersion`.
+4. `mechanisms` equals this build's registered mechanisms in count, name,
+   phase, and stream; otherwise `ErrMechanismMismatch`.
+5. `Config.Validate()` passes; otherwise `ErrCorrupt`.
+6. `substrate` is present and has at least one cell; otherwise `ErrCorrupt`.
+7. `branch` is non-empty; otherwise `ErrCorrupt`.
+8. `snapshots` is non-empty and its last entry's `time_days` equals the
+   top-level `time_days`; otherwise `ErrCorrupt`.
+9. `sequence` equals the number of events; otherwise `ErrCorrupt`.
+10. For event `i` (0-based), `id` is non-empty and `sequence` is `i+1`;
+    otherwise `ErrCorrupt`.
+11. Every entity has a non-empty `id` and `kind`; otherwise `ErrCorrupt`.
+12. Every relation has non-empty `id`, `kind`, `from`, and `to`; otherwise
+    `ErrCorrupt`.
+
+All errors wrap one of the sentinels `ErrNotArtifact`, `ErrUnsupportedVersion`,
+`ErrMechanismMismatch`, or `ErrCorrupt`, so `errors.Is` works.
+
+## 13. Determinism
+
+`Write` is deterministic for equal engine state: no clock is read, maps are
+encoded with sorted keys, and all slices are in deterministic (creation,
+founding, journal, or time) order. Equal worlds, configs, and command
+sequences produce equal bytes on one CPU architecture; ARM and AMD may differ
+in floating-point rounding, as throughout this repository. The artifact
+records the mechanism schedule so a different build cannot silently continue
+a history.

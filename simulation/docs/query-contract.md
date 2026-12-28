@@ -1,0 +1,222 @@
+# Query contract
+
+The read-only surface of `simulation.Engine`: what facts exist, in which views,
+with what evidence, and what a gap means.
+
+Normative words: **must**, **should**, **may**.
+
+## 1. Views
+
+| View constant | String | Question | Source in slice 1 |
+|---|---|---|---|
+| `Truth` | `truth` | What happened in the simulation? | snapshots and the journal |
+| `Record` | `record` | What was written down? | journal events with `Recorded == true` |
+| `Belief` | `belief` | What do the inhabitants hold to be true? | the settlement's belief fields |
+
+A query **must** declare its view; there is no default view in the library
+(the command's default is `truth`). The three views are not interchangeable:
+
+- A record or belief is never promoted to truth because it was written or
+  repeated.
+- A missing record is reported as a gap, not as zero and not as truth.
+- Beliefs are labelled with `evidence: "uncertain"` in query results.
+
+## 2. `Query(FactQuery) (FactResult, error)`
+
+### Request
+
+```go
+type FactQuery struct {
+    Subject  string // settlement id; empty means every settlement in the snapshot
+    Property string // "population" or "famine_cause"
+    View     View   // "truth", "record", or "belief"
+    AsOf     Time   // latest state at or before this day; 0 or less means current time
+}
+```
+
+JSON names: `subject` (omitted when empty), `property`, `view`, `as_of_days`
+(omitted when zero).
+
+- An unknown `View` or `Property` returns an error wrapping `ErrInvalidQuery`.
+- `AsOf` selects the latest `Snapshot` whose `Time <= AsOf`. If `AsOf <= 0`,
+  the engine's current time is used. Snapshots exist at time 0 and after every
+  step, so a query for any time from 1 onward finds the last step at or before
+  it. (Because 0 means "now", the time-0 snapshot cannot be selected by `AsOf`
+  after the clock has advanced.)
+- An unknown settlement is **not** an error: it produces one `Fact` with a `Gap`
+  and adds the gap to `FactResult.Gaps`.
+
+### Response
+
+```go
+type FactResult struct {
+    Query FactQuery // the request as given, echoed
+    Facts []Fact    // one per requested subject, in settlement order
+    Gaps  []string  // every non-empty Gap from Facts, in the same order
+}
+```
+
+JSON names: `query`, `facts`, `gaps`. Both slices are `[]` when empty, never
+`null`.
+
+`Fact`:
+
+| Go field | JSON | Meaning |
+|---|---|---|
+| `Subject` | `subject` | Settlement ID |
+| `Property` | `property` | The requested property |
+| `View` | `view` | The requested view |
+| `Value` | `value` (omitted when 0) | Numeric answer |
+| `Label` | `label` (omitted when empty) | Categorical answer |
+| `Confidence` | `confidence` | 0 to 1 |
+| `AsOf` | `as_of_days` | Time the answer refers to (may be earlier than the snapshot, e.g. last census) |
+| `Evidence` | `evidence` | Evidence label |
+| `Provenance` | `provenance` (omitted when empty) | Event IDs the answer derives from |
+| `Explanation` | `explanation` (omitted when empty) | Short description |
+| `Gap` | `gap` (omitted when empty) | Why the view has no answer |
+
+When `Gap` is non-empty, `Value` is 0 and the answer is absent, not a zero
+quantity.
+
+### Properties and exact behaviour
+
+#### `population`
+
+**Truth**: the settlement's `Population` in the snapshot.
+
+- `Value`: population (float64, persons)
+- `Confidence`: 1
+- `AsOf`: snapshot time
+- `Evidence`: `observed`
+- `Explanation`: `simulation state at day <snapshot time>`
+- `Provenance`: empty
+
+**Record**: the last `census` event for the subject with `Recorded == true` and
+`Time <= snapshot time`.
+
+- Found: `Value` = the event's `after.population` (rounded), `Confidence` = 0.95,
+  `AsOf` = the event time, `Evidence` = `observed`, `Provenance` = `[censusID]`,
+  `Explanation` = `last recorded census at day <time>`.
+- Not found: `Gap` = `no recorded census for <subject> at or before day
+  <snapshot time>`, `Evidence` = `uncertain`, `AsOf` = snapshot time.
+
+**Belief**: the settlement's own figure, `BelievedPopulation`.
+
+- If `BelievedPopulation <= 0`: `Gap` = `no population belief for <subject> at
+  or before day <snapshot time>`, `Evidence` = `uncertain`.
+- Otherwise: `Value` = `BelievedPopulation`, `Confidence` = `BeliefConfidence`,
+  `AsOf` = `BeliefAsOf`, `Evidence` = `uncertain`,
+  `Explanation` = `the settlement's own last figure, held since day <BeliefAsOf>`,
+  and `Provenance` = the last census event at or before `BeliefAsOf` if one
+  exists.
+- A non-literate settlement never updates this; it keeps its founding figure
+  with confidence 0.9 and `AsOf` 0. A literate settlement updates it at every
+  census to the rounded population (confidence 0.95).
+
+#### `famine_cause`
+
+**Truth**: the last `famine` event for the subject with `Time <= snapshot time`
+(in journal order), regardless of `Recorded`.
+
+- No famine: `Label` = `none`, `Confidence` = 1, `Evidence` = `derived`,
+  `Explanation` = `no famine in truth at or before day <snapshot time>`,
+  `AsOf` = snapshot time.
+- Famine found: the label is `poor_harvest` when the famine's `Cause` is a
+  `poor_harvest` event; otherwise the cause event's type, or `unknown` when
+  there is no cause. `Confidence` is 1 when a cause event was resolved, else
+  0.5. `Provenance` is `[famineID]` plus `[causeID]` when present.
+  `Evidence` = `derived`. `Explanation` = `last famine at day <time>
+  (<famineID>)`. `AsOf` = snapshot time.
+
+**Record**: the last `famine` event for the subject with `Recorded == true` and
+`Time <= snapshot time`.
+
+- No recorded famine: `Gap` = `no recorded famine for <subject> at or before day
+  <snapshot time>`, `Evidence` = `uncertain`.
+- Found: `Label` as for truth. `Confidence` = 0.7 when a cause event resolved,
+  else 0.3. `Provenance` = `[famineID]` plus `[causeID]` when present.
+  `Evidence` = `derived`. `AsOf` = the famine event's time.
+
+**Belief**: `Settlement.FamineCauseBelief` (and its confidence and as-of time).
+
+- Empty: `Gap` = `no famine belief for <subject> at or before day
+  <snapshot time>`, `Evidence` = `uncertain`.
+- Otherwise: `Label` = the belief, `Confidence` = `FamineCauseConfidence`,
+  `AsOf` = `FamineBeliefAsOf`, `Evidence` = `uncertain`,
+  `Explanation` = `what the settlement believes caused its last famine; it may be
+  wrong`.
+
+Belief values in slice 1 are `poor_harvest` or `unknown` for literate
+settlements, and one of `divine_wrath`, `bad_omens`, `cursed_water`,
+`ancestral_displeasure`, or `wandering_spirits` for non-literate settlements.
+
+## 3. `QueryEvents(EventQuery) []Event`
+
+```go
+type EventQuery struct {
+    Subject        string    // event has this subject; empty matches any
+    Type           EventType // event type; empty matches any
+    MinImportance float64   // least importance
+    RecordedOnly   bool      // only events with Recorded true
+    From           Time      // inclusive; 0 matches from the start
+    To             Time      // inclusive; 0 or less means the current time
+}
+```
+
+Returns deep copies of matching events in journal order. The result is `[]`
+(never `null`) when nothing matches. It changes nothing.
+
+## 4. `Explain(EventID) (CausalChain, error)`
+
+```go
+type CausalChain struct {
+    Event        Event
+    Causes       []Event // the event's cause chain, root first
+    Consequences []Event // everything that descends from the event, journal order
+}
+```
+
+- Unknown ID: an error wrapping `ErrEventNotFound`.
+- `Causes` follows `Cause` from the event to its root, then is reversed so the
+  root cause is first. Cycles are guarded against by a visited set.
+- `Consequences` scans the journal in sequence order and includes every event
+  whose `Cause` or a `Contributors` entry is the event or an already-included
+  consequence. Each included event is cloned.
+- Both slices are `[]` when empty.
+
+## 5. Entities and relations
+
+The entity and relation store is read with:
+
+- `Entities() []Entity` and `Entity(id string) (Entity, bool)`
+- `Relations() []Relation`, `RelationsFrom(id string) []Relation`, and
+  `RelationsTo(id string) []Relation`
+
+All return deep copies in creation order. Settlement entities exist from
+founding with kind `settlement`; `AddEntity` and `AddRelation` are the commands
+that add others. `AddEntity` journals `entity_added` and `AddRelation` journals
+`relation_added` (both importance 0.1, `recorded: false`, evidence
+`observed`). A relation is the only way membership, allegiance, authority, or
+territorial control is expressed: a people or polity can have no `controls`
+relations at all, a place can have several `controls` relations at once, and a
+relation's `to_days` of 0 means it still holds.
+
+Slice 1's fact queries (`population`, `famine_cause`) do not read the entity
+and relation store yet; later mechanisms will, and `RelationsTo(place)` is the
+shape of "who has authority at this place".
+
+## 6. Purity
+
+`Query`, `QueryEvents`, and `Explain` do not modify the engine, do not create
+patches, and do not emit events. Only commands change state: `Advance`,
+`Override`, `Materialize`, `Branch`, `AddEntity`, and `AddRelation`. Every
+command's change is journaled (see [event-schema.md](event-schema.md)).
+
+## 7. Limits of slice 1
+
+- Only the two properties above exist; there is no generic fact schema yet.
+- `AsOf` selects whole snapshots; there is no event-level replay to an
+  arbitrary instant between steps.
+- No query returns the cost of materializing more detail; `Materialize` is
+  explicit and separate.
+- Region and map queries for `planet-viewer` are not defined yet.

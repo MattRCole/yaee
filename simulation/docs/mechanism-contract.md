@@ -1,0 +1,129 @@
+# Mechanism contract
+
+How a mechanism is registered, ordered, and run in a simulation step.
+
+Normative words: **must**, **should**, **may**.
+
+## 1. What a mechanism is
+
+A mechanism is one named system that changes simulation state during every step.
+In `simulation/mechanisms.go`:
+
+```go
+type MechanismInfo struct {
+    Name        string `json:"name"`
+    Phase       Phase  `json:"phase"`
+    PhaseName   string `json:"phase_name"`
+    Stream      uint64 `json:"stream,omitempty"`
+    Description string `json:"description,omitempty"`
+}
+
+type mechanism interface {
+    info() MechanismInfo
+    step(e *Engine, stepIndex uint64, target Time)
+}
+```
+
+The interface is package-internal for now: the built-in mechanisms live in
+`mechanisms.go`. `Mechanisms()` is the read-only public introspection: it
+returns the registered mechanisms in run order with their phase names filled
+in and their descriptions set.
+
+A mechanism **must**:
+
+- be deterministic: draw randomness only from `newStream(Config.Seed,
+  info.Stream, entityIndex, stepIndex)` with its declared stream number;
+- iterate settlements in founding order and never over a Go map where order
+  matters;
+- journal every state change as an `Event` with a cause when one exists;
+- leave the engine unchanged when it has nothing to do;
+- not register itself twice or have an empty name.
+
+## 2. Registration and ordering
+
+`registerMechanism(m mechanism)` adds a mechanism to `mechanismRegistry`. It
+panics on a nil mechanism, an empty name, or a duplicate name: those are
+programming errors, not conditions a world can cause.
+
+`orderedMechanisms(reg)` returns a copy of a mechanism list sorted stably by
+`Phase`, preserving registration order within a phase. It never changes the
+input slice. `Engine` stores a snapshot of the ordered mechanisms when it is
+created, read from an artifact, or branched, so later registry changes do not
+alter an existing engine.
+
+## 3. Phases
+
+Phases are integers; lower phases run first. `Phase.String()` gives the stable
+name.
+
+| Constant | Value | String | Purpose |
+|---|---|---|---|
+| `PhaseSubsistence` | 10 | `subsistence` | production, consumption, food stocks, famine, growth |
+| `PhaseSociety` | 20 | `society` | censuses, records, beliefs, institutions |
+| `PhaseSettlement` | 30 | `settlement` | abandonment and other settlement-level outcomes |
+
+A mechanism may use its own phase number; the ordering is always by phase
+number and then registration order.
+
+## 4. Built-in mechanisms in 0.2.0-alpha
+
+| Name | Phase | Stream | What it does | Events |
+|---|---|---|---|---|
+| `subsistence` | `PhaseSubsistence` (10) | `streamHarvest` (2) | For each active settlement with positive population: draw the harvest index, emit `poor_harvest` below `PoorHarvestThreshold`, update food production/consumption/storage, emit `famine` and update the famine belief on a deficit, apply logistic growth, reconcile any materialized patch | `poor_harvest`, `famine` |
+| `census` | `PhaseSociety` (20) | none (0) | For each active literate settlement with positive population whose census is due (`target - BeliefAsOf >= CensusYears * Year`): update `BelievedPopulation`, `BeliefAsOf`, `BeliefConfidence` and emit a census | `census` |
+| `settlement-fate` | `PhaseSettlement` (30) | none (0) | For each active settlement whose population is below 1: set it to 0, mark it abandoned, delete its patch, and emit an abandonment with the step's famine as cause when there was one | `settlement_abandoned` |
+
+The stream number in a mechanism's info is metadata for readers; the
+subsistence mechanism passes `streamHarvest` to `newStream`. `0` means the
+mechanism draws no random numbers.
+
+## 5. Step order
+
+`Engine.step()`:
+
+1. `target = now + StepDays`, `stepIndex = now / StepDays`.
+2. For each mechanism in the engine's ordered list, call `step(e, stepIndex,
+   target)`.
+3. Set `now = target`.
+4. Append a snapshot.
+
+All mechanisms of a step see the same `target`. Events they emit carry
+`time_days = target`.
+
+### Change from 0.1.0-alpha
+
+In 0.1.0-alpha, one hard-coded function per settlement interleaved subsistence,
+census, and abandonment settlement by settlement. In 0.2.0-alpha, phases run
+over all settlements: `subsistence` for every settlement, then `census` for
+every settlement, then `settlement-fate` for every settlement. Therefore:
+
+- settlement state (population, food, capacity, literate, beliefs, abandoned)
+  and all snapshots for a given world, config, and seed are unchanged;
+- event IDs and the order of events in the journal change for a given seed,
+  because phases reorder them;
+- `Version` is `0.2.0-alpha` and `ArtifactFormatVersion` is `2`.
+
+This is recorded in `PLAN.md` and in the module's change notes.
+
+## 6. Artifact verification
+
+`(*Engine).Write` writes the engine's mechanism list (name, phase, stream) as
+the `mechanisms` array of the artifact. `Read` compares it with `Mechanisms()`
+of the running build: same length, and for each position the same `name`,
+`phase`, and `stream`. A difference returns an error wrapping
+`ErrMechanismMismatch`, because a journal produced under a different mechanism
+schedule must not be silently continued under another. See
+[artifact.md](artifact.md).
+
+## 7. Adding a mechanism
+
+1. Add a concrete type implementing `mechanism` with `info()` and `step()`.
+2. Pick a unique name, an existing or new `Phase`, and a new stream number
+   if it draws randomness.
+3. Register it in `init()` in `mechanisms.go`, in the order it should run
+   within its phase.
+4. Journal its events and document every event type in
+   [event-schema.md](event-schema.md).
+5. Add tests: output is deterministic, two engines with the same seed agree,
+   adding a no-op mechanism changes no output, and the mechanism's own
+   invariants and conservation rules hold.

@@ -1,0 +1,654 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package simulation
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"slices"
+
+	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/simulation/internal/cerrs"
+)
+
+// Sentinel errors.
+const (
+	// ErrNotFound means a named entity or patch does not exist.
+	ErrNotFound = cerrs.Error("simulation: not found")
+	// ErrInvalidQuery means a query has an unknown view or property.
+	ErrInvalidQuery = cerrs.Error("simulation: invalid query")
+	// ErrInvalidOverride means an override has an unknown kind or bad value.
+	ErrInvalidOverride = cerrs.Error("simulation: invalid override")
+	// ErrNotArtifact means the input does not begin with the artifact magic.
+	ErrNotArtifact = cerrs.Error("simulation: not an artifact")
+	// ErrUnsupportedVersion means the artifact format version is not known.
+	ErrUnsupportedVersion = cerrs.Error("simulation: unsupported artifact version")
+	// ErrCorrupt means an artifact is truncated or breaks a rule.
+	ErrCorrupt = cerrs.Error("simulation: corrupt artifact")
+)
+
+// Names and constants of the slice.
+const (
+	// BranchMain is the branch a new Engine starts on.
+	BranchMain = "main"
+
+	// initialPopulationShare is the share of a cell's carrying capacity that
+	// founds a settlement.
+	initialPopulationShare = 0.02
+	// initialFoodYears is the food stock at founding, in years of
+	// consumption.
+	initialFoodYears = 1
+	// assumedWorkerShare is the worker share the coarse level assumes when
+	// it estimates carrying capacity.
+	assumedWorkerShare = 0.40
+	// abandonPopulation is the population below which a settlement is
+	// abandoned.
+	abandonPopulation = 1.0
+	// maxHarvest caps the annual harvest index.
+	maxHarvest = 2.5
+	// minHarvest is the lowest annual harvest index.
+	minHarvest = 0.05
+	// recordImportance is the least importance an event must have to enter a
+	// literate settlement's record.
+	recordImportance = 0.2
+)
+
+// RNG streams. Each stream, entity, and step gets its own generator, so
+// adding a draw in one place never changes another.
+const (
+	streamFounding uint64 = 1
+	streamHarvest  uint64 = 2
+	streamNaming   uint64 = 3
+	streamMyth     uint64 = 4
+	streamPatch    uint64 = 5
+)
+
+// Settlement is one inhabited place: an agent at the coarse level.
+type Settlement struct {
+	// ID is the stable identifier, "settlement-0001" and so on, in founding
+	// order.
+	ID string `json:"id"`
+	// Name is a cosmetic generated name.
+	Name string `json:"name"`
+	// Cell is the substrate cell index it sits in.
+	Cell int `json:"cell"`
+	// Lat and Lon are the cell centre in degrees.
+	Lat float64 `json:"lat_deg"`
+	Lon float64 `json:"lon_deg"`
+	// Population is the number of people.
+	Population float64 `json:"population"`
+	// Food is the food stock in person-years.
+	Food float64 `json:"food_person_years"`
+	// Capacity is the carrying capacity in persons; a materialization may
+	// revise it downward within Config.SurpriseBudget.
+	Capacity float64 `json:"capacity_persons"`
+	// Literate says whether the settlement keeps a chronicle and a census.
+	Literate bool `json:"literate"`
+	// Founded is the day it was founded.
+	Founded Time `json:"founded_days"`
+	// Abandoned says whether it has been emptied.
+	Abandoned bool `json:"abandoned"`
+	// BelievedPopulation is the settlement's own last census figure.
+	BelievedPopulation float64 `json:"believed_population"`
+	// BeliefAsOf is when BelievedPopulation was last updated.
+	BeliefAsOf Time `json:"belief_as_of_days"`
+	// BeliefConfidence is the confidence of the population belief.
+	BeliefConfidence float64 `json:"belief_confidence"`
+	// FamineCauseBelief is what the settlement believes caused its last
+	// famine, or empty.
+	FamineCauseBelief string `json:"famine_cause_belief,omitempty"`
+	// FamineCauseConfidence is the confidence of that belief.
+	FamineCauseConfidence float64 `json:"famine_cause_confidence,omitempty"`
+	// FamineBeliefAsOf is when the famine belief was formed.
+	FamineBeliefAsOf Time `json:"famine_cause_belief_as_of_days,omitempty"`
+	// LastPoorHarvest is the most recent poor-harvest event affecting it.
+	LastPoorHarvest EventID `json:"last_poor_harvest_event,omitempty"`
+	// LastFamine is the most recent famine event affecting it.
+	LastFamine EventID `json:"last_famine_event,omitempty"`
+}
+
+func (s Settlement) clone() Settlement { return s }
+
+// Household is one household of a materialized patch.
+type Household struct {
+	ID int `json:"id"`
+	// Members is the number of people in it.
+	Members int `json:"members"`
+	// Workers is the number of working members.
+	Workers int `json:"workers"`
+}
+
+// Patch is materialized fine detail for one settlement. It persists once
+// created and stays consistent with the settlement's population.
+type Patch struct {
+	SettlementID string      `json:"settlement"`
+	CreatedAt    Time        `json:"created_at_days"`
+	Households   []Household `json:"households"`
+}
+
+func (p *Patch) clone() *Patch {
+	c := *p
+	c.Households = append([]Household(nil), p.Households...)
+	return &c
+}
+
+// Population returns the total number of household members.
+func (p *Patch) Population() int {
+	total := 0
+	for _, h := range p.Households {
+		total += h.Members
+	}
+	return total
+}
+
+// Workers returns the total number of working household members.
+func (p *Patch) Workers() int {
+	total := 0
+	for _, h := range p.Households {
+		total += h.Workers
+	}
+	return total
+}
+
+// Snapshot is the authoritative state at one time.
+type Snapshot struct {
+	Time            Time         `json:"time_days"`
+	Sequence        uint64       `json:"sequence"`
+	Settlements     []Settlement `json:"settlements"`
+	TotalPopulation float64      `json:"total_population"`
+}
+
+func (s Snapshot) clone() Snapshot {
+	c := s
+	c.Settlements = append([]Settlement(nil), s.Settlements...)
+	return c
+}
+
+// Engine is a running simulation of one branch. It holds the mechanism
+// schedule, the journal, the coarse settlement state, the entity and relation
+// store, yearly snapshots, and any materialized patches.
+//
+// Queries are read-only. Advance, Override, Materialize, Branch, AddEntity,
+// and AddRelation are the commands that change state; each journals what it
+// did.
+type Engine struct {
+	cfg            Config
+	sub            *Substrate
+	mechanisms     []mechanism
+	branch         string
+	now            Time
+	seq            uint64
+	nextSettlement int
+	nextEntity     int
+	nextRelation   int
+	events         []Event
+	settlements    []Settlement
+	snapshots      []Snapshot
+	patches        map[string]*Patch
+	entities       []Entity
+	relations      []Relation
+}
+
+// Config returns the configuration of the engine.
+func (e *Engine) Config() Config { return e.cfg }
+
+// BranchName returns the branch's name.
+func (e *Engine) BranchName() string { return e.branch }
+
+// Now returns the current time in days.
+func (e *Engine) Now() Time { return e.now }
+
+// Substrate returns the static substrate read from the world.
+func (e *Engine) Substrate() *Substrate { return e.sub }
+
+// Settlements returns a copy of the settlements, in founding order.
+func (e *Engine) Settlements() []Settlement {
+	return append([]Settlement(nil), e.settlements...)
+}
+
+// Events returns a copy of the journal, in sequence order.
+func (e *Engine) Events() []Event {
+	out := make([]Event, len(e.events))
+	for i, ev := range e.events {
+		out[i] = cloneEvent(ev)
+	}
+	return out
+}
+
+// New builds a simulation of w with cfg, founds its initial settlements, and
+// takes the time-0 snapshot.
+//
+// Settlements are founded in cells whose capacity is at least
+// Config.MinimumCapacity, largest capacity first and lowest cell index on a
+// tie, at most Config.MaxSettlements of them if that is greater than 0.
+func New(w *yaee.World, cfg Config) (*Engine, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	sub, err := NewSubstrate(w, cfg)
+	if err != nil {
+		return nil, err
+	}
+	e := &Engine{
+		cfg:        cfg,
+		sub:        sub,
+		mechanisms: orderedMechanisms(mechanismRegistry),
+		branch:     BranchMain,
+		patches:    make(map[string]*Patch),
+	}
+
+	type candidate struct {
+		index    int
+		capacity float64
+	}
+	var candidates []candidate
+	for _, c := range sub.Cells {
+		if c.Capacity >= cfg.MinimumCapacity && c.Capacity > 0 {
+			candidates = append(candidates, candidate{index: c.Index, capacity: c.Capacity})
+		}
+	}
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		if d := cmp.Compare(b.capacity, a.capacity); d != 0 {
+			return d
+		}
+		return cmp.Compare(a.index, b.index)
+	})
+	if cfg.MaxSettlements > 0 && len(candidates) > cfg.MaxSettlements {
+		candidates = candidates[:cfg.MaxSettlements]
+	}
+
+	for k, cand := range candidates {
+		c := sub.Cells[cand.index]
+		id := fmt.Sprintf("settlement-%04d", k+1)
+		pop := math.Max(1, math.Floor(c.Capacity*initialPopulationShare))
+		literate := newStream(cfg.Seed, streamFounding, uint64(k), 0).Float64() < cfg.LiteracyRate
+		name := settlementName(cfg.Seed, uint64(k))
+		s := Settlement{
+			ID:                 id,
+			Name:               name,
+			Cell:               c.Index,
+			Lat:                c.Lat,
+			Lon:                c.Lon,
+			Population:         pop,
+			Food:               pop * initialFoodYears,
+			Capacity:           c.Capacity,
+			Literate:           literate,
+			Founded:            0,
+			BelievedPopulation: math.Round(pop),
+			BeliefAsOf:         0,
+			BeliefConfidence:   0.9,
+		}
+		e.settlements = append(e.settlements, s)
+		e.entities = append(e.entities, Entity{
+			ID:      id,
+			Kind:    EntitySettlement,
+			Name:    name,
+			Created: 0,
+		})
+		e.nextSettlement++
+		e.emit(Event{
+			Time:       0,
+			Type:       EventSettlementFounded,
+			Subjects:   []string{id},
+			After:      []Field{{Name: "population", Value: pop}, {Name: "capacity", Value: c.Capacity}},
+			Reason:     "habitable cell above the minimum carrying capacity",
+			Importance: 0.3,
+			Recorded:   literate && 0.3 >= recordImportance,
+			Evidence:   Derived,
+			Detail: map[string]string{
+				"name":     name,
+				"cell":     fmt.Sprintf("%d", c.Index),
+				"literate": fmt.Sprintf("%t", literate),
+				"lat_deg":  fmt.Sprintf("%.6f", c.Lat),
+				"lon_deg":  fmt.Sprintf("%.6f", c.Lon),
+			},
+		})
+	}
+	e.snapshots = append(e.snapshots, e.snapshot())
+	return e, nil
+}
+
+// Advance runs the simulation for the given number of steps. It returns
+// ctx.Err() if ctx is cancelled before a step starts, and an error for a
+// negative step count.
+func (e *Engine) Advance(ctx context.Context, steps int) error {
+	if steps < 0 {
+		return fmt.Errorf("simulation: steps must not be negative: %d", steps)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for i := 0; i < steps; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e.step()
+	}
+	return nil
+}
+
+// step advances one StepDays period by running the registered mechanisms in
+// phase order, then advancing the clock and taking a snapshot.
+func (e *Engine) step() {
+	target := e.now + Time(e.cfg.StepDays)
+	stepIndex := uint64(e.now / Time(e.cfg.StepDays))
+	for _, m := range e.mechanisms {
+		m.step(e, stepIndex, target)
+	}
+	e.now = target
+	e.snapshots = append(e.snapshots, e.snapshot())
+}
+
+// stepSubsistence runs one subsistence year for one settlement: harvest, food
+// stock, famine, growth, and patch reconciliation. Census and abandonment are
+// later mechanisms.
+func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, target Time) {
+	cfg := e.cfg
+
+	// Harvest: a seeded draw per settlement and step.
+	rng := newStream(cfg.Seed, streamHarvest, uint64(index), stepIndex)
+	harvest := rng.NormFloat64()*cfg.HarvestStdDev + cfg.HarvestMean
+	harvest = math.Max(minHarvest, math.Min(maxHarvest, harvest))
+
+	poorHarvestID := EventID("")
+	if harvest < cfg.PoorHarvestThreshold {
+		poorHarvestID = e.emit(Event{
+			Time:       target,
+			Type:       EventPoorHarvest,
+			Subjects:   []string{s.ID},
+			After:      []Field{{Name: "harvest", Value: harvest}},
+			Reason:     "annual harvest index below PoorHarvestThreshold",
+			Importance: 0.35,
+			Recorded:   s.Literate && 0.35 >= recordImportance,
+			Evidence:   Derived,
+			Detail:     map[string]string{"settlement": s.ID, "harvest": fmt.Sprintf("%.6f", harvest)},
+		})
+		s.LastPoorHarvest = poorHarvestID
+	}
+
+	beforePopulation := s.Population
+	beforeFood := s.Food
+
+	production := s.Population * cfg.YieldPerCapita * harvest
+	consumption := s.Population * cfg.ConsumptionPerCapita
+	food := s.Food + production - consumption
+	storageCap := cfg.StorageYears * s.Population * cfg.ConsumptionPerCapita
+	if food > storageCap {
+		food = storageCap
+	}
+
+	famineID := EventID("")
+	if food < 0 {
+		deficit := -food
+		deaths := deficit / cfg.ConsumptionPerCapita
+		if deaths > s.Population {
+			deaths = s.Population
+		}
+		s.Population -= deaths
+		s.Food = 0
+
+		cause := s.LastPoorHarvest
+		reason := "food stock exhausted"
+		if cause == "" {
+			reason = "food stock exhausted with no recorded poor harvest"
+		}
+		famineID = e.emit(Event{
+			Time:       target,
+			Type:       EventFamine,
+			Subjects:   []string{s.ID},
+			Before:     []Field{{Name: "population", Value: beforePopulation}, {Name: "food", Value: beforeFood}},
+			After:      []Field{{Name: "population", Value: s.Population}, {Name: "food", Value: 0}, {Name: "deaths", Value: deaths}},
+			Cause:      cause,
+			Reason:     reason,
+			Importance: 0.85,
+			Recorded:   s.Literate && 0.85 >= recordImportance,
+			Evidence:   Derived,
+			Detail: map[string]string{
+				"settlement": s.ID,
+				"deaths":     fmt.Sprintf("%.6f", deaths),
+				"harvest":    fmt.Sprintf("%.6f", harvest),
+			},
+		})
+		s.LastFamine = famineID
+		if s.Literate {
+			if cause != "" {
+				s.FamineCauseBelief = "poor_harvest"
+				s.FamineCauseConfidence = 0.7
+			} else {
+				s.FamineCauseBelief = "unknown"
+				s.FamineCauseConfidence = 0.3
+			}
+		} else {
+			myth := newStream(cfg.Seed, streamMyth, uint64(index), stepIndex).IntN(len(mythCauses))
+			s.FamineCauseBelief = mythCauses[myth]
+			s.FamineCauseConfidence = 0.4
+		}
+		s.FamineBeliefAsOf = target
+	} else {
+		s.Food = food
+	}
+
+	// Logistic growth toward capacity, slowed when the food stock is thin.
+	if s.Population > 0 && s.Capacity > 0 {
+		growth := cfg.GrowthRatePerYear * s.Population * (1 - s.Population/s.Capacity)
+		if growth < 0 {
+			growth = 0
+		}
+		foodYears := s.Food / (s.Population * cfg.ConsumptionPerCapita)
+		growth *= clamp01(foodYears)
+		s.Population += growth
+		if s.Population > s.Capacity {
+			s.Population = s.Capacity
+		}
+	}
+
+	// Keep a materialized patch consistent with the aggregate.
+	if p, ok := e.patches[s.ID]; ok {
+		reconcilePatch(p, s.Population)
+	}
+}
+
+// abandon empties a settlement, drops its patch, and journals the event.
+func (e *Engine) abandon(s *Settlement, target Time, cause EventID) {
+	before := s.Population
+	s.Population = 0
+	s.Abandoned = true
+	delete(e.patches, s.ID)
+	e.emit(Event{
+		Time:       target,
+		Type:       EventSettlementAbandoned,
+		Subjects:   []string{s.ID},
+		Before:     []Field{{Name: "population", Value: before}},
+		After:      []Field{{Name: "population", Value: 0}},
+		Cause:      cause,
+		Reason:     "population fell below one person",
+		Importance: 0.9,
+		Recorded:   s.Literate && 0.9 >= recordImportance,
+		Evidence:   Derived,
+		Detail:     map[string]string{"settlement": s.ID},
+	})
+}
+
+// emit assigns the next sequence number and ID, fills in the branch, and
+// appends the event to the journal.
+func (e *Engine) emit(ev Event) EventID {
+	e.seq++
+	ev.ID = EventID(fmt.Sprintf("evt-%06d", e.seq))
+	ev.Branch = e.branch
+	ev.Seq = e.seq
+	e.events = append(e.events, cloneEvent(ev))
+	return ev.ID
+}
+
+// snapshot returns the current state as a Snapshot.
+func (e *Engine) snapshot() Snapshot {
+	snap := Snapshot{
+		Time:        e.now,
+		Sequence:    e.seq,
+		Settlements: append([]Settlement(nil), e.settlements...),
+	}
+	for _, s := range e.settlements {
+		snap.TotalPopulation += s.Population
+	}
+	return snap
+}
+
+// refreshCurrentSnapshot replaces the snapshot at the current time after a
+// command changed state without advancing time.
+func (e *Engine) refreshCurrentSnapshot() {
+	if n := len(e.snapshots); n > 0 && e.snapshots[n-1].Time == e.now {
+		e.snapshots[n-1] = e.snapshot()
+		return
+	}
+	e.snapshots = append(e.snapshots, e.snapshot())
+}
+
+// settlementIndex returns the index of a settlement by ID, or -1.
+func (e *Engine) settlementIndex(id string) int {
+	for i := range e.settlements {
+		if e.settlements[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+var mythCauses = []string{
+	"divine_wrath",
+	"bad_omens",
+	"cursed_water",
+	"ancestral_displeasure",
+	"wandering_spirits",
+}
+
+var nameStarts = []string{
+	"Ael", "Brin", "Cora", "Dun", "Eld", "Fen", "Gal", "Harrow",
+	"Isen", "Jor", "Kal", "Lor", "Mor", "Nur", "Orin", "Pel",
+	"Quen", "Rav", "Sil", "Taren", "Ul", "Vey", "Wren", "Yor", "Zel",
+}
+
+var nameEnds = []string{
+	"", "ia", "ath", "holm", "mere", "wick", "gard", "fell", "stead", "reach",
+}
+
+// settlementName returns a cosmetic settlement name derived from the seed and
+// founding order.
+func settlementName(seed, index uint64) string {
+	rng := newStream(seed, streamNaming, index, 0)
+	return nameStarts[rng.IntN(len(nameStarts))] + nameEnds[rng.IntN(len(nameEnds))]
+}
+
+// workersFor returns the working members of a household: at least one and at
+// least the floor of 40% of its members.
+func workersFor(members int) int {
+	if members <= 0 {
+		return 0
+	}
+	w := int(math.Floor(float64(members) * assumedWorkerShare))
+	if w < 1 {
+		w = 1
+	}
+	if w > members {
+		w = members
+	}
+	return w
+}
+
+// reconcilePatch makes a patch's household total match the settlement's
+// rounded population, adding or removing members deterministically.
+func reconcilePatch(p *Patch, population float64) {
+	target := int(math.Round(population))
+	if target < 0 {
+		target = 0
+	}
+	if len(p.Households) == 0 {
+		if target > 0 {
+			p.Households = []Household{{ID: 1, Members: target, Workers: workersFor(target)}}
+		}
+		return
+	}
+	current := p.Population()
+	switch {
+	case target > current:
+		add := target - current
+		h := len(p.Households)
+		base := add / h
+		extra := add % h
+		for i := range p.Households {
+			p.Households[i].Members += base
+			if i < extra {
+				p.Households[i].Members++
+			}
+		}
+	case target < current:
+		remove := current - target
+		// Remove the same share from every household, then mop up the
+		// rounding remainder in order.
+		share := float64(remove) / float64(current)
+		left := remove
+		for i := range p.Households {
+			if left == 0 {
+				break
+			}
+			h := &p.Households[i]
+			take := int(math.Floor(float64(h.Members) * share))
+			if take > left {
+				take = left
+			}
+			h.Members -= take
+			left -= take
+		}
+		for i := 0; i < len(p.Households) && left > 0; i++ {
+			if p.Households[i].Members > 0 {
+				p.Households[i].Members--
+				left--
+			}
+		}
+		// If the proportional pass could not remove enough (tiny shares),
+		// keep going round-robin until the target is reached.
+		for left > 0 && len(p.Households) > 0 {
+			progress := false
+			for i := range p.Households {
+				if left == 0 {
+					break
+				}
+				if p.Households[i].Members > 0 {
+					p.Households[i].Members--
+					left--
+					progress = true
+				}
+			}
+			if !progress {
+				break
+			}
+		}
+	}
+	kept := p.Households[:0]
+	for _, h := range p.Households {
+		if h.Members <= 0 {
+			continue
+		}
+		h.Workers = workersFor(h.Members)
+		kept = append(kept, h)
+	}
+	p.Households = kept
+}
+
+// newStream returns a deterministic random stream derived from the master
+// seed, a stream name, an entity index, and a step.
+func newStream(seed, stream, entity, step uint64) *rand.Rand {
+	a := mix64(seed ^ (stream << 48) ^ (entity * 0x9e3779b97f4a7c15) ^ mix64(step+1))
+	b := mix64(a ^ 0xd1b54a32d192ed03)
+	return rand.New(rand.NewPCG(a, b))
+}
+
+// mix64 is the SplitMix64 finalizer.
+func mix64(x uint64) uint64 {
+	x += 0x9e3779b97f4a7c15
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	return x ^ (x >> 31)
+}

@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package simulation
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+
+	"github.com/mattrcole/yaee/simulation/internal/cerrs"
+)
+
+const (
+	// ArtifactMagic is the identifier at the start of a simulation artifact.
+	ArtifactMagic = "SIMU"
+	// ArtifactFormatVersion is the format version Write produces and Read
+	// accepts.
+	ArtifactFormatVersion = 2
+	// Version is the simulation module version recorded in artifacts.
+	Version = "0.2.0-alpha"
+)
+
+// ErrMechanismMismatch means the mechanisms recorded in the artifact differ
+// from the mechanisms registered in this build.
+const ErrMechanismMismatch = cerrs.Error("simulation: mechanisms differ from this build")
+
+// artifact is the on-disk form of an Engine. The field order is the order
+// encoding/json writes.
+type artifact struct {
+	Magic             string            `json:"magic"`
+	FormatVersion     int               `json:"format_version"`
+	SimulationVersion string            `json:"simulation_version"`
+	Mechanisms        []MechanismInfo   `json:"mechanisms"`
+	Config            Config            `json:"config"`
+	Substrate         *Substrate        `json:"substrate"`
+	Branch            string            `json:"branch"`
+	Now               Time              `json:"time_days"`
+	Sequence          uint64            `json:"sequence"`
+	NextSettlement    int               `json:"next_settlement"`
+	NextEntity        int               `json:"next_entity"`
+	NextRelation      int               `json:"next_relation"`
+	Entities          []Entity          `json:"entities"`
+	Relations         []Relation        `json:"relations"`
+	Events            []Event           `json:"events"`
+	Settlements       []Settlement      `json:"settlements"`
+	Snapshots         []Snapshot        `json:"snapshots"`
+	Patches           map[string]*Patch `json:"patches"`
+}
+
+// Write encodes the engine as a simulation artifact.
+//
+// The encoding is one JSON object, followed by a newline, as specified in
+// docs/artifact.md. Equal engines write equal bytes on one architecture.
+func (e *Engine) Write(w io.Writer) error {
+	entities := e.entities
+	if entities == nil {
+		entities = []Entity{}
+	}
+	relations := e.relations
+	if relations == nil {
+		relations = []Relation{}
+	}
+	a := artifact{
+		Magic:             ArtifactMagic,
+		FormatVersion:     ArtifactFormatVersion,
+		SimulationVersion: Version,
+		Mechanisms:        mechanismInfos(e.mechanisms),
+		Config:            e.cfg,
+		Substrate:         e.sub,
+		Branch:            e.branch,
+		Now:               e.now,
+		Sequence:          e.seq,
+		NextSettlement:    e.nextSettlement,
+		NextEntity:        e.nextEntity,
+		NextRelation:      e.nextRelation,
+		Entities:          entities,
+		Relations:         relations,
+		Events:            e.events,
+		Settlements:       e.settlements,
+		Snapshots:         e.snapshots,
+		Patches:           e.patches,
+	}
+	data, err := json.Marshal(a)
+	if err != nil {
+		return fmt.Errorf("simulation: encoding artifact: %w", err)
+	}
+	data = append(data, '\n')
+	_, err = w.Write(data)
+	return err
+}
+
+// Read decodes a simulation artifact written by Write.
+//
+// It returns an error wrapping ErrNotArtifact, ErrUnsupportedVersion,
+// ErrMechanismMismatch, or ErrCorrupt when the data is not a valid artifact.
+func Read(r io.Reader) (*Engine, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	var a artifact
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&a); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("%w: trailing data after the artifact object", ErrCorrupt)
+	}
+	if a.Magic != ArtifactMagic {
+		return nil, fmt.Errorf("%w: magic %q is not %q", ErrNotArtifact, a.Magic, ArtifactMagic)
+	}
+	if a.FormatVersion != ArtifactFormatVersion {
+		return nil, fmt.Errorf("%w: format version %d, want %d", ErrUnsupportedVersion, a.FormatVersion, ArtifactFormatVersion)
+	}
+	if err := checkMechanisms(a.Mechanisms); err != nil {
+		return nil, err
+	}
+	if err := a.Config.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	if a.Substrate == nil || len(a.Substrate.Cells) == 0 {
+		return nil, fmt.Errorf("%w: artifact has no substrate", ErrCorrupt)
+	}
+	if a.Branch == "" {
+		return nil, fmt.Errorf("%w: artifact has no branch", ErrCorrupt)
+	}
+	if len(a.Snapshots) == 0 || a.Snapshots[len(a.Snapshots)-1].Time != a.Now {
+		return nil, fmt.Errorf("%w: snapshots do not end at the artifact time", ErrCorrupt)
+	}
+	if a.Sequence != uint64(len(a.Events)) {
+		return nil, fmt.Errorf("%w: sequence %d does not match %d events", ErrCorrupt, a.Sequence, len(a.Events))
+	}
+	for i, ev := range a.Events {
+		if ev.ID == "" || ev.Seq != uint64(i+1) {
+			return nil, fmt.Errorf("%w: event %d has id %q sequence %d, want sequence %d", ErrCorrupt, i, ev.ID, ev.Seq, i+1)
+		}
+	}
+	for i, en := range a.Entities {
+		if en.ID == "" || en.Kind == "" {
+			return nil, fmt.Errorf("%w: entity %d has empty id or kind", ErrCorrupt, i)
+		}
+	}
+	for i, rel := range a.Relations {
+		if rel.ID == "" || rel.Kind == "" || rel.From == "" || rel.To == "" {
+			return nil, fmt.Errorf("%w: relation %d has an empty field", ErrCorrupt, i)
+		}
+	}
+	patches := a.Patches
+	if patches == nil {
+		patches = make(map[string]*Patch)
+	}
+	entities := a.Entities
+	if entities == nil {
+		entities = []Entity{}
+	}
+	relations := a.Relations
+	if relations == nil {
+		relations = []Relation{}
+	}
+	return &Engine{
+		cfg:            a.Config,
+		sub:            a.Substrate,
+		mechanisms:     orderedMechanisms(mechanismRegistry),
+		branch:         a.Branch,
+		now:            a.Now,
+		seq:            a.Sequence,
+		nextSettlement: a.NextSettlement,
+		nextEntity:     a.NextEntity,
+		nextRelation:   a.NextRelation,
+		events:         a.Events,
+		settlements:    a.Settlements,
+		snapshots:      a.Snapshots,
+		patches:        patches,
+		entities:       entities,
+		relations:      relations,
+	}, nil
+}
+
+// Marshal returns the artifact bytes of Write.
+func (e *Engine) Marshal() ([]byte, error) {
+	var buf bytes.Buffer
+	if err := e.Write(&buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// checkMechanisms verifies that an artifact's mechanism list equals this
+// build's registered mechanisms in order, name, phase, and stream.
+func checkMechanisms(recorded []MechanismInfo) error {
+	registered := Mechanisms()
+	if len(recorded) != len(registered) {
+		return fmt.Errorf("%w: artifact records %d mechanisms, this build has %d", ErrMechanismMismatch, len(recorded), len(registered))
+	}
+	for i := range registered {
+		a, b := recorded[i], registered[i]
+		if a.Name != b.Name || a.Phase != b.Phase || a.Stream != b.Stream {
+			return fmt.Errorf("%w: mechanism %d is %q (phase %d, stream %d), this build has %q (phase %d, stream %d)",
+				ErrMechanismMismatch, i, a.Name, a.Phase, a.Stream, b.Name, b.Phase, b.Stream)
+		}
+	}
+	return nil
+}
