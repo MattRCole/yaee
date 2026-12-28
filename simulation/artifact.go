@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/mattrcole/yaee/simulation/internal/cerrs"
 )
@@ -18,7 +19,7 @@ const (
 	// accepts.
 	ArtifactFormatVersion = 2
 	// Version is the simulation module version recorded in artifacts.
-	Version = "0.2.0-alpha"
+	Version = "0.3.0-alpha"
 )
 
 // ErrMechanismMismatch means the mechanisms recorded in the artifact differ
@@ -137,14 +138,28 @@ func Read(r io.Reader) (*Engine, error) {
 			return nil, fmt.Errorf("%w: event %d has id %q sequence %d, want sequence %d", ErrCorrupt, i, ev.ID, ev.Seq, i+1)
 		}
 	}
+	entityIDs := make(map[string]bool, len(a.Entities))
 	for i, en := range a.Entities {
 		if en.ID == "" || en.Kind == "" {
 			return nil, fmt.Errorf("%w: entity %d has empty id or kind", ErrCorrupt, i)
 		}
+		if entityIDs[en.ID] {
+			return nil, fmt.Errorf("%w: duplicate entity id %q", ErrCorrupt, en.ID)
+		}
+		entityIDs[en.ID] = true
 	}
 	for i, rel := range a.Relations {
 		if rel.ID == "" || rel.Kind == "" || rel.From == "" || rel.To == "" {
 			return nil, fmt.Errorf("%w: relation %d has an empty field", ErrCorrupt, i)
+		}
+		if !entityIDs[rel.From] || !entityIDs[rel.To] {
+			return nil, fmt.Errorf("%w: relation %q names an unknown entity", ErrCorrupt, rel.ID)
+		}
+		if math.IsNaN(rel.Strength) || math.IsInf(rel.Strength, 0) || rel.Strength < 0 || rel.Strength > 1 {
+			return nil, fmt.Errorf("%w: relation %q has strength %v outside [0, 1]", ErrCorrupt, rel.ID, rel.Strength)
+		}
+		if rel.Until != 0 && rel.Until < rel.Since {
+			return nil, fmt.Errorf("%w: relation %q ends at %d before it begins at %d", ErrCorrupt, rel.ID, rel.Until, rel.Since)
 		}
 	}
 	patches := a.Patches

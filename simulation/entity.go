@@ -83,6 +83,12 @@ func (en Entity) clone() Entity {
 // Relation is a typed, time-scoped edge between two entities. It is the only
 // way the simulation represents membership, allegiance, authority, or
 // territorial control; none of these are fields on an entity.
+//
+// A relation holds from Since (inclusive) until Until (exclusive). Until 0
+// means it still holds. Membership history is therefore carried by the
+// relation's own interval, not by snapshots: several relations of the same
+// kind between the same entities may exist in sequence, and ended relations
+// stay in the artifact and journal.
 type Relation struct {
 	// ID is unique in the engine's branch, "relation-%04d".
 	ID string `json:"id"`
@@ -101,6 +107,12 @@ type Relation struct {
 	Strength float64 `json:"strength"`
 	// Attributes are optional stable name/value data.
 	Attributes map[string]string `json:"attributes,omitempty"`
+}
+
+// ActiveAt reports whether r holds at time t: r.Since <= t and either r.Until
+// is 0 or t < r.Until.
+func (r Relation) ActiveAt(t Time) bool {
+	return r.Since <= t && (r.Until == 0 || t < r.Until)
 }
 
 func (r Relation) clone() Relation {
@@ -142,7 +154,8 @@ func (e *Engine) Relations() []Relation {
 	return out
 }
 
-// RelationsFrom returns the relations whose source is id, in creation order.
+// RelationsFrom returns every relation whose source is id, active or ended,
+// in creation order.
 func (e *Engine) RelationsFrom(id string) []Relation {
 	out := []Relation{}
 	for _, r := range e.relations {
@@ -153,13 +166,80 @@ func (e *Engine) RelationsFrom(id string) []Relation {
 	return out
 }
 
-// RelationsTo returns the relations whose target is id, in creation order.
+// RelationsTo returns every relation whose target is id, active or ended, in
+// creation order.
 func (e *Engine) RelationsTo(id string) []Relation {
 	out := []Relation{}
 	for _, r := range e.relations {
 		if r.To == id {
 			out = append(out, r.clone())
 		}
+	}
+	return out
+}
+
+// RelationQuery filters relations.
+//
+// It keeps only relations that held at AsOf, so it returns the relations in
+// force at a moment, not the full history; use Relations, RelationsFrom, or
+// RelationsTo for the history.
+type RelationQuery struct {
+	// Kind, if not empty, matches the relation kind.
+	Kind string `json:"kind,omitempty"`
+	// From, if not empty, matches the source entity ID.
+	From string `json:"from,omitempty"`
+	// To, if not empty, matches the target entity ID.
+	To string `json:"to,omitempty"`
+	// AsOf keeps only relations that held at this time (FromDays <= AsOf and
+	// ToDays is 0 or AsOf < ToDays). 0 means the engine's current time.
+	AsOf Time `json:"as_of_days,omitempty"`
+}
+
+// QueryRelations returns the relations matching q that were active at q.AsOf
+// (or now when AsOf is 0), in creation order. It is a pure read.
+func (e *Engine) QueryRelations(q RelationQuery) []Relation {
+	asOf := q.AsOf
+	if asOf <= 0 {
+		asOf = e.now
+	}
+	out := []Relation{}
+	for _, r := range e.relations {
+		if q.Kind != "" && r.Kind != q.Kind {
+			continue
+		}
+		if q.From != "" && r.From != q.From {
+			continue
+		}
+		if q.To != "" && r.To != q.To {
+			continue
+		}
+		if !r.ActiveAt(asOf) {
+			continue
+		}
+		out = append(out, r.clone())
+	}
+	return out
+}
+
+// AuthoritiesAt returns the active relations of kind "controls" or "claims"
+// whose target is placeID, at asOf (0 means now), in creation order. It is
+// the query for overlapping and nested authority at a place.
+func (e *Engine) AuthoritiesAt(placeID string, asOf Time) []Relation {
+	if asOf <= 0 {
+		asOf = e.now
+	}
+	out := []Relation{}
+	for _, r := range e.relations {
+		if r.To != placeID {
+			continue
+		}
+		if r.Kind != RelationControls && r.Kind != RelationClaims {
+			continue
+		}
+		if !r.ActiveAt(asOf) {
+			continue
+		}
+		out = append(out, r.clone())
 	}
 	return out
 }
@@ -238,6 +318,46 @@ func (e *Engine) AddRelation(kind, from, to string, strength float64) (Relation,
 			"from":     from,
 			"to":       to,
 			"strength": fmt.Sprintf("%.6f", strength),
+		},
+	})
+	return r.clone(), nil
+}
+
+// EndRelation ends an active relation at the current time.
+//
+// It returns an error wrapping ErrNotFound for an unknown relation and
+// ErrInvalidRelation if the relation has already ended.
+func (e *Engine) EndRelation(id string) (Relation, error) {
+	idx := -1
+	for i := range e.relations {
+		if e.relations[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Relation{}, fmt.Errorf("%w: relation %q", ErrNotFound, id)
+	}
+	r := &e.relations[idx]
+	if r.Until != 0 {
+		return Relation{}, fmt.Errorf("%w: relation %q already ended at day %d", ErrInvalidRelation, id, r.Until)
+	}
+	r.Until = e.now
+	e.emit(Event{
+		Time:       e.now,
+		Type:       EventRelationEnded,
+		Subjects:   []string{r.From, r.To},
+		Before:     []Field{{Name: "to_days", Value: 0}},
+		After:      []Field{{Name: "to_days", Value: float64(r.Until)}},
+		Reason:     "GM ended a relation",
+		Importance: 0.1,
+		Recorded:   false,
+		Evidence:   Observed,
+		Detail: map[string]string{
+			"relation": id,
+			"kind":     r.Kind,
+			"from":     r.From,
+			"to":       r.To,
 		},
 	})
 	return r.clone(), nil

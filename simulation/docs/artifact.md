@@ -21,7 +21,7 @@ Constants:
 |---|---|
 | `ArtifactMagic` | `SIMU` |
 | `ArtifactFormatVersion` | `2` |
-| `Version` (`simulation_version`) | `0.2.0-alpha` |
+| `Version` (`simulation_version`) | `0.3.0-alpha` |
 
 A reader **must** reject a file whose `magic` is not `SIMU` and a file whose
 `format_version` is not `2`. A reader should ignore unknown members if a
@@ -34,7 +34,7 @@ from this document.
 |---|---|---|
 | `magic` | string | Must be `SIMU` |
 | `format_version` | integer | Must be 2 |
-| `simulation_version` | string | Version of the simulation module that wrote it, `0.2.0-alpha` today |
+| `simulation_version` | string | Version of the simulation module that wrote it, `0.3.0-alpha` today |
 | `mechanisms` | array | The mechanisms in run order (section 3) |
 | `config` | object | The full `Config` (section 4) |
 | `substrate` | object | The static `Substrate` (section 5), including the cell table |
@@ -150,6 +150,8 @@ An array of `Relation` objects in creation order. Each has:
 
 Standard relation kinds: `member_of` (member to group; no territory implied), `subject_of` (subject to polity or institution), `controls` (polity/institution to place; optional and non-exclusive), `claims` (polity/institution to place), `meets_at` (group to place; no control).
 
+A relation holds on the half-open interval `[from_days, to_days)`; `to_days` 0 means it still holds. Ended relations are kept in the array; active-at-time queries use the interval. See [entity-contract.md](entity-contract.md).
+
 ## 8. `events`
 
 Each event is an array entry with these members in order (omitted when empty:
@@ -225,8 +227,11 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
 9. `sequence` equals the number of events; otherwise `ErrCorrupt`.
 10. For event `i` (0-based), `id` is non-empty and `sequence` is `i+1`;
     otherwise `ErrCorrupt`.
-11. Every entity has a non-empty `id` and `kind`; otherwise `ErrCorrupt`.
-12. Every relation has non-empty `id`, `kind`, `from`, and `to`; otherwise
+11. Every entity has a non-empty, unique `id` and a non-empty `kind`;
+    otherwise `ErrCorrupt`.
+12. Every relation has non-empty `id`, `kind`, `from`, and `to`; both
+    endpoints are entities in the artifact; `strength` is finite and in
+    `[0, 1]`; and `to_days` is 0 or at least `from_days`; otherwise
     `ErrCorrupt`.
 
 All errors wrap one of the sentinels `ErrNotArtifact`, `ErrUnsupportedVersion`,

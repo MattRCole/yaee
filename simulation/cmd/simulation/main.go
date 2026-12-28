@@ -45,6 +45,9 @@ Commands:
   explain     Show an event's cause chain and consequences as JSON.
   mechanisms  List the registered mechanisms in run order as JSON.
   entities    List an artifact's entities and relations as JSON.
+  add-entity  Add an entity to an artifact.
+  add-relation Add a relation between two entities in an artifact.
+  end-relation End an active relation in an artifact.
   materialize Materialize a settlement's fine detail in an artifact.
   override    Apply a GM override to an artifact.
   branch      Fork an artifact onto a new branch.
@@ -91,6 +94,12 @@ func run(ctx context.Context, args []string) int {
 		err = mechanismsCommand(args[1:])
 	case "entities":
 		err = entitiesCommand(args[1:])
+	case "add-entity":
+		err = addEntityCommand(args[1:])
+	case "add-relation":
+		err = addRelationCommand(args[1:])
+	case "end-relation":
+		err = endRelationCommand(args[1:])
 	case "materialize":
 		err = materializeCommand(args[1:])
 	case "override":
@@ -381,6 +390,8 @@ func entitiesCommand(args []string) error {
 	kind := fs.String("kind", "", "only entities of this kind")
 	relation := fs.String("relation", "", "only relations of this kind")
 	entityID := fs.String("entity", "", "only this entity and its relations")
+	asOf := fs.Int64("as-of-days", 0, "show relations active at this day; 0 means current time")
+	allRelations := fs.Bool("all-relations", false, "show ended relations too")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -398,8 +409,14 @@ func entitiesCommand(args []string) error {
 		}
 		entities = append(entities, en)
 	}
+	var candidates []simulation.Relation
+	if *allRelations {
+		candidates = eng.Relations()
+	} else {
+		candidates = eng.QueryRelations(simulation.RelationQuery{AsOf: simulation.Time(*asOf)})
+	}
 	relations := []simulation.Relation{}
-	for _, r := range eng.Relations() {
+	for _, r := range candidates {
 		if *relation != "" && r.Kind != *relation {
 			continue
 		}
@@ -412,6 +429,73 @@ func entitiesCommand(args []string) error {
 		Entities  []simulation.Entity   `json:"entities"`
 		Relations []simulation.Relation `json:"relations"`
 	}{entities, relations})
+	return nil
+}
+
+func addEntityCommand(args []string) error {
+	fs := flag.NewFlagSet("add-entity", flag.ContinueOnError)
+	in := fs.String("in", "", "input simulation artifact (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	kind := fs.String("kind", "", "entity kind, such as people, polity, institution, person (required)")
+	name := fs.String("name", "", "display name")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" || *kind == "" {
+		return usageError{msg: "add-entity needs -in, -out, and -kind"}
+	}
+	eng := loadEngine(*in)
+	en, err := eng.AddEntity(*kind, *name)
+	if err != nil {
+		return err
+	}
+	saveEngine(eng, *out)
+	writeJSON(en)
+	return nil
+}
+
+func addRelationCommand(args []string) error {
+	fs := flag.NewFlagSet("add-relation", flag.ContinueOnError)
+	in := fs.String("in", "", "input simulation artifact (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	kind := fs.String("kind", "", "relation kind, such as controls, claims, member_of, subject_of, meets_at (required)")
+	from := fs.String("from", "", "source entity id (required)")
+	to := fs.String("to", "", "target entity id (required)")
+	strength := fs.Float64("strength", 1, "relation strength, 0 to 1")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" || *kind == "" || *from == "" || *to == "" {
+		return usageError{msg: "add-relation needs -in, -out, -kind, -from, and -to"}
+	}
+	eng := loadEngine(*in)
+	r, err := eng.AddRelation(*kind, *from, *to, *strength)
+	if err != nil {
+		return err
+	}
+	saveEngine(eng, *out)
+	writeJSON(r)
+	return nil
+}
+
+func endRelationCommand(args []string) error {
+	fs := flag.NewFlagSet("end-relation", flag.ContinueOnError)
+	in := fs.String("in", "", "input simulation artifact (required)")
+	out := fs.String("out", "", "output simulation artifact (required)")
+	id := fs.String("relation", "", "relation id (required)")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" || *out == "" || *id == "" {
+		return usageError{msg: "end-relation needs -in, -out, and -relation"}
+	}
+	eng := loadEngine(*in)
+	r, err := eng.EndRelation(*id)
+	if err != nil {
+		return err
+	}
+	saveEngine(eng, *out)
+	writeJSON(r)
 	return nil
 }
 

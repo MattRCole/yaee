@@ -12,9 +12,9 @@ changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
 
 ## Status
 
-The module is at version `0.2.0-alpha`. It has the simulation kernel and the
-first subsistence slice, and now a mechanism scheduler and a plural entity and
-relation store:
+The module is at version `0.3.0-alpha`. It has the simulation kernel and the
+first subsistence slice, a mechanism scheduler, and a plural entity and
+relation store with a relation lifecycle:
 
 - a static `Substrate` read from a yaee world (coarse lat/lon cells with land
   fraction, elevation, temperature, precipitation, coastal distance,
@@ -30,6 +30,8 @@ relation store:
 - an entity and relation store where membership, allegiance, authority, and
   territorial control are typed, time-scoped relations, so a people or polity
   may have no territory and a place may be controlled by several entities;
+  relations can be ended later, and as-of queries find who had authority at a
+  place at a past time;
 - an append-only journal of `Event`s;
 - pure queries for truth, record, and belief, with gaps reported rather than
   hidden;
@@ -119,6 +121,7 @@ No query changes state: only `Advance`, `Override`, `Materialize`, `Branch`,
 | `internal/cerrs` | Constant sentinel errors |
 | `cmd/simulation` | The development command |
 | `docs/mechanism-contract.md` | Mechanism registration, phases, streams, and step order |
+| `docs/entity-contract.md` | Entities, typed relations, validity intervals, and as-of queries |
 | `docs/level-contract.md` | How coarse and fine levels refine each other |
 | `docs/event-schema.md` | Event schema, event types, recording and belief rules |
 | `docs/query-contract.md` | Views, queries, facts, gaps, causal chains |
@@ -165,6 +168,7 @@ branch, err := eng.Branch("what-if")
 
 polity, err := eng.AddEntity(simulation.EntityPolity, "Kingdom")
 rel, err := eng.AddRelation(simulation.RelationControls, polity.ID, "settlement-0001", 1)
+ended, err := eng.EndRelation(rel.ID)
 ```
 
 Mechanisms and the entity store (read-only):
@@ -172,7 +176,10 @@ Mechanisms and the entity store (read-only):
 ```go
 mechs := simulation.Mechanisms()
 entities := eng.Entities()
-authorities := eng.RelationsTo("settlement-0001")
+authorities := eng.AuthoritiesAt("settlement-0001", 0) // 0 means now
+past := eng.QueryRelations(simulation.RelationQuery{
+    To: "settlement-0001", Kind: simulation.RelationControls, AsOf: 365,
+})
 ```
 
 Saving and loading:
@@ -206,6 +213,17 @@ go run ./cmd/simulation explain -in ../tmp/sim.json -event evt-000019
 # Inspect mechanisms and entities.
 go run ./cmd/simulation mechanisms
 go run ./cmd/simulation entities -in ../tmp/sim.json -kind settlement
+
+# Add a non-territorial people, place a person in it, end the membership.
+go run ./cmd/simulation add-entity -in ../tmp/sim.json -out ../tmp/sim-e1.json \
+  -kind people -name "Diaspora"
+go run ./cmd/simulation add-entity -in ../tmp/sim-e1.json -out ../tmp/sim-e2.json \
+  -kind person -name "A wanderer"
+go run ./cmd/simulation add-relation -in ../tmp/sim-e2.json -out ../tmp/sim-e3.json \
+  -kind member_of -from entity-0002 -to entity-0001 -strength 1
+go run ./cmd/simulation entities -in ../tmp/sim-e3.json -entity entity-0001
+go run ./cmd/simulation end-relation -in ../tmp/sim-e3.json -out ../tmp/sim-e4.json \
+  -relation relation-0001
 
 # Materialize a settlement, override it, or fork the history.
 go run ./cmd/simulation materialize -in ../tmp/sim.json -out ../tmp/sim-mat.json \
@@ -281,13 +299,26 @@ as JSON.
 | `-kind` | string | all | entity kind |
 | `-relation` | string | all | relation kind |
 | `-entity` | string | all | only this entity and its relations |
+| `-as-of-days` | int64 | 0 | show relations active at this day; 0 means current time |
+| `-all-relations` | bool | false | show ended relations too |
+
+`add-entity`: `-in`, `-out`, `-kind` (all required), `-name` (default empty).
+It writes `entity_added` and prints the new entity.
+
+`add-relation`: `-in`, `-out`, `-kind`, `-from`, `-to` (all required),
+`-strength` (float64, default 1). It writes `relation_added` and prints the new
+relation.
+
+`end-relation`: `-in`, `-out`, `-relation` (all required). It sets the end
+time to the artifact's current time, writes `relation_ended`, and prints the
+ended relation.
 
 `explain`: `-in` (required), `-event` (required).
 `materialize`: `-in`, `-out`, `-settlement` (all required).
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.2.0-alpha`.
+`version` prints `0.3.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -324,7 +355,7 @@ go test ./...
 The tests use a tiny generated yaee world (4 plates, 2000 km sample spacing,
 no tectonic motion) and a famine-prone config so that a full run takes
 milliseconds. They cover config validation, substrate coverage and attributes,
-mechanism order and no-op invariance, entity/relation store invariants,
-determinism, invariants, causal chains, query views and gaps, artifact round
-trips and errors, branch isolation, override journaling, and materialization
-conservation and surprise budgets.
+mechanism order and no-op invariance, entity/relation invariants, relation
+lifecycle and as-of queries, determinism, invariants, causal chains, query
+views and gaps, artifact round trips and errors, branch isolation, override
+journaling, and materialization conservation and surprise budgets.

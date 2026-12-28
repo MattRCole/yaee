@@ -186,24 +186,27 @@ type CausalChain struct {
 
 ## 5. Entities and relations
 
-The entity and relation store is read with:
+The full contract is [entity-contract.md](entity-contract.md). In short:
 
-- `Entities() []Entity` and `Entity(id string) (Entity, bool)`
-- `Relations() []Relation`, `RelationsFrom(id string) []Relation`, and
-  `RelationsTo(id string) []Relation`
-
-All return deep copies in creation order. Settlement entities exist from
-founding with kind `settlement`; `AddEntity` and `AddRelation` are the commands
-that add others. `AddEntity` journals `entity_added` and `AddRelation` journals
-`relation_added` (both importance 0.1, `recorded: false`, evidence
-`observed`). A relation is the only way membership, allegiance, authority, or
-territorial control is expressed: a people or polity can have no `controls`
-relations at all, a place can have several `controls` relations at once, and a
-relation's `to_days` of 0 means it still holds.
+- Reads: `Entities()`, `Entity(id)`, `Relations()`, `RelationsFrom(id)`,
+  `RelationsTo(id)`, `QueryRelations(RelationQuery)`, and
+  `AuthoritiesAt(placeID, asOf)`. All return deep copies in creation order
+  and never change the engine.
+- `Relations()`, `RelationsFrom`, and `RelationsTo` return the full history,
+  including ended relations. `QueryRelations` returns only relations active at
+  its `AsOf` time (0 means now); `AuthoritiesAt` returns active `controls` and
+  `claims` relations on a place, which is how overlapping and nested authority
+  is queried.
+- A relation holds on the half-open interval `[from_days, to_days)`; `to_days`
+  0 means it still holds. `Relation.ActiveAt(t)` is the exact test.
+- Commands: `AddEntity` journals `entity_added`, `AddRelation` journals
+  `relation_added`, and `EndRelation` sets the end time and journals
+  `relation_ended` (all importance 0.1, `recorded: false`, evidence
+  `observed`). A people or polity may have no `controls` relations at all, and
+  a place may have several `controls` relations at once.
 
 Slice 1's fact queries (`population`, `famine_cause`) do not read the entity
-and relation store yet; later mechanisms will, and `RelationsTo(place)` is the
-shape of "who has authority at this place".
+and relation store yet; later mechanisms will.
 
 ## 6. Purity
 

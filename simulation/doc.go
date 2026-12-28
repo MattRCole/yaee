@@ -17,9 +17,11 @@
 //
 // Mechanisms are registered in the package and run in phase order each step
 // (Mechanisms reports them); see docs/mechanism-contract.md. Entities and
-// typed, time-scoped relations (AddEntity, AddRelation, Entities, Relations)
-// are independent of territory, so a people or polity may have no territory
-// and a place may have overlapping authorities.
+// typed, time-scoped relations (AddEntity, AddRelation, EndRelation, Entities,
+// Relations, QueryRelations, AuthoritiesAt) are independent of territory, so a
+// people or polity may have no territory, a place may have overlapping
+// authorities, and authority can be queried at any past time; see
+// docs/entity-contract.md.
 //
 // Start from DefaultConfig and a world produced by yaee:
 //

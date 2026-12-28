@@ -11,17 +11,19 @@ background, not a specification.
 
 ## Status
 
-Version `0.2.0-alpha`. These milestones are done:
+Version `0.3.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
    (0.2.0-alpha).
+3. Entity and relation lifecycle and as-of queries (0.3.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
-relation invariants, deterministic runs, journal invariants, causal chains, the
-three query views, artifact round trips and errors, branch isolation,
-overrides, and materialization conservation and the surprise budget.
+relation invariants, relation lifecycle and as-of queries, deterministic runs,
+journal invariants, causal chains, the three query views, artifact round trips
+and errors, branch isolation, overrides, and materialization conservation and
+the surprise budget.
 
 The old 0.1.0-alpha output ordering changed: events now run in mechanism phase
 order (all settlements' subsistence events, then all censuses, then all
@@ -126,8 +128,12 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   other kind) with `from_days`, optional `to_days`, and strength 0 to 1.
   Territorial control is an optional, non-exclusive relation, so a people or
   polity can have no territory, a polity can be nested in another, and a place
-  can be controlled by several entities. `AddEntity` and `AddRelation` are
-  journaled commands.
+  can be controlled by several entities. Relations hold on `[from_days,
+  to_days)`; ended relations stay in the artifact and journal. `AddEntity`,
+  `AddRelation`, and `EndRelation` are journaled commands; `QueryRelations` and
+  `AuthoritiesAt` read relations as of a time, and `Relations`,
+  `RelationsFrom`, `RelationsTo` return the full history. The contract is
+  `docs/entity-contract.md`.
 - **Subsistence mechanism**: per settlement and step, a seeded harvest index
   `N(HarvestMean, HarvestStdDev)` clamped to `[0.05, 2.5]`; production
   `pop * YieldPerCapita * harvest`; consumption `pop * ConsumptionPerCapita`;
@@ -172,6 +178,7 @@ Settled:
 | Randomness | SplitMix64-seeded PCG streams keyed by `(Seed, stream, entity, step)`; one stream per mechanism, never a shared or clock-seeded source. |
 | Mechanism schedule | Mechanisms have a unique name, a phase (lower runs first; registration order breaks ties within a phase), an optional stream number, and a description. The schedule is recorded in the artifact and checked on read. |
 | Entities and membership | Entities are independent of substrate cells; membership, allegiance, authority, and territory are typed, time-scoped relations. Polities may be non-territorial, nested, or overlapping. |
+| Relation history | Relations hold on `[from_days, to_days)`; ended relations are kept, and as-of membership/authority is derived from intervals rather than from entity snapshots. |
 | Coarse substrate | Lat/lon cells of `CellDegrees` (default 5°) sampled from the nearest yaee samples; height from `eroded_elevation` if present, else `elevation`. |
 | Missing inputs in slice 1 | Temperature and precipitation attributes are used when present; documented fallbacks otherwise. Flora, fauna, and freshwater features are not modelled yet. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
@@ -187,9 +194,13 @@ Open questions:
   (households, cohorts, named individuals)? Slice 1 has only households.
 - How does the GM request "more detail" without knowing internal IDs? The
   command has a settlement ID; a world query by lat/lon is an obvious addition.
-- Should snapshots carry the entity and relation store as well, so as-of
-  queries can see past membership and territory? Today snapshots hold
-  settlements only and entities/relations are current state.
+- Should snapshots carry the entity and relation store as well, or is the
+  relation interval plus journal enough for every as-of query? Today snapshots
+  hold settlements only, and relation intervals answer as-of membership and
+  authority.
+- How is an entity's own dissolution represented? Today a polity's fall is the
+  ending of its relations; an `ended_days` and `EndEntity` command are not
+  built.
 - Which evidence labels belong on beliefs and records versus events? Slice 1
   uses `uncertain` for beliefs and `observed`/`derived` for events.
 - How are snapshots spaced at full scale (every step, every N steps, or
@@ -247,7 +258,31 @@ Done when:
 - State and snapshots for a given seed are unchanged from 0.1.0-alpha; the
   event-order change is documented and versioned.
 
-### 3. Freshwater and land-use substrate
+### 3. Entity and relation lifecycle and queries (done, 0.3.0-alpha)
+
+Make the entity and relation store usable as the social substrate: relations
+can end, and authority and membership can be queried at a chosen time.
+
+Done when:
+
+- A relation holds on `[from_days, to_days)`, `Relation.ActiveAt` tests it, and
+  ending a relation journals `relation_ended` with before/after `to_days`.
+- `QueryRelations` filters by kind, from, to, and as-of time; `AuthoritiesAt`
+  returns every active `controls` and `claims` relation on a place; `Relations`,
+  `RelationsFrom`, and `RelationsTo` keep the full history including ended
+  relations.
+- Ending an already-ended relation returns `ErrInvalidRelation`; an unknown
+  relation returns `ErrNotFound`.
+- Overlapping control, nested polities, non-territorial groups, and plural
+  membership are covered by tests; an ended relation's interval survives an
+  artifact round trip.
+- Artifact `Read` rejects relations with unknown endpoints, bad strength, or
+  an end before their start, and duplicate entity IDs.
+- The command can add entities, add relations, and end relations, and
+  `entities` shows active relations by default or history with
+  `-all-relations`.
+
+### 4. Freshwater and land-use substrate
 
 Add water features to the substrate: rivers and lakes from erosion's
 `drainage_area`/`receiver` attributes when present, groundwater proxies, and
@@ -256,14 +291,14 @@ agriculture should depend on it. Done when the substrate exposes per-cell
 freshwater and the siting test shows settlements prefer it and the result is
 deterministic.
 
-### 4. Flora, fauna, and carrying capacity
+### 5. Flora, fauna, and carrying capacity
 
 Add biome/plant/animal resources as substrate or coarse state, with
 carrying capacity driven by them rather than the slice-1 heuristic. Done when a
 world with the same seed has different capacities from climate/biome changes,
 and the fallback remains available for worlds without those attributes.
 
-### 5. Information, records, and multi-settlement interaction
+### 6. Information, records, and multi-settlement interaction
 
 Trade and news on a graph, records and tellings produced by mechanisms, and a
 belief that is updated by arrivals rather than directly by truth. Entities and
@@ -271,14 +306,14 @@ relations are the actors. Done when information cannot arrive before its travel
 time, a belief can diverge from truth and change a decision, and a query
 reports the channel and evidence.
 
-### 6. Materialization and GM operations
+### 7. Materialization and GM operations
 
 Multiple levels (settlement, locality, scene), event-refinement budgets, the
 repair ladder, and branch/rewind operations with the bill shown before applying.
 Done when the same history can be queried at coarse and fine levels without
 contradictions, and every revision is journaled with a cause.
 
-### 7. Full-scale runs and calibration
+### 8. Full-scale runs and calibration
 
 Run on the 25 km default world over a long history, measure runtime, artifact
 size, and memory, and calibrate mechanisms against the research notes'
@@ -290,6 +325,6 @@ calibration checks and stays within the stated storage budget.
 - Work on the earliest milestone whose "done when" is unmet.
 - A milestone is done when every item is true, not when the code exists.
 - Update this file in the same commit when the plan changes.
-- Keep every contract (`docs/mechanism-contract.md`, `docs/level-contract.md`,
-  `docs/event-schema.md`, `docs/query-contract.md`, `docs/artifact.md`) in step
-  with the code.
+- Keep every contract (`docs/mechanism-contract.md`,
+  `docs/entity-contract.md`, `docs/level-contract.md`, `docs/event-schema.md`,
+  `docs/query-contract.md`, `docs/artifact.md`) in step with the code.

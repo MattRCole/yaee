@@ -225,6 +225,19 @@ Written by `AddRelation`.
 - `evidence`: `observed`.
 - `detail`: `kind`, `from`, `to`, `strength` (six decimals).
 
+### `relation_ended`
+
+Written by `EndRelation`.
+
+- `subjects`: `[from entity ID, to entity ID]`.
+- `before`: `to_days` = 0.
+- `after`: `to_days` = the time it ended.
+- `reason`: `GM ended a relation`.
+- `importance`: 0.1.
+- `recorded`: false.
+- `evidence`: `observed`.
+- `detail`: `relation` (relation ID), `kind`, `from`, `to`.
+
 ## 3. Order of events
 
 Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `subsistence` events for every settlement, then all `census` events, then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order. In version 0.1.0-alpha the three were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed.
@@ -236,8 +249,8 @@ Events are emitted in the order the mechanisms run in a step, which is phase ord
   `Recorded = settlement.Literate && importance >= 0.2`. Non-literate
   settlements record nothing.
 - GM commands (`patch_materialized`, `estimate_revised`, `override_applied`)
-  set `Recorded = true`; `branch_created`, `entity_added`, and
-  `relation_added` set `Recorded = false`.
+  set `Recorded = true`; `branch_created`, `entity_added`, `relation_added`, and
+  `relation_ended` set `Recorded = false`.
 - The record view (`View == Record`) is exactly the projection over events whose
   `Recorded` is true.
 

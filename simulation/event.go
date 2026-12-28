@@ -28,6 +28,7 @@ const (
 	EventBranchCreated       EventType = "branch_created"
 	EventEntityAdded         EventType = "entity_added"
 	EventRelationAdded       EventType = "relation_added"
+	EventRelationEnded       EventType = "relation_ended"
 )
 
 // Evidence labels how a statement or event was established.
