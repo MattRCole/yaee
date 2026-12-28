@@ -32,7 +32,7 @@ What it does not have:
 
 - Relief finer than the sample spacing. The world is the coarse crust; a client adds detail.
 - Erosion by water, or rivers. `Generate` does not erode; the separate [`erosion/`](erosion/README.md) module post-processes a datafile.
-- Climate or biomes. The root generator does not compute them. Climate fields come from [`weather/`](weather/README.md) (PlaSiC) or `erosion -climate` (analytic fallback); biomes belong to the planned simulation layer.
+- Climate or biomes. The root generator does not compute them. Climate fields come from [`weather/`](weather/README.md) (PlaSiC) or `erosion -climate` (analytic fallback); biomes are in scope for the project and are not a client responsibility; they are likely a derived environment stage, implemented as a package inside `simulation` or as a separate module if they grow their own artifact or CLI.
 - Clean coasts. Continents contain channels of oceanic crust 1 to 6 samples wide, which the generator leaves in place; [docs/datafile.md](docs/datafile.md) gives their extent under `crust_type`.
 - Geological feature histories and authoritative feature geometry. `SFRN` and `TEVT` are independent YAEE-model snapshots at native sample scale, not episodes or geological observations. Collision points are not connected suture geometry; rift traces are not faults or grabens. They add no sub-grid detail.
 - Physical strain, continuous collision/rift deformation histories, or material/rheology response. Y4 horizontal outputs are documented proxies: subduction attributes use step-end front rates, collision closure is pair-level, and rift opening projects split-time rates over one following step. Their limitations and equations are in [docs/datafile.md](docs/datafile.md).

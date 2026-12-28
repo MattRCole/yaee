@@ -64,7 +64,7 @@ This repository implements the pipeline:
 - [`planet-viewer/`](planet-viewer/README.md): displays a packed artifact as tiles and facts.
 - `simulation/` (planned): populations, resources, institutions, events, records, beliefs, and narrative facts.
 
-Biomes are in scope for the simulation layer, not a client responsibility.
+Biomes are in scope for the project and are not a client responsibility; they are likely a derived environment stage, implemented as a package inside `simulation` or as a separate module if they grow their own artifact or CLI.
 `docs/research/papers/papers.md` lists the erosion papers (Cordonnier et al. 2016; Tzathas et al. 2024) as references.
 
 **Relief: the generator stops at the coarse crust. §5 is on hold.**

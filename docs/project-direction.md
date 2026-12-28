@@ -246,7 +246,7 @@ Weather is a first-class input, not decoration. It drives erosion now, and later
 - Keep the interface a stored per-sample field, such as runoff and temperature. The built GCM adapter is `weather/`, which drives PlaSiC; ExoPlaSim or PLASIM can also replace the simple model behind the same attributes without changing what consumes it.
 - Target climate pipeline (still being completed): run a rough/quick PlaSiC configuration (slab ocean) through `weather/` to get a GCM artifact, run erosion with its runoff, then re-run PlaSiC with 3D oceans and warm-start it from the first run's final year.
 - Separate climate from weather. Climate is the mean fields and their seasonality; weather is the events. A seeded weather generator draws droughts, storms, and good years from the climate state, so a society experiences them reproducibly.
-- A GCM run after erosion sees the final surface, which is the right order for the society layer. The target two-pass pipeline lets the pre-erosion GCM provide runoff for erosion and the post-erosion 3D-ocean GCM provide the final climate for society.
+- A GCM run after erosion sees the final surface, which is the right order for the society layer. The target two-pass pipeline lets the pre-erosion GCM provide runoff for erosion and the post-erosion 3D-ocean GCM provide the initial default climate for society; society actions can update climate at later checkpoints.
 
 ## Housekeeping done (2026-12-17)
 

@@ -103,7 +103,7 @@ Precipitation and temperature are per-sample inputs, not a climate model
 dependency. A climate field (from the analytic model in this module, or from a
 GCM such as PlaSiC in `weather/`, ExoPlaSim, or PLASIM) is stored as attributes;
 erosion uses runoff as discharge and temperature where a process needs it.
-One-way coupling only: climate changes erosion, not the reverse within a run.
+Within one erosion run, coupling is one-way only: climate changes erosion, not the reverse.
 
 Done when:
 
