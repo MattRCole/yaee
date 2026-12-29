@@ -136,11 +136,15 @@ func run() error {
 			HeightAttribute: *heightAttr,
 		}
 		if *world != "" {
-			manifest, err := worlddir.Load(*world)
-			if err != nil {
-				return err
+			var manifest *worlddir.Manifest
+			if worlddir.IsWorldDir(*world) {
+				var err error
+				manifest, err = worlddir.Load(*world)
+				if err != nil {
+					return err
+				}
 			}
-			if *heightAttr == "" {
+			if *heightAttr == "" && manifest != nil {
 				if _, ok := manifest.Find(worlddir.RoleFeatureStack); ok {
 					stackPath, err := manifest.Path(*world, worlddir.RoleFeatureStack)
 					if err != nil {
@@ -187,7 +191,7 @@ func run() error {
 					extraDomainInputs = appendInputRole(extraDomainInputs, worlddir.RoleFeatureStack)
 				}
 			}
-			if runoffAttribute == "" {
+			if runoffAttribute == "" && manifest != nil {
 				if _, ok := manifest.Find(worlddir.RoleClimateGrid); ok {
 					gridPath, err := worlddir.Resolve(*world, worlddir.RoleClimateGrid)
 					if err != nil {
