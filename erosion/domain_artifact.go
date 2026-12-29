@@ -96,6 +96,9 @@ type domainJSON struct {
 	TriangleCount   int                         `json:"triangle_count"`
 	LandNodes       int                         `json:"land_nodes"`
 	OutletNodes     int                         `json:"outlet_nodes"`
+	CoastBufferKm   float64                     `json:"coast_buffer_km"`
+	JitterFraction  float64                     `json:"jitter_fraction"`
+	JitterSeed      uint64                      `json:"jitter_seed"`
 	ExportedKm3     float64                     `json:"exported_km3"`
 	Params          domainParamsJSON            `json:"params"`
 	Positions       domainArrayDescriptorJSON   `json:"positions"`
@@ -115,6 +118,7 @@ type fieldSpec struct {
 var domainFieldSpecs = []fieldSpec{
 	{name: "initial_elevation", typ: domainArrayFloat64, components: 1, unit: "km", required: true},
 	{name: "outlets", typ: domainArrayUint8, components: 1, unit: "", required: true},
+	{name: "coast_buffer", typ: domainArrayUint8, components: 1, unit: ""},
 	{name: "rock_factor", typ: domainArrayFloat64, components: 1, unit: ""},
 	{name: "runoff", typ: domainArrayFloat64, components: 1, unit: ""},
 	{name: "uplift", typ: domainArrayFloat64, components: 1, unit: "km/My"},
@@ -183,6 +187,15 @@ func WriteDomainArtifact(dir string, d *Domain, res *Result, p Params) error {
 	}
 	if len(d.Outlets) != n {
 		return fmt.Errorf("erosion: domain Outlets has %d values, want %d", len(d.Outlets), n)
+	}
+	if len(d.CoastBuffer) != 0 && len(d.CoastBuffer) != n {
+		return fmt.Errorf("erosion: domain CoastBuffer has %d values, want %d", len(d.CoastBuffer), n)
+	}
+	if math.IsNaN(d.CoastBufferKm) || math.IsInf(d.CoastBufferKm, 0) || d.CoastBufferKm < 0 {
+		return fmt.Errorf("erosion: domain CoastBufferKm is not finite and non-negative: %v", d.CoastBufferKm)
+	}
+	if math.IsNaN(d.JitterFraction) || math.IsInf(d.JitterFraction, 0) || d.JitterFraction < 0 {
+		return fmt.Errorf("erosion: domain JitterFraction is not finite and non-negative: %v", d.JitterFraction)
 	}
 	for ti, t := range d.Triangles {
 		for k := 0; k < 3; k++ {
@@ -297,6 +310,15 @@ func WriteDomainArtifact(dir string, d *Domain, res *Result, p Params) error {
 			outletsData[i] = 1
 		}
 	}
+	var coastBufferData []byte
+	if d.CoastBuffer != nil {
+		coastBufferData = make([]byte, n)
+		for i, b := range d.CoastBuffer {
+			if b {
+				coastBufferData[i] = 1
+			}
+		}
+	}
 
 	fields := make([]domainFieldDescriptorJSON, 0, len(domainFieldSpecs))
 	writeField := func(name, typ string, data []byte) error {
@@ -334,6 +356,11 @@ func WriteDomainArtifact(dir string, d *Domain, res *Result, p Params) error {
 	}
 	if err := writeField("outlets", domainArrayUint8, outletsData); err != nil {
 		return err
+	}
+	if coastBufferData != nil {
+		if err := writeField("coast_buffer", domainArrayUint8, coastBufferData); err != nil {
+			return err
+		}
 	}
 	if d.Inputs.RockFactor != nil {
 		if err := writeField("rock_factor", domainArrayFloat64, encodeFloat64(d.Inputs.RockFactor)); err != nil {
@@ -403,6 +430,9 @@ func WriteDomainArtifact(dir string, d *Domain, res *Result, p Params) error {
 		TriangleCount:   len(d.Triangles),
 		LandNodes:       landNodes,
 		OutletNodes:     outletNodes,
+		CoastBufferKm:   d.CoastBufferKm,
+		JitterFraction:  d.JitterFraction,
+		JitterSeed:      d.JitterSeed,
 		ExportedKm3:     res.Exported,
 		Params: domainParamsJSON{
 			K:               p.K,
@@ -463,6 +493,12 @@ func ReadDomainArtifact(dir string) (*DomainArtifact, error) {
 	}
 	if tCount <= 0 {
 		return nil, fmt.Errorf("erosion: domain.json triangle_count must be positive, got %d", tCount)
+	}
+	if math.IsNaN(doc.CoastBufferKm) || math.IsInf(doc.CoastBufferKm, 0) || doc.CoastBufferKm < 0 {
+		return nil, fmt.Errorf("erosion: domain.json coast_buffer_km is not finite and non-negative: %v", doc.CoastBufferKm)
+	}
+	if math.IsNaN(doc.JitterFraction) || math.IsInf(doc.JitterFraction, 0) || doc.JitterFraction < 0 {
+		return nil, fmt.Errorf("erosion: domain.json jitter_fraction is not finite and non-negative: %v", doc.JitterFraction)
 	}
 
 	if err := validateDomainArrayDescriptor("positions", doc.Positions.Path, doc.Positions.Type, doc.Positions.Components, doc.Positions.Count, doc.Positions.Bytes, domainArrayFloat64, 3, n); err != nil {
@@ -598,6 +634,23 @@ func ReadDomainArtifact(dir string) (*DomainArtifact, error) {
 			return nil, fmt.Errorf("erosion: field outlets[%d] is %d, want 0 or 1", i, v)
 		}
 	}
+	var coastBuffer []bool
+	if values, ok := rawFields["coast_buffer"]; ok {
+		if len(values) != n {
+			return nil, fmt.Errorf("erosion: field coast_buffer has %d values, want %d", len(values), n)
+		}
+		coastBuffer = make([]bool, n)
+		for i, v := range values {
+			switch v {
+			case 0:
+				coastBuffer[i] = false
+			case 1:
+				coastBuffer[i] = true
+			default:
+				return nil, fmt.Errorf("erosion: field coast_buffer[%d] is %d, want 0 or 1", i, v)
+			}
+		}
+	}
 	rockFactor, _, err := decodeF64("rock_factor")
 	if err != nil {
 		return nil, err
@@ -686,13 +739,24 @@ func ReadDomainArtifact(dir string) (*DomainArtifact, error) {
 			outletNodes++
 		}
 	}
+	bufferNodes := 0
+	for _, b := range coastBuffer {
+		if b {
+			bufferNodes++
+		}
+	}
 
 	domain := &Domain{
-		Positions: positions,
-		Triangles: triangles,
-		Mesh:      mesh,
-		Elevation: initialElevation,
-		Outlets:   outlets,
+		Positions:      positions,
+		Triangles:      triangles,
+		Mesh:           mesh,
+		Elevation:      initialElevation,
+		Outlets:        outlets,
+		CoastBuffer:    coastBuffer,
+		CoastBufferKm:  doc.CoastBufferKm,
+		BufferNodes:    bufferNodes,
+		JitterFraction: doc.JitterFraction,
+		JitterSeed:     doc.JitterSeed,
 		Inputs: Inputs{
 			RockFactor: rockFactor,
 			Runoff:     runoff,

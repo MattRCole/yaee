@@ -32,6 +32,19 @@ type Domain struct {
 	// Outlets marks the base-level nodes: shoreline nodes and every node
 	// whose initial Elevation is at or below sea level.
 	Outlets []bool
+	// CoastBuffer marks the dense ocean nodes added in the buffer beyond the
+	// shoreline. It is nil when the buffer was not built.
+	CoastBuffer []bool
+	// CoastBufferKm is the width of the ocean buffer in km; 0 when disabled.
+	CoastBufferKm float64
+	// BufferNodes is the number of nodes with CoastBuffer true.
+	BufferNodes int
+	// JitterFraction is the maximum tangent-plane displacement of a candidate
+	// node as a fraction of SpacingKm. 0 means the exact Fibonacci lattice.
+	JitterFraction float64
+	// JitterSeed is the effective seed used to draw the jitter offsets: the
+	// world's Config.Seed XOR the requested DomainOptions.Seed.
+	JitterSeed uint64
 	// Inputs holds the per-node fields sampled from the source world. A nil
 	// field means the default stated on Inputs.
 	Inputs Inputs
@@ -50,11 +63,29 @@ type Domain struct {
 	OutletNodes int
 }
 
+// DefaultDomainJitterFraction is the default maximum tangent-plane
+// displacement of a candidate node as a fraction of SpacingKm. It keeps
+// neighbouring nodes farther apart than the 0.25·SpacingKm dedupe radius.
+const DefaultDomainJitterFraction = 0.25
+
 // DomainOptions configures BuildContinentDomainWithOptions.
 type DomainOptions struct {
 	// SpacingKm is the domain node spacing, in km. It must be finite and
 	// positive.
 	SpacingKm float64
+	// CoastBufferKm is how far beyond the shoreline, in km, to keep dense
+	// ocean candidate nodes in the domain mesh. 0 disables the buffer. It
+	// must be finite and non-negative.
+	CoastBufferKm float64
+	// JitterFraction is the maximum tangent-plane displacement of each
+	// Fibonacci candidate node, as a fraction of SpacingKm. 0 keeps the exact
+	// Fibonacci lattice. It must be finite and non-negative. Values above
+	// about 0.375 can move neighbouring candidates within the dedupe radius,
+	// so some nodes are dropped.
+	JitterFraction float64
+	// Seed salts the world's Config.Seed for the jitter offsets. 0 uses the
+	// world's seed unchanged.
+	Seed uint64
 	// HeightAttribute is the world attribute holding surface height, in km.
 	// When empty it uses p.HeightAttribute, or yaee.AttrElevation when that is
 	// empty too. The resolved name is stored in Domain.HeightAttribute.
@@ -74,12 +105,16 @@ type DomainOptions struct {
 
 // BuildContinentDomain builds an erosion domain around the land of w at the
 // given node spacing in km. It is a shortcut for
-// BuildContinentDomainWithOptions(w, p, DomainOptions{SpacingKm: spacingKm}).
+// BuildContinentDomainWithOptions(w, p, DomainOptions{SpacingKm: spacingKm,
+// JitterFraction: DefaultDomainJitterFraction}).
 //
 // BuildContinentDomain does not change w. It is deterministic: the same world,
 // spacing and params give the same domain in the same node order.
 func BuildContinentDomain(w *yaee.World, spacingKm float64, p Params) (*Domain, error) {
-	return BuildContinentDomainWithOptions(w, p, DomainOptions{SpacingKm: spacingKm})
+	return BuildContinentDomainWithOptions(w, p, DomainOptions{
+		SpacingKm:      spacingKm,
+		JitterFraction: DefaultDomainJitterFraction,
+	})
 }
 
 // BuildContinentDomainWithOptions builds an erosion domain around the land of
@@ -108,6 +143,12 @@ func BuildContinentDomainWithOptions(w *yaee.World, p Params, opts DomainOptions
 	if math.IsNaN(radius) || math.IsInf(radius, 0) || radius <= 0 {
 		return nil, fmt.Errorf("erosion: world radius must be finite and positive: %v", radius)
 	}
+	if math.IsNaN(opts.CoastBufferKm) || math.IsInf(opts.CoastBufferKm, 0) || opts.CoastBufferKm < 0 {
+		return nil, fmt.Errorf("erosion: coast buffer must be finite and non-negative: %v", opts.CoastBufferKm)
+	}
+	if math.IsNaN(opts.JitterFraction) || math.IsInf(opts.JitterFraction, 0) || opts.JitterFraction < 0 {
+		return nil, fmt.Errorf("erosion: jitter fraction must be finite and non-negative: %v", opts.JitterFraction)
+	}
 	heightName := opts.HeightAttribute
 	if heightName == "" {
 		heightName = p.HeightAttribute
@@ -130,6 +171,12 @@ func BuildContinentDomainWithOptions(w *yaee.World, p Params, opts DomainOptions
 	if nFull > sphere.MaxPoints {
 		return nil, fmt.Errorf("erosion: spacing %g km gives %d candidate points, above the limit %d", spacingKm, nFull, sphere.MaxPoints)
 	}
+
+	effectiveSeed := w.Config.Seed ^ opts.Seed
+	jitterRadius := opts.JitterFraction * spacingKm / radius
+	rngLand := domainJitterRand(effectiveSeed, domainJitterLandStream)
+	rngCoast := domainJitterRand(effectiveSeed, domainJitterCoastStream)
+	rngOcean := domainJitterRand(effectiveSeed, domainJitterOceanStream)
 
 	var heightErr error
 	heightAt := func(pos sphere.Vec) (float64, bool) {
@@ -158,19 +205,47 @@ func BuildContinentDomainWithOptions(w *yaee.World, p Params, opts DomainOptions
 		pos    sphere.Vec
 		elev   float64
 		outlet bool
+		buffer bool
 	}
 	angularTolerance := 0.25 * spacingKm / radius
 	dedupe := newPointDeduper(angularTolerance)
 	nodes := make([]domainNode, 0, nFull/2)
-	addNode := func(pos sphere.Vec, elev float64, outlet bool) bool {
+	addNode := func(pos sphere.Vec, elev float64, outlet, buffer bool) bool {
 		if pos.X == 0 && pos.Y == 0 && pos.Z == 0 {
 			return false
 		}
 		if !dedupe.add(pos) {
 			return false
 		}
-		nodes = append(nodes, domainNode{pos: pos, elev: elev, outlet: outlet})
+		nodes = append(nodes, domainNode{pos: pos, elev: elev, outlet: outlet, buffer: buffer})
 		return true
+	}
+	var shorePoints []sphere.Vec
+	landCount := 0
+	addShore := func(pos sphere.Vec) {
+		if opts.HeightAt == nil {
+			// Without a height override, the PATH shoreline is the
+			// zero-elevation boundary and stays exactly at sea level.
+			if addNode(pos, 0, true, false) {
+				shorePoints = append(shorePoints, pos)
+			}
+			return
+		}
+		h, ok := heightAt(pos)
+		if !ok {
+			return
+		}
+		// A feature stack can move the zero contour away from the base PATH
+		// shoreline. Keep the sampled height instead of forcing 0: a point
+		// raised above sea level is land, and one lowered below it is an
+		// outlet at its real (negative) height. Forcing 0 here would cut a
+		// ring through every feature that crosses the coast.
+		if addNode(pos, h, h <= 0, false) {
+			if h > 0 {
+				landCount++
+			}
+			shorePoints = append(shorePoints, pos)
+		}
 	}
 
 	// Shoreline points come first so the coast is kept exactly, deduplicated
@@ -198,25 +273,27 @@ func BuildContinentDomainWithOptions(w *yaee.World, p Params, opts DomainOptions
 			for s := 0; s < steps; s++ {
 				t := float64(s) / float64(steps)
 				v := sphericalHermite(p0, m0, p1, m1, t)
-				addNode(sphere.Vec{X: v[0], Y: v[1], Z: v[2]}, 0, true)
+				addShore(sphere.Vec{X: v[0], Y: v[1], Z: v[2]})
 			}
 		}
 		if !path.Closed {
 			a := controls[len(controls)-1]
 			p := normalize([3]float64{a.Position[0], a.Position[1], a.Position[2]})
-			addNode(sphere.Vec{X: p[0], Y: p[1], Z: p[2]}, 0, true)
+			addShore(sphere.Vec{X: p[0], Y: p[1], Z: p[2]})
 		}
+	}
+	if heightErr != nil {
+		return nil, heightErr
 	}
 
 	// Land nodes from the full candidate lattice.
-	landCount := 0
 	for i := 0; i < nFull; i++ {
-		pos := sphere.FibonacciPoint(i, nFull)
+		pos := jitteredFibonacciPoint(i, nFull, jitterRadius, rngLand)
 		h, ok := heightAt(pos)
 		if !ok || h <= 0 {
 			continue
 		}
-		if addNode(pos, h, false) {
+		if addNode(pos, h, false, false) {
 			landCount++
 		}
 	}
@@ -227,16 +304,47 @@ func BuildContinentDomainWithOptions(w *yaee.World, p Params, opts DomainOptions
 		return nil, fmt.Errorf("erosion: no land above sea level at spacing %g km", spacingKm)
 	}
 
+	// Dense ocean buffer just beyond the shoreline. It gives erosion fields a
+	// continuous mesh across the coast instead of jumping from the dense land
+	// mesh to the sparse ocean cover.
+	if opts.CoastBufferKm > 0 {
+		coastPoints := shorePoints
+		if len(coastPoints) == 0 {
+			for _, nd := range nodes {
+				if nd.elev > 0 {
+					coastPoints = append(coastPoints, nd.pos)
+				}
+			}
+		}
+		if len(coastPoints) > 0 {
+			coast := newCoastBufferGrid(coastPoints, radius, opts.CoastBufferKm)
+			for i := 0; i < nFull; i++ {
+				pos := jitteredFibonacciPoint(i, nFull, jitterRadius, rngCoast)
+				if !coast.within(pos) {
+					continue
+				}
+				h, ok := heightAt(pos)
+				if !ok || h > 0 {
+					continue
+				}
+				addNode(pos, h, true, true)
+			}
+			if heightErr != nil {
+				return nil, heightErr
+			}
+		}
+	}
+
 	// Sparse ocean points from a coarse Fibonacci lattice, so the points
 	// surround the sphere centre and the triangulation covers the whole sphere.
 	const oceanSamples = 512
 	for i := 0; i < oceanSamples; i++ {
-		pos := sphere.FibonacciPoint(i, oceanSamples)
+		pos := jitteredFibonacciPoint(i, oceanSamples, jitterRadius, rngOcean)
 		h, ok := heightAt(pos)
 		if !ok || h > 0 {
 			continue
 		}
-		addNode(pos, h, true)
+		addNode(pos, h, true, false)
 	}
 	if heightErr != nil {
 		return nil, heightErr
@@ -254,13 +362,19 @@ func BuildContinentDomainWithOptions(w *yaee.World, p Params, opts DomainOptions
 	positions := make([][3]float64, len(nodes))
 	elevation := make([]float64, len(nodes))
 	outlets := make([]bool, len(nodes))
+	coastBuffer := make([]bool, len(nodes))
 	landNodes := 0
 	outletNodes := 0
+	bufferNodes := 0
 	for i, nd := range nodes {
 		positions[i] = [3]float64{nd.pos.X, nd.pos.Y, nd.pos.Z}
 		elevation[i] = nd.elev
 		if nd.outlet || elevation[i] <= 0 {
 			outlets[i] = true
+		}
+		if nd.buffer {
+			coastBuffer[i] = true
+			bufferNodes++
 		}
 		if elevation[i] > 0 {
 			landNodes++
@@ -353,6 +467,11 @@ func BuildContinentDomainWithOptions(w *yaee.World, p Params, opts DomainOptions
 		Mesh:            mesh,
 		Elevation:       elevation,
 		Outlets:         outlets,
+		CoastBuffer:     coastBuffer,
+		CoastBufferKm:   opts.CoastBufferKm,
+		BufferNodes:     bufferNodes,
+		JitterFraction:  opts.JitterFraction,
+		JitterSeed:      effectiveSeed,
 		Inputs:          inputs,
 		SpacingKm:       spacingKm,
 		RadiusKm:        radius,
@@ -608,4 +727,57 @@ func (d *pointDeduper) add(p sphere.Vec) bool {
 	d.accepted = append(d.accepted, p)
 	d.buckets[cell] = append(d.buckets[cell], len(d.accepted)-1)
 	return true
+}
+
+// coastBufferGrid indexes coastline points in fixed-size 3D cells so a
+// candidate lattice point can be tested for lying within CoastBufferKm of the
+// coast without scanning every coastline node.
+type coastBufferGrid struct {
+	cell    float64
+	chordSq float64
+	buckets map[[3]int64][]sphere.Vec
+}
+
+func newCoastBufferGrid(points []sphere.Vec, radius, bufferKm float64) *coastBufferGrid {
+	angular := bufferKm / radius
+	if angular > math.Pi {
+		angular = math.Pi
+	}
+	chord := 2 * math.Sin(angular/2)
+	if !(chord > 0) {
+		chord = 1e-15
+	}
+	g := &coastBufferGrid{
+		cell:    chord,
+		chordSq: chord * chord,
+		buckets: make(map[[3]int64][]sphere.Vec, len(points)),
+	}
+	for _, p := range points {
+		key := [3]int64{
+			int64(math.Floor(p.X / g.cell)),
+			int64(math.Floor(p.Y / g.cell)),
+			int64(math.Floor(p.Z / g.cell)),
+		}
+		g.buckets[key] = append(g.buckets[key], p)
+	}
+	return g
+}
+
+func (g *coastBufferGrid) within(p sphere.Vec) bool {
+	kx := int64(math.Floor(p.X / g.cell))
+	ky := int64(math.Floor(p.Y / g.cell))
+	kz := int64(math.Floor(p.Z / g.cell))
+	for dx := int64(-1); dx <= 1; dx++ {
+		for dy := int64(-1); dy <= 1; dy++ {
+			for dz := int64(-1); dz <= 1; dz++ {
+				for _, q := range g.buckets[[3]int64{kx + dx, ky + dy, kz + dz}] {
+					x, y, z := p.X-q.X, p.Y-q.Y, p.Z-q.Z
+					if x*x+y*y+z*z <= g.chordSq {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }

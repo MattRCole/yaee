@@ -104,6 +104,14 @@ type loadedDomain struct {
 	artifact *erosion.DomainArtifact
 	sampler  *erosion.DomainSampler
 	fields   map[string][]float64
+	// denseMask is 1 on land, shoreline, and coast-buffer nodes and 0 on the
+	// sparse far-ocean cover. It blends the domain surface into the
+	// pre-erosion world at the outer edge of the buffer.
+	denseMask []float64
+	// includesFeatures is true when the erosion domain was built with the
+	// feature stack as its height input, so its surface already contains the
+	// composed feature modifier.
+	includesFeatures bool
 }
 
 // newLoadedDomain builds the sampler and field map for a decoded domain
@@ -133,7 +141,17 @@ func newLoadedDomain(da *erosion.DomainArtifact) (*loadedDomain, error) {
 	if da.Result.Sediment != nil {
 		fields["sediment_depth"] = da.Result.Sediment
 	}
-	return &loadedDomain{artifact: da, sampler: sampler, fields: fields}, nil
+	denseMask := make([]float64, len(da.Domain.Positions))
+	for i := range denseMask {
+		dense := da.Domain.Elevation[i] >= 0
+		if i < len(da.Domain.CoastBuffer) && da.Domain.CoastBuffer[i] {
+			dense = true
+		}
+		if dense {
+			denseMask[i] = 1
+		}
+	}
+	return &loadedDomain{artifact: da, sampler: sampler, fields: fields, denseMask: denseMask}, nil
 }
 
 // loadArtifactInput reads the world input at path: a world directory, a packed
@@ -201,7 +219,7 @@ func loadWorldDirArtifact(path string) (fengine.Artifact, *loadedDomain, error) 
 	}
 	var domain *loadedDomain
 	domainRole := "none"
-	if _, ok := m.Find(worlddir.RoleErosionDomain); ok {
+	if entry, ok := m.Find(worlddir.RoleErosionDomain); ok {
 		domainPath, err := m.Path(path, worlddir.RoleErosionDomain)
 		if err != nil {
 			return fengine.Artifact{}, nil, err
@@ -213,6 +231,11 @@ func loadWorldDirArtifact(path string) (fengine.Artifact, *loadedDomain, error) 
 		domain, err = newLoadedDomain(da)
 		if err != nil {
 			return fengine.Artifact{}, nil, fmt.Errorf("%s: %w", domainPath, err)
+		}
+		for _, input := range entry.Inputs {
+			if input == worlddir.RoleFeatureStack {
+				domain.includesFeatures = true
+			}
 		}
 		domainRole = worlddir.RoleErosionDomain
 	}
@@ -274,11 +297,14 @@ type server struct {
 	radius   float64 // sphere radius at sea level, in km
 	// heightAttr is the per-sample float64 attribute drawn as height.
 	heightAttr string
-	// domainSampler and domainFields hold optional native erosion-domain data.
-	// When heightAttr is in domainFields, heights are sampled on the domain
-	// instead of interpolated from the world samples.
-	domainSampler *erosion.DomainSampler
-	domainFields  map[string][]float64
+	// domainSampler, domainFields, and domainMask hold optional native
+	// erosion-domain data. When heightAttr is in domainFields, heights are
+	// sampled on the domain and blended into the pre-erosion world over the
+	// coast buffer.
+	domainSampler          *erosion.DomainSampler
+	domainFields           map[string][]float64
+	domainMask             []float64
+	domainIncludesFeatures bool
 	// attributes lists the per-sample float64 attributes a client may draw
 	// in the mask channel.
 	attributes []attributeInfo
@@ -337,9 +363,12 @@ func newServerWithDomain(artifact fengine.Artifact, heightAttr string, maxLevel,
 		maxLevel:   maxLevel,
 		defaultN:   defaultN,
 	}
+
 	if domain != nil {
 		s.domainSampler = domain.sampler
 		s.domainFields = domain.fields
+		s.domainMask = domain.denseMask
+		s.domainIncludesFeatures = domain.includesFeatures
 		s.surface.domainSampler = domain.sampler
 		s.surface.domainLakeDepth = domain.fields["lake_depth"]
 		s.surface.domainDrainageArea = domain.fields["drainage_area"]
@@ -376,14 +405,83 @@ func newServerWithDomain(artifact fengine.Artifact, heightAttr string, maxLevel,
 
 // baseHeight returns the height at p before the feature modifier: from the
 // native erosion domain when the height attribute is a domain field, otherwise
-// the smoothed world attribute.
+// the smoothed world attribute. A domain surface-height field is used fully
+// inside the dense domain (land, shoreline, and coast buffer) and blends
+// smoothly into the pre-erosion elevation over the outer edge of the sparse
+// ocean cover.
 func (s *server) baseHeight(p [3]float64) (float64, bool) {
 	if s.domainSampler != nil {
 		if values, ok := s.domainFields[s.heightAttr]; ok {
-			return s.domainSampler.Value(values, p)
+			domainVal, ok := s.domainSampler.Value(values, p)
+			if !ok {
+				return 0, false
+			}
+			if !isDomainSurfaceField(s.heightAttr) {
+				return domainVal, true
+			}
+			w := s.domainBlendWeight(p)
+			if w >= 1 {
+				return domainVal, true
+			}
+			pre, ok := layers.SmoothScalar(s.env, p, yaee.AttrElevation)
+			if !ok {
+				return domainVal, true
+			}
+			return pre + w*(domainVal-pre), true
 		}
 	}
 	return layers.SmoothScalar(s.env, p, s.heightAttr)
+}
+
+// domainBlendWeight returns how much of the erosion domain surface applies at
+// p: 1 inside the dense domain (land, shoreline, coast buffer), 0 in the
+// sparse far-ocean cover, and a barycentric blend in between.
+func (s *server) domainBlendWeight(p [3]float64) float64 {
+	if s.domainSampler == nil || len(s.domainMask) == 0 {
+		return 1
+	}
+	w, ok := s.domainSampler.Value(s.domainMask, p)
+	if !ok {
+		return 0
+	}
+	if w < 0 {
+		return 0
+	}
+	if w > 1 {
+		return 1
+	}
+	return w
+}
+
+// surfaceHeight returns the final height at p: baseHeight plus the composed
+// feature modifier. When the domain's surface already includes the feature
+// stack (erosion evaluated it as input), only the part of p that blends out to
+// the pre-erosion world gets the composer again.
+func (s *server) surfaceHeight(p [3]float64, query fengine.Query) (float64, bool) {
+	base, ok := s.baseHeight(p)
+	if !ok {
+		return 0, false
+	}
+	scale := 1.0
+	if s.domainIncludesFeatures {
+		if _, ok := s.domainFields[s.heightAttr]; ok && isDomainSurfaceField(s.heightAttr) {
+			scale = 1 - s.domainBlendWeight(p)
+		}
+	}
+	if scale == 0 {
+		return base, true
+	}
+	return base + scale*s.composer().Z(query, s.env), true
+}
+
+// isDomainSurfaceField reports whether name is a domain field that describes
+// the land surface height (rather than a hydrology or erosion diagnostic).
+func isDomainSurfaceField(name string) bool {
+	switch name {
+	case "eroded_elevation", "filled_elevation", "initial_elevation":
+		return true
+	}
+	return false
 }
 
 // containsString reports whether items contains want.

@@ -27,8 +27,11 @@ A world directory (`docs/world-directory.md`) is also accepted: the server
 reads its `climate-world`, then `erosion-world`, then `base` role, and reads the
 `feature-stack` role when present. If the directory has a native
 `erosion-domain` role, its fields are evaluated directly at tile query points
-and `-height` defaults to `eroded_elevation`; if it has a `climate-grid` role,
-the native monthly climate grid is used in memory for the Surface view:
+and `-height` defaults to `eroded_elevation`. The dense domain (land, shoreline,
+and the coastal buffer) blends smoothly into the pre-erosion `elevation` at the
+sparse ocean edge, and features already included in the erosion domain are not
+applied a second time. If it has a `climate-grid` role, the native monthly
+climate grid is used in memory for the Surface view:
 
     go run . -in ../../tmp/worlds/seed-1 -addr :8080
 

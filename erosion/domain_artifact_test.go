@@ -97,6 +97,7 @@ func cloneDomain(d *Domain) *Domain {
 	}
 	c.Elevation = slices.Clone(d.Elevation)
 	c.Outlets = slices.Clone(d.Outlets)
+	c.CoastBuffer = slices.Clone(d.CoastBuffer)
 	c.Inputs.RockFactor = cloneFloatSlice(d.Inputs.RockFactor)
 	c.Inputs.Runoff = cloneFloatSlice(d.Inputs.Runoff)
 	c.Inputs.Uplift = cloneFloatSlice(d.Inputs.Uplift)
@@ -149,6 +150,21 @@ func checkDomainEqual(t *testing.T, label string, got, want *Domain) {
 	}
 	if got.OutletNodes != want.OutletNodes {
 		t.Errorf("%s: OutletNodes = %d, want %d", label, got.OutletNodes, want.OutletNodes)
+	}
+	if got.CoastBufferKm != want.CoastBufferKm {
+		t.Errorf("%s: CoastBufferKm = %v, want %v", label, got.CoastBufferKm, want.CoastBufferKm)
+	}
+	if got.BufferNodes != want.BufferNodes {
+		t.Errorf("%s: BufferNodes = %d, want %d", label, got.BufferNodes, want.BufferNodes)
+	}
+	if got.JitterFraction != want.JitterFraction {
+		t.Errorf("%s: JitterFraction = %v, want %v", label, got.JitterFraction, want.JitterFraction)
+	}
+	if got.JitterSeed != want.JitterSeed {
+		t.Errorf("%s: JitterSeed = %d, want %d", label, got.JitterSeed, want.JitterSeed)
+	}
+	if !slices.Equal(got.CoastBuffer, want.CoastBuffer) {
+		t.Errorf("%s: CoastBuffer differs", label)
 	}
 	if !slices.Equal(got.Positions, want.Positions) {
 		t.Errorf("%s: Positions differ", label)
@@ -236,7 +252,8 @@ func checkTopLevelOrder(t *testing.T, raw string) {
 	t.Helper()
 	order := []string{
 		"magic", "format_version", "spacing_km", "radius_km", "height_attribute",
-		"node_count", "triangle_count", "land_nodes", "outlet_nodes", "exported_km3",
+		"node_count", "triangle_count", "land_nodes", "outlet_nodes", "coast_buffer_km",
+		"jitter_fraction", "jitter_seed", "exported_km3",
 		"params", "positions", "triangles", "fields",
 	}
 	cursor := 0
@@ -324,7 +341,7 @@ func TestDomainArtifactRoundTripRich(t *testing.T) {
 		t.Errorf("triangles descriptor = %+v", doc.Triangles)
 	}
 	wantFieldNames := []string{
-		"initial_elevation", "outlets", "rock_factor", "runoff", "uplift", "soil_initial",
+		"initial_elevation", "outlets", "coast_buffer", "rock_factor", "runoff", "uplift", "soil_initial",
 		"elevation", "filled_elevation", "lake_depth", "drainage_area", "receiver",
 		"fluvial_erosion_km", "hillslope_change_km", "soil_change_km", "erosion_power",
 		"soil_depth", "sediment_depth",
@@ -384,7 +401,7 @@ func TestDomainArtifactRoundTripMinimal(t *testing.T) {
 
 	doc := readDomainDoc(t, dir)
 	wantFieldNames := []string{
-		"initial_elevation", "outlets", "elevation", "filled_elevation", "lake_depth",
+		"initial_elevation", "outlets", "coast_buffer", "elevation", "filled_elevation", "lake_depth",
 		"drainage_area", "receiver", "fluvial_erosion_km", "hillslope_change_km",
 		"soil_change_km", "erosion_power",
 	}
@@ -704,5 +721,14 @@ func TestDomainArtifactWriteValidation(t *testing.T) {
 		t.Fatal("short rock_factor input was accepted")
 	} else {
 		requireErosionPrefix(t, err, "short rock_factor input")
+	}
+	for _, bad := range []float64{-0.1, math.NaN(), math.Inf(1)} {
+		badJitter := cloneDomain(d)
+		badJitter.JitterFraction = bad
+		if err := WriteDomainArtifact(t.TempDir(), badJitter, res, params); err == nil {
+			t.Errorf("JitterFraction %v was accepted", bad)
+		} else {
+			requireErosionPrefix(t, err, "bad JitterFraction")
+		}
 	}
 }

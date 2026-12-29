@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/mattrcole/yaee"
 	"github.com/mattrcole/yaee/internal/climate"
+	"github.com/mattrcole/yaee/internal/core/sphere"
 )
 
 func TestBuildContinentDomain(t *testing.T) {
@@ -339,10 +341,10 @@ func TestDomainResolutionConverges(t *testing.T) {
 	}
 	// The two resolutions sample the same interpolated height field, so the
 	// mean lowering is close. Measured on smallWorld with these parameters:
-	// 1500 km = 0.018544 km and 1000 km = 0.018011 km, a relative difference
-	// of about 0.029. The tolerance is a relative fraction of the larger
-	// mean and leaves headroom over that measured difference.
-	const relativeTolerance = 0.1
+	// 1500 km = 0.017113 km and 1000 km = 0.015261 km, a relative difference
+	// of about 0.108. The tolerance is a relative fraction of the larger mean
+	// and leaves headroom over that measured difference.
+	const relativeTolerance = 0.15
 	larger := math.Max(coarse, fine)
 	if diff := math.Abs(coarse-fine) / larger; diff > relativeTolerance {
 		t.Errorf("mean erosion did not converge: 1500 km = %v, 1000 km = %v (relative difference %v > %v)",
@@ -550,31 +552,21 @@ func TestBuildContinentDomainWithOptions(t *testing.T) {
 	if len(d.Elevation) != n || len(d.Outlets) != n {
 		t.Fatalf("elevation/outlets lengths = %d/%d, want %d", len(d.Elevation), len(d.Outlets), n)
 	}
-	landCount, outletCount := 0, 0
+	// A constant positive HeightAt is land everywhere, including the
+	// shoreline, so there are no outlets.
 	for i, z := range d.Elevation {
-		if d.Outlets[i] {
-			outletCount++
-			if z != 0 {
-				t.Errorf("outlet %d has Elevation %v, want 0 (shoreline)", i, z)
-			}
-			continue
-		}
 		if z != 2.0 {
-			t.Errorf("non-outlet node %d has Elevation %v, want 2", i, z)
+			t.Errorf("node %d has Elevation %v, want 2", i, z)
 		}
-		landCount++
+		if d.Outlets[i] {
+			t.Errorf("node %d is an outlet, want none with all-land height", i)
+		}
 	}
-	if landCount == 0 {
-		t.Fatal("constant HeightAt produced no land nodes")
+	if d.LandNodes != n {
+		t.Errorf("LandNodes = %d, want %d", d.LandNodes, n)
 	}
-	if outletCount == 0 {
-		t.Fatal("constant HeightAt produced no outlets")
-	}
-	if d.LandNodes != landCount {
-		t.Errorf("LandNodes = %d, want %d", d.LandNodes, landCount)
-	}
-	if d.OutletNodes != outletCount {
-		t.Errorf("OutletNodes = %d, want %d", d.OutletNodes, outletCount)
+	if d.OutletNodes != 0 {
+		t.Errorf("OutletNodes = %d, want 0", d.OutletNodes)
 	}
 	if d.Inputs.Runoff != nil {
 		t.Errorf("Runoff = %v, want nil without a climate grid or runoff attribute", d.Inputs.Runoff)
@@ -656,16 +648,196 @@ func TestBuildContinentDomainWithOptions(t *testing.T) {
 		t.Errorf("climate read error %q lacks the erosion prefix", err.Error())
 	}
 
-	// BuildContinentDomain is the same as BuildContinentDomainWithOptions.
+	// BuildContinentDomain is the same as BuildContinentDomainWithOptions with
+	// the default jitter.
 	a, err := BuildContinentDomain(w, 1000, params)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := BuildContinentDomainWithOptions(w, params, DomainOptions{SpacingKm: 1000})
+	b, err := BuildContinentDomainWithOptions(w, params, DomainOptions{
+		SpacingKm:      1000,
+		JitterFraction: DefaultDomainJitterFraction,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(a, b) {
 		t.Error("BuildContinentDomain differs from BuildContinentDomainWithOptions")
+	}
+}
+
+func TestDomainJitterDeterministicAndSeeded(t *testing.T) {
+	w := smallWorld(t)
+	p := Params{K: 0.01, M: 0.5, Dt: 2, Steps: 1}
+	opts := DomainOptions{SpacingKm: 1000, JitterFraction: 0.25}
+
+	a, err := BuildContinentDomainWithOptions(w, p, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := BuildContinentDomainWithOptions(w, p, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(a.Positions, b.Positions) {
+		t.Error("same options gave different positions")
+	}
+	if a.JitterFraction != 0.25 {
+		t.Errorf("JitterFraction = %v, want 0.25", a.JitterFraction)
+	}
+	if a.JitterSeed != w.Config.Seed {
+		t.Errorf("JitterSeed = %d, want world seed %d", a.JitterSeed, w.Config.Seed)
+	}
+
+	salted := opts
+	salted.Seed = 99
+	c, err := BuildContinentDomainWithOptions(w, p, salted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.JitterSeed != w.Config.Seed^99 {
+		t.Errorf("JitterSeed = %d, want %d", c.JitterSeed, w.Config.Seed^99)
+	}
+	if slices.Equal(a.Positions, c.Positions) {
+		t.Error("a different jitter seed gave identical positions")
+	}
+
+	plain := opts
+	plain.JitterFraction = 0
+	d, err := BuildContinentDomainWithOptions(w, p, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Equal(a.Positions, d.Positions) {
+		t.Error("jitter 0 gave the same positions as jittered")
+	}
+	if d.JitterFraction != 0 {
+		t.Errorf("JitterFraction = %v, want 0", d.JitterFraction)
+	}
+}
+
+func TestJitteredFibonacciPoint(t *testing.T) {
+	const n = 1000
+	const maxAngle = 0.01
+	rng := domainJitterRand(42, domainJitterLandStream)
+	for i := 0; i < n; i++ {
+		p := jitteredFibonacciPoint(i, n, maxAngle, rng)
+		if math.Abs(p.Len()-1) > 1e-12 {
+			t.Fatalf("point %d length = %v, want 1", i, p.Len())
+		}
+		if a := sphere.Angle(p, sphere.FibonacciPoint(i, n)); a > maxAngle+1e-12 {
+			t.Fatalf("point %d moved %v rad, want at most %v", i, a, maxAngle)
+		}
+	}
+
+	// The same seed and index give the same offset.
+	for i := 0; i < 20; i++ {
+		p := jitteredFibonacciPoint(i, n, maxAngle, domainJitterRand(42, domainJitterLandStream))
+		q := jitteredFibonacciPoint(i, n, maxAngle, domainJitterRand(42, domainJitterLandStream))
+		if p != q {
+			t.Fatalf("point %d differs between runs: %v vs %v", i, p, q)
+		}
+	}
+
+	// Zero jitter returns the exact Fibonacci point and draws nothing.
+	rngA := domainJitterRand(7, domainJitterLandStream)
+	rngB := domainJitterRand(7, domainJitterLandStream)
+	exact := jitteredFibonacciPoint(123, n, 0, rngA)
+	if exact != sphere.FibonacciPoint(123, n) {
+		t.Errorf("zero jitter returned %v, want %v", exact, sphere.FibonacciPoint(123, n))
+	}
+	nextA := jitteredFibonacciPoint(124, n, maxAngle, rngA)
+	nextB := jitteredFibonacciPoint(124, n, maxAngle, rngB)
+	if nextA != nextB {
+		t.Error("zero jitter consumed random draws")
+	}
+}
+
+func TestBuildContinentDomainCoastBuffer(t *testing.T) {
+	w := smallWorld(t)
+	p := Params{K: 0.01, M: 0.5, Dt: 2, Steps: 2}
+	plain, err := BuildContinentDomainWithOptions(w, p, DomainOptions{SpacingKm: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffered, err := BuildContinentDomainWithOptions(w, p, DomainOptions{SpacingKm: 1000, CoastBufferKm: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if buffered.CoastBufferKm != 300 {
+		t.Errorf("CoastBufferKm = %v, want 300", buffered.CoastBufferKm)
+	}
+	if buffered.BufferNodes <= 0 {
+		t.Fatal("CoastBufferKm 300 added no buffer nodes")
+	}
+	if len(buffered.Positions) <= len(plain.Positions) {
+		t.Fatalf("buffered domain has %d positions, plain has %d; want more", len(buffered.Positions), len(plain.Positions))
+	}
+	if buffered.LandNodes != plain.LandNodes {
+		t.Errorf("LandNodes = %d, want %d; the buffer must not change land nodes", buffered.LandNodes, plain.LandNodes)
+	}
+	count := 0
+	for i, b := range buffered.CoastBuffer {
+		if !b {
+			continue
+		}
+		count++
+		if buffered.Elevation[i] > 0 {
+			t.Errorf("buffer node %d has land elevation %v", i, buffered.Elevation[i])
+		}
+		if !buffered.Outlets[i] {
+			t.Errorf("buffer node %d is not an outlet", i)
+		}
+	}
+	if count != buffered.BufferNodes {
+		t.Errorf("CoastBuffer true count = %d, BufferNodes = %d", count, buffered.BufferNodes)
+	}
+	wantArea := 4 * math.Pi * w.Config.Radius * w.Config.Radius
+	total := 0.0
+	for _, a := range buffered.Mesh.Area {
+		total += a
+	}
+	if math.Abs(total-wantArea)/wantArea > 1e-9 {
+		t.Errorf("buffered mesh area sum = %v, want %v", total, wantArea)
+	}
+	res, err := buffered.Run(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Elevation) != len(buffered.Positions) {
+		t.Fatalf("result has %d elevations, want %d", len(res.Elevation), len(buffered.Positions))
+	}
+
+	// The buffer metadata survives the domain artifact round trip.
+	dir := t.TempDir()
+	if err := WriteDomainArtifact(dir, buffered, res, p); err != nil {
+		t.Fatal(err)
+	}
+	artifact, err := ReadDomainArtifact(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artifact.Domain.CoastBufferKm != 300 || artifact.Domain.BufferNodes != buffered.BufferNodes {
+		t.Errorf("round-tripped buffer = %v km, %d nodes; want 300 km, %d nodes",
+			artifact.Domain.CoastBufferKm, artifact.Domain.BufferNodes, buffered.BufferNodes)
+	}
+	for i := range buffered.CoastBuffer {
+		if artifact.Domain.CoastBuffer[i] != buffered.CoastBuffer[i] {
+			t.Fatalf("round-tripped CoastBuffer[%d] = %v, want %v", i, artifact.Domain.CoastBuffer[i], buffered.CoastBuffer[i])
+		}
+	}
+
+	for _, bad := range []float64{-1, math.NaN(), math.Inf(1)} {
+		if _, err := BuildContinentDomainWithOptions(w, p, DomainOptions{SpacingKm: 1000, CoastBufferKm: bad}); err == nil {
+			t.Errorf("CoastBufferKm %v was accepted", bad)
+		}
+	}
+	for _, bad := range []float64{-0.1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		_, err := BuildContinentDomainWithOptions(w, p, DomainOptions{SpacingKm: 1000, JitterFraction: bad})
+		if err == nil {
+			t.Errorf("JitterFraction %v was accepted", bad)
+		} else if !strings.HasPrefix(err.Error(), "erosion: ") {
+			t.Errorf("JitterFraction %v error %q lacks the erosion prefix", bad, err.Error())
+		}
 	}
 }

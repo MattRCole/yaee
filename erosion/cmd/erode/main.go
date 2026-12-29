@@ -60,6 +60,9 @@ func run() error {
 	rockMetamorphic := flag.Float64("rock-metamorphic", 1, "erodibility factor for metamorphic rock")
 	rockSedimentary := flag.Float64("rock-sedimentary", 1, "erodibility factor for sedimentary rock")
 	domainSpacing := flag.Float64("domain-spacing", 0, "km spacing of a continental erosion domain mesh independent of the world's sample mesh; 0 uses the world's sample mesh")
+	domainBuffer := flag.Float64("domain-buffer", 50, "km beyond the shoreline to include as dense ocean buffer nodes in the domain mesh; 0 disables the buffer")
+	domainJitter := flag.Float64("domain-jitter", erosion.DefaultDomainJitterFraction, "maximum tangent-plane jitter of domain nodes as a fraction of -domain-spacing; 0 keeps the exact Fibonacci lattice")
+	domainSeed := flag.Uint64("domain-seed", 0, "seed salt for -domain-jitter; 0 uses the world's Config.Seed")
 	flag.Parse()
 	if *out != "" && *world != "" {
 		return fmt.Errorf("erode: -out and -world are mutually exclusive")
@@ -133,6 +136,9 @@ func run() error {
 	if *domainSpacing > 0 {
 		opts := erosion.DomainOptions{
 			SpacingKm:       *domainSpacing,
+			CoastBufferKm:   *domainBuffer,
+			JitterFraction:  *domainJitter,
+			Seed:            *domainSeed,
 			HeightAttribute: *heightAttr,
 		}
 		if *world != "" {

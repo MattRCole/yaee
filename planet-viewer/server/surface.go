@@ -640,12 +640,11 @@ func (s *server) surfaceTile(z int, x, y uint64, n int) ([]byte, error) {
 			lon := box.lon0 + float64(col)*lonStep
 			p := direction(lat, lon)
 			query := fengine.Query{Point: fengine.Point{P: p, Depth: 0}, SpacingKm: spacing}
-			base, ok := s.baseHeight(p)
+			height, ok := s.surfaceHeight(p, query)
 			if !ok {
 				return nil, fmt.Errorf("world has no %s attribute", s.heightAttr)
 			}
-			dz := s.composer().Z(query, s.env)
-			rgb := s.surface.colorAt(s.env, p, base+dz)
+			rgb := s.surface.colorAt(s.env, p, height)
 			data[offset], data[offset+1], data[offset+2] = rgb[0], rgb[1], rgb[2]
 			offset += 3
 		}

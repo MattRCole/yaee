@@ -270,9 +270,19 @@ func TestLoadArtifactInputWorldDirDomainAndClimateGrid(t *testing.T) {
 		t.Errorf("server heightAttr = %q, want eroded_elevation", s.heightAttr)
 	}
 
-	node := 0
-	wantElevation := result.Elevation[node]
-	gotElevation, ok := s.baseHeight(domain.Positions[node])
+	// Dense domain nodes (land, shoreline, buffer) use the domain value.
+	dense := -1
+	for i := range domain.Positions {
+		if domain.Elevation[i] >= 0 || (i < len(domain.CoastBuffer) && domain.CoastBuffer[i]) {
+			dense = i
+			break
+		}
+	}
+	if dense < 0 {
+		t.Fatal("domain has no dense node")
+	}
+	wantElevation := result.Elevation[dense]
+	gotElevation, ok := s.baseHeight(domain.Positions[dense])
 	if !ok {
 		t.Fatal("baseHeight failed at a domain node direction")
 	}
@@ -280,7 +290,30 @@ func TestLoadArtifactInputWorldDirDomainAndClimateGrid(t *testing.T) {
 		t.Fatalf("baseHeight = %v, want a finite number", gotElevation)
 	}
 	if math.Abs(gotElevation-wantElevation) > 1e-6 {
-		t.Errorf("baseHeight at domain node = %v, want %v", gotElevation, wantElevation)
+		t.Errorf("baseHeight at dense domain node = %v, want domain elevation %v", gotElevation, wantElevation)
+	}
+	// Sparse far-ocean nodes fall back to the pre-erosion elevation.
+	sparseChecked := false
+	for i, pos := range domain.Positions {
+		if domain.Elevation[i] >= 0 || (i < len(domain.CoastBuffer) && domain.CoastBuffer[i]) {
+			continue
+		}
+		want, ok := layers.SmoothScalar(s.env, pos, yaee.AttrElevation)
+		if !ok {
+			t.Fatal("testWorld has no elevation attribute")
+		}
+		got, ok := s.baseHeight(pos)
+		if !ok {
+			t.Fatalf("baseHeight failed at sparse ocean node %d", i)
+		}
+		if math.Abs(got-want) > 1e-9 {
+			t.Errorf("baseHeight at sparse ocean node = %v, want pre-erosion elevation %v", got, want)
+		}
+		sparseChecked = true
+		break
+	}
+	if !sparseChecked {
+		t.Fatal("domain has no sparse ocean node")
 	}
 
 	domainDiffers := false
@@ -354,5 +387,113 @@ func TestLoadArtifactInputWorldDirDomainAndClimateGrid(t *testing.T) {
 	}
 	if want := surfaceHeader + 3*side*side; len(surfaceData) != want {
 		t.Fatalf("surface tile length = %d, want %d", len(surfaceData), want)
+	}
+}
+
+// TestBaseHeightUsesDomainOnContinentalCrust checks that dense domain nodes
+// (land, shoreline, coast buffer) use the native erosion domain while sparse
+// far-ocean nodes fall back to the pre-erosion elevation, and that features
+// included in the domain are not composed twice.
+func TestBaseHeightUsesDomainOnContinentalCrust(t *testing.T) {
+	cfg := yaee.DefaultConfig()
+	cfg.Seed = 7
+	cfg.SampleSpacing = 2000
+	cfg.Plates = 4
+	cfg.Duration = 0
+	w, err := yaee.Generate(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := erosion.Params{K: 0.01, M: 0.5, Dt: 2, Steps: 1}
+	domain, err := erosion.BuildContinentDomainWithOptions(w, params, erosion.DomainOptions{
+		SpacingKm:     1000,
+		CoastBufferKm: 500,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := domain.Run(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := newLoadedDomain(&erosion.DomainArtifact{Domain: domain, Result: result, Params: params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact := fengine.Artifact{
+		World: datafileBytes(t, w),
+		Stack: []fengine.Layer{{Type: "broad_uplift", Enabled: true, Weight: 1, Seed: 5}},
+	}
+	s, err := newServerWithDomain(artifact, "eroded_elevation", 9, 64, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	denseChecked, bufferChecked, sparseChecked := 0, 0, 0
+	densePos, sparsePos := [3]float64{}, [3]float64{}
+	var haveDense, haveSparse bool
+	for i, pos := range domain.Positions {
+		got, ok := s.baseHeight(pos)
+		if !ok {
+			t.Fatalf("baseHeight failed at domain node %d", i)
+		}
+		buffer := i < len(domain.CoastBuffer) && domain.CoastBuffer[i]
+		if buffer || domain.Elevation[i] >= 0 {
+			if math.Abs(got-result.Elevation[i]) > 1e-6 {
+				t.Fatalf("baseHeight at dense node %d = %v, want domain elevation %v", i, got, result.Elevation[i])
+			}
+			if buffer {
+				bufferChecked++
+				if !haveDense {
+					densePos, haveDense = pos, true
+				}
+			} else {
+				denseChecked++
+				if !haveDense {
+					densePos, haveDense = pos, true
+				}
+			}
+		} else {
+			want, ok := layers.SmoothScalar(s.env, pos, yaee.AttrElevation)
+			if !ok {
+				t.Fatal("world has no elevation attribute")
+			}
+			if math.Abs(got-want) > 1e-9 {
+				t.Fatalf("baseHeight at sparse ocean node %d = %v, want pre-erosion elevation %v", i, got, want)
+			}
+			sparseChecked++
+			if !haveSparse {
+				sparsePos, haveSparse = pos, true
+			}
+		}
+	}
+	if denseChecked == 0 || bufferChecked == 0 || sparseChecked == 0 {
+		t.Fatalf("checked %d land/shore, %d buffer, %d sparse nodes; want all positive", denseChecked, bufferChecked, sparseChecked)
+	}
+	if !haveDense || !haveSparse {
+		t.Fatal("missing dense or sparse position")
+	}
+
+	// Simulate a domain whose inputs included the feature stack: its surface
+	// already has features. A dense point gets no composer modifier; a sparse
+	// pre-erosion point gets the full one.
+	loaded.includesFeatures = true
+	s.domainIncludesFeatures = true
+	query := fengine.Query{Point: fengine.Point{P: densePos}, SpacingKm: 100}
+	base, ok := s.baseHeight(densePos)
+	if !ok {
+		t.Fatal("baseHeight failed at dense position")
+	}
+	if got, ok := s.surfaceHeight(densePos, query); !ok || got != base {
+		t.Errorf("surfaceHeight at dense point = %v (ok %v), want baseHeight %v without composer", got, ok, base)
+	}
+	sparseQuery := fengine.Query{Point: fengine.Point{P: sparsePos}, SpacingKm: 100}
+	sparseBase, ok := s.baseHeight(sparsePos)
+	if !ok {
+		t.Fatal("baseHeight failed at sparse position")
+	}
+	want := sparseBase + s.composer().Z(sparseQuery, s.env)
+	if got, ok := s.surfaceHeight(sparsePos, sparseQuery); !ok || math.Abs(got-want) > 1e-12 {
+		t.Errorf("surfaceHeight at sparse point = %v (ok %v), want %v", got, ok, want)
 	}
 }

@@ -264,12 +264,11 @@ func (s *server) tile(z int, x, y uint64, n int, layer, class string, depth floa
 			lon := box.lon0 + float64(col)*lonStep
 			p := direction(lat, lon)
 			query := fengine.Query{Point: fengine.Point{P: p, Depth: depth}, SpacingKm: spacing}
-			base, ok := s.baseHeight(p)
+			height, ok := s.surfaceHeight(p, query)
 			if !ok {
 				return nil, fmt.Errorf("world has no %s attribute", s.heightAttr)
 			}
-			dz := s.composer().Z(query, s.env)
-			binary.LittleEndian.PutUint32(data[offset:], math.Float32bits(float32(base+dz)))
+			binary.LittleEndian.PutUint32(data[offset:], math.Float32bits(float32(height)))
 			offset += 4
 			if mask != nil {
 				data[maskOffset] = mask.Mask(query)

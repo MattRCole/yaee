@@ -22,7 +22,11 @@ go run ./cmd/erode -in ../tmp/world.yaee -out ../tmp/eroded.yaee -steps 100
 built from the world, independent of yaee's 25 km sample mesh. When it is above
 0, erosion builds that domain with `BuildContinentDomain`, runs there, and
 resamples the continuous results back onto the world's samples for the output
-datafile. The default, 0, uses the world's sample mesh directly:
+datafile. The domain's Fibonacci candidate nodes are displaced on the tangent
+plane by up to `-domain-jitter` times the spacing (default 0.25); `-domain-seed`
+salts the world's `Config.Seed` (0 uses it unchanged), and `-domain-jitter 0`
+keeps the exact Fibonacci lattice. The default, 0, uses the world's sample
+mesh directly:
 
 ```sh
 cd erosion
@@ -33,7 +37,10 @@ With `-world DIR`, `erode` reads the world directory's `base` role when `-in` is
 empty, writes the eroded sample world as the `erosion-world` role
 (`erosion/world.yaee`), and, when `-domain-spacing > 0`, also writes the native
 off-grid result as the `erosion-domain` role (`erosion/domain/domain.json` plus
-flat little-endian arrays under `erosion/domain/`). The world directory format
+flat little-endian arrays under `erosion/domain/`). With `-domain-spacing`,
+`-domain-buffer` (default 50 km; 0 disables) adds dense ocean buffer nodes that
+many km past the shoreline so the erosion mesh fades across the coast instead
+of cutting off at it. The world directory format
 and the domain artifact layout are specified in
 [`docs/world-directory.md`](../docs/world-directory.md).
 
@@ -72,7 +79,10 @@ that adds:
 `go run ./cmd/erode -h` lists every flag and its default. `-domain-spacing`
 selects a continental erosion domain mesh at that spacing in km instead of the
 world's sample mesh, resampling the results back onto the world;
-`-diffusion` adds
+`-domain-jitter` is the maximum tangent-plane jitter of its candidate nodes as
+a fraction of the spacing (default 0.25, 0 keeps the exact Fibonacci lattice)
+and `-domain-seed` salts the jitter seed (default 0, which uses the world's
+`Config.Seed`); `-diffusion` adds
 linear hillslope diffusion (km²/My); `-soil-diffusion`, `-soil-decay-depth`, and
 `-soil-production` add depth-dependent soil transport and production;
 `-rock-igneous`, `-rock-metamorphic`, and `-rock-sedimentary` scale the
