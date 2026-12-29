@@ -549,9 +549,10 @@ erosion-domain field used as the fine surface height).
 
 `params` members, in order: `lapse_rate_k_per_km` (number, default 6.5),
 `blend_km` (number, at least 0, default 50), `orographic_gain` (number,
-default 5), `global_mean_pr` (number, at least 0, kg m-2 s-1; global annual
-mean of the source grid), `land_mean_pr` (number, positive, kg m-2 s-1;
-area-weighted annual mean over land nodes).
+default 5), `global_mean_pr` (number, at least 0, kg m-2 s-1; area-weighted
+global annual mean of the downscaled field over all domain nodes),
+`land_mean_pr` (number, positive, kg m-2 s-1; area-weighted annual mean over
+land nodes of the downscaled field).
 
 Field descriptors have `name`, `path`, `type` (`float64`), `components`,
 `count`, `sha256`, `bytes`, and `unit`. `tas_monthly` and `pr_monthly` have 12
@@ -570,6 +571,9 @@ Algorithm (`climate.Downscale` in `internal/climate`):
 - The land blend weight is 0 for ocean nodes (`height <= 0`) and for the
   shoreline, rising smoothly (smoothstep) to 1 at `blend_km` inland; with
   `blend_km = 0` it is 1 for every land node.
+- `coarse_height_km` at a node is the bilinear interpolation of the GCM
+  cell-mean elevation field (latitude clamps, longitude wraps), so the
+  correction is continuous across GCM cell boundaries.
 - Temperature: `tas_fine[m] = tas_grid[m] + w * lapse_rate_k_per_km *
   (coarse_height_km - fine_height_km)` for every month. Ocean nodes (`w = 0`)
   keep the bilinear grid value. In a mixed land/ocean cell land is colder or
@@ -578,11 +582,10 @@ Algorithm (`climate.Downscale` in `internal/climate`):
 - Precipitation: the terrain gradient is computed from the domain triangles;
   the slope along the lowest-level wind is `(ua*grad_east + va*grad_north) /
   speed`, the log factor is `orographic_gain * slope` clamped to `[-2, 2]` (0
-  in calm wind), and the raw factor is `exp(log_factor)`. The final value is
-  `pr_grid[m] * exp(w * (log_factor + shift))`, where `shift` is solved per
-  cell and month so the blend-weighted mean over the cell's land nodes equals
-  the blend-weighted mean of the bilinear grid values over those nodes.
-  Precipitation is clamped to at least 0.
+  in calm wind), and the final value is `pr_grid[m] * exp(w * log_factor)`.
+  Precipitation is continuous across GCM cell boundaries and is clamped to at
+  least 0. It is not renormalized per cell; `global_mean_pr` and `land_mean_pr`
+  are measured from the downscaled field.
 - `runoff` is annual precipitation (mean of the 12 months) divided by
   `land_mean_pr`, the area-weighted mean over nodes with `height > 0`; if no
   land node exists it falls back to `global_mean_pr`, then 1.
@@ -720,12 +723,16 @@ Consumers:
   `erosion-domain` and `erosion-world` entries list the roles they used in
   `inputs`.
 - **`simulation` command**: when its input is a world directory, `loadWorld`
-  builds the world from `erosion-domain` over `base` when a domain role exists
-  (using `Domain.ResampleToWorld` and `AddTo`), otherwise from `climate-world`,
-  `erosion-world`, or `base`. If a `climate-downscaled` role exists, it is
-  applied to the in-memory world with `monthly = false`, replacing any attached
-  climate attributes; otherwise a `climate-grid` role is applied.
-  The `simulation` manifest entry lists the roles used in `inputs`.
+  builds the in-memory world directly on the `erosion-domain` nodes when a
+  domain role exists: positions and triangles come from the domain, `elevation`
+  is the initial domain surface, and `eroded_elevation`, `drainage_area`,
+  `receiver`, `filled_elevation`, and `lake_depth` (plus optional soil and
+  sediment) are the domain result fields. It does not resample the domain onto
+  `base`. Otherwise it reads `climate-world`, `erosion-world`, or `base`. If a
+  `climate-downscaled` role exists, it is applied directly to the same domain
+  nodes with `monthly = false`, replacing any attached climate attributes;
+  otherwise a `climate-grid` role is sampled at the world nodes. The
+  `simulation` manifest entry lists the roles used in `inputs`.
 - **`planet-viewer/server`**: when its input is a world directory, the world
   role is `climate-world`, then `erosion-world`, then `base`; the stack is
   `feature-stack` when present. If `erosion-domain` is present, the server

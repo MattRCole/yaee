@@ -35,13 +35,13 @@ func uniformGrid(tas, pr, ua, va float64) *Grid {
 	return g
 }
 
-func fibonacciSurface(t *testing.T, n int, elevation func([3]float64) float64) DownscaleSurface {
+func surfaceFromPoints(t *testing.T, pts []sphere.Vec, elevation func([3]float64) float64) DownscaleSurface {
 	t.Helper()
-	pts := sphere.FibonacciPoints(n)
 	mesh, err := sphere.Triangulate(pts)
 	if err != nil {
 		t.Fatalf("triangulate: %v", err)
 	}
+	n := len(pts)
 	positions := make([][3]float64, n)
 	elev := make([]float64, n)
 	for i, p := range pts {
@@ -62,6 +62,11 @@ func fibonacciSurface(t *testing.T, n int, elevation func([3]float64) float64) D
 	}
 }
 
+func fibonacciSurface(t *testing.T, n int, elevation func([3]float64) float64) DownscaleSurface {
+	t.Helper()
+	return surfaceFromPoints(t, sphere.FibonacciPoints(n), elevation)
+}
+
 func nodeAreas(t *testing.T, s DownscaleSurface) []float64 {
 	t.Helper()
 	areas, _, _, err := meshGeometry(s)
@@ -69,6 +74,26 @@ func nodeAreas(t *testing.T, s DownscaleSurface) []float64 {
 		t.Fatalf("meshGeometry: %v", err)
 	}
 	return areas
+}
+
+func coarseElevationField(g *Grid, s DownscaleSurface, areas []float64) []float64 {
+	cells := len(g.Lat) * len(g.Lon)
+	sum := make([]float64, cells)
+	area := make([]float64, cells)
+	for i := range s.Positions {
+		c := cellIndex(g, s.Positions[i])
+		if s.Elevation[i] > 0 {
+			sum[c] += areas[i] * s.Elevation[i]
+		}
+		area[c] += areas[i]
+	}
+	out := make([]float64, cells)
+	for c := range out {
+		if area[c] > 0 {
+			out[c] = sum[c] / area[c]
+		}
+	}
+	return out
 }
 
 func TestDownscaleLapseRate(t *testing.T) {
@@ -100,34 +125,18 @@ func TestDownscaleLapseRate(t *testing.T) {
 		t.Errorf("HeightAttribute = %q, want elevation", ds.HeightAttribute)
 	}
 
-	// Every pair of nodes in the same GCM cell must differ from the raw GCM
-	// value by -lapse*(z_i-z_j) in each month.
-	checked := 0
-	for i := 0; i < len(s.Positions); i++ {
-		ci := cellIndex(g, s.Positions[i])
-		for j := i + 1; j < len(s.Positions); j++ {
-			if cellIndex(g, s.Positions[j]) != ci {
-				continue
+	// Every node gets the lapse correction relative to the bilinearly
+	// interpolated coarse elevation of its GCM cell field.
+	areas := nodeAreas(t, s)
+	coarseField := coarseElevationField(g, s, areas)
+	for i, p := range s.Positions {
+		coarse := sampleCellField(g, coarseField, p)
+		want := tas0 + lapse*(coarse-s.Elevation[i])
+		for m := 0; m < Months; m++ {
+			if !almostEqual(ds.TasMonthly[i*Months+m], want, 1e-9) {
+				t.Fatalf("node %d month %d tas = %v, want %v", i, m, ds.TasMonthly[i*Months+m], want)
 			}
-			if math.Abs(s.Elevation[i]-s.Elevation[j]) < 0.2 {
-				continue
-			}
-			for m := 0; m < Months; m++ {
-				got := ds.TasMonthly[i*Months+m] - tas0
-				want := -lapse * (s.Elevation[i] - s.Elevation[j])
-				got -= ds.TasMonthly[j*Months+m] - tas0
-				if !almostEqual(got, want, 1e-9) {
-					t.Fatalf("node %d vs %d month %d: tau difference = %v, want %v", i, j, m, got, want)
-				}
-			}
-			if s.Elevation[i] > s.Elevation[j] && ds.TasMonthly[i*Months] >= ds.TasMonthly[j*Months] {
-				t.Fatalf("higher node %d is not colder than lower node %d", i, j)
-			}
-			checked++
 		}
-	}
-	if checked == 0 {
-		t.Fatal("no same-cell node pair with different elevations")
 	}
 
 	// With constant precipitation the orographic factor is 1, so precipitation
@@ -137,7 +146,6 @@ func TestDownscaleLapseRate(t *testing.T) {
 			t.Fatalf("PrMonthly[%d] = %v, want %v", i, v, pr0)
 		}
 	}
-	areas := nodeAreas(t, s)
 	num, den := 0.0, 0.0
 	for i, r := range ds.Runoff {
 		if s.Elevation[i] > 0 {
@@ -183,19 +191,45 @@ func TestDownscaleOrographicPrecipitation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Downscale: %v", err)
 			}
-			// Conservation: the mean precipitation of each cell is unchanged.
-			cellSum := map[int]float64{}
-			cellN := map[int]int{}
+			// GlobalMeanPr is the area-weighted mean of the downscaled field.
+			areas := nodeAreas(t, s)
+			globalNum, globalDen := 0.0, 0.0
 			for i := range s.Positions {
-				c := cellIndex(g, s.Positions[i])
-				cellSum[c] += ds.PrMonthly[i*Months]
-				cellN[c]++
-			}
-			for c, sum := range cellSum {
-				want := pr0 * float64(cellN[c])
-				if !almostEqual(sum, want, 1e-9) {
-					t.Errorf("cell %d precipitation sum = %v, want %v", c, sum, want)
+				annualPr := 0.0
+				for m := 0; m < Months; m++ {
+					annualPr += ds.PrMonthly[i*Months+m]
 				}
+				annualPr /= Months
+				globalNum += areas[i] * annualPr
+				globalDen += areas[i]
+			}
+			if !almostEqual(globalNum/globalDen, ds.GlobalMeanPr, 1e-12) {
+				t.Errorf("GlobalMeanPr = %v, area-weighted mean = %v", ds.GlobalMeanPr, globalNum/globalDen)
+			}
+			landNum, landDen := 0.0, 0.0
+			for i := range s.Positions {
+				annualPr := 0.0
+				for m := 0; m < Months; m++ {
+					annualPr += ds.PrMonthly[i*Months+m]
+				}
+				annualPr /= Months
+				if s.Elevation[i] > 0 {
+					landNum += areas[i] * annualPr
+					landDen += areas[i]
+				}
+			}
+			if !almostEqual(landNum/landDen, ds.LandMeanPr, 1e-12) {
+				t.Errorf("LandMeanPr = %v, area-weighted land mean = %v", ds.LandMeanPr, landNum/landDen)
+			}
+			runoffNum, runoffDen := 0.0, 0.0
+			for i, r := range ds.Runoff {
+				if s.Elevation[i] > 0 {
+					runoffNum += areas[i] * r
+					runoffDen += areas[i]
+				}
+			}
+			if !almostEqual(runoffNum/runoffDen, 1, 1e-9) {
+				t.Errorf("area-weighted land mean runoff = %v, want 1", runoffNum/runoffDen)
 			}
 			// Within a cell, compare a northern node with a southern node.
 			pairs := 0
@@ -230,43 +264,82 @@ func TestDownscaleOrographicPrecipitation(t *testing.T) {
 	}
 }
 
-func TestDownscalePrecipitationConservationWithBlend(t *testing.T) {
-	const pr0 = 1e-5
-	g := uniformGrid(280, pr0, 0, 10)
-	s := fibonacciSurface(t, 256, func(p [3]float64) float64 {
-		return 2 * p[2]
+func TestDownscaleContinuousAcrossCellBoundary(t *testing.T) {
+	// Two points 0.002 degrees apart straddle the longitude boundary at 135
+	// degrees between the GCM cells centred at 90 and 180. The coarse cell
+	// elevations differ, so a nearest-cell lookup would make temperature jump
+	// there; bilinear interpolation must keep it continuous.
+	pts := sphere.FibonacciPoints(128)
+	for _, lonDeg := range []float64{134.999, 135.001} {
+		lon := lonDeg * math.Pi / 180
+		pts = append(pts, sphere.Vec{X: math.Cos(lon), Y: math.Sin(lon), Z: 0})
+	}
+	s := surfaceFromPoints(t, pts, func(p [3]float64) float64 {
+		return 2.0 + 0.5*p[2] + 0.5*p[1]
+	})
+	const (
+		tas0 = 280.0
+		pr0  = 1e-5
+	)
+	g := uniformGrid(tas0, pr0, 0, 5)
+	ds, err := Downscale(g, s, DefaultDownscaleOptions())
+	if err != nil {
+		t.Fatalf("Downscale: %v", err)
+	}
+	a, b := len(pts)-2, len(pts)-1
+	if cellIndex(g, s.Positions[a]) == cellIndex(g, s.Positions[b]) {
+		t.Fatal("the two boundary points are in the same GCM cell")
+	}
+	areas := nodeAreas(t, s)
+	cf := coarseElevationField(g, s, areas)
+	ca := cellIndex(g, s.Positions[a])
+	cb := cellIndex(g, s.Positions[b])
+	if math.Abs(cf[ca]-cf[cb]) < 1e-3 {
+		t.Fatalf("coarse elevations are nearly equal (%v, %v); test is not meaningful", cf[ca], cf[cb])
+	}
+	for m := 0; m < Months; m++ {
+		if math.Abs(ds.TasMonthly[a*Months+m]-ds.TasMonthly[b*Months+m]) > 1e-3 {
+			t.Fatalf("month %d tas jumps across the cell boundary: %v vs %v",
+				m, ds.TasMonthly[a*Months+m], ds.TasMonthly[b*Months+m])
+		}
+		if math.Abs(ds.PrMonthly[a*Months+m]-ds.PrMonthly[b*Months+m]) > 1e-3*ds.PrMonthly[a*Months+m] {
+			t.Fatalf("month %d pr jumps across the cell boundary: %v vs %v",
+				m, ds.PrMonthly[a*Months+m], ds.PrMonthly[b*Months+m])
+		}
+	}
+
+	// With a large blend band, some land nodes are partially blended and the
+	// ocean nodes still keep the raw GCM value.
+	s = fibonacciSurface(t, 256, func(p [3]float64) float64 {
+		if p[2] > 0.3 {
+			return 1
+		}
+		return -1
 	})
 	opts := DefaultDownscaleOptions()
 	opts.BlendKm = 4000
 	opts.OrographicGain = 1000
-	ds, err := Downscale(g, s, opts)
+	ds, err = Downscale(uniformGrid(tas0, pr0, 0, 10), s, opts)
 	if err != nil {
 		t.Fatalf("Downscale: %v", err)
 	}
 	weights := coastWeights(s, opts.BlendKm)
-	cellW := map[int]float64{}
-	cellSum := map[int]float64{}
 	partial := 0
 	for i := range s.Positions {
-		w := weights[i]
-		if w <= 0 {
-			continue
-		}
-		if w < 1 {
+		if weights[i] > 0 && weights[i] < 1 {
 			partial++
 		}
-		c := cellIndex(g, s.Positions[i])
-		cellW[c] += w
-		cellSum[c] += w * ds.PrMonthly[i*Months]
+		if s.Elevation[i] <= 0 {
+			for m := 0; m < Months; m++ {
+				if !almostEqual(ds.TasMonthly[i*Months+m], tas0, 1e-12) ||
+					!almostEqual(ds.PrMonthly[i*Months+m], pr0, 1e-12) {
+					t.Fatalf("ocean node %d month %d changed", i, m)
+				}
+			}
+		}
 	}
 	if partial == 0 {
 		t.Fatal("test surface has no partially blended land node")
-	}
-	for c, sum := range cellSum {
-		want := pr0 * cellW[c]
-		if !almostEqual(sum, want, 1e-9) {
-			t.Errorf("cell %d blend-weighted precipitation = %v, want %v", c, sum, want)
-		}
 	}
 }
 
@@ -293,19 +366,10 @@ func TestDownscaleOceanUnchangedAndCoastBlend(t *testing.T) {
 	}
 	weights := coastWeights(s, blend)
 	areas := nodeAreas(t, s)
-	coarseSum := make([]float64, 12)
-	coarseArea := make([]float64, 12)
-	for i := range s.Positions {
-		c := cellIndex(g, s.Positions[i])
-		if s.Elevation[i] > 0 {
-			coarseSum[c] += areas[i] * s.Elevation[i]
-		}
-		coarseArea[c] += areas[i]
-	}
+	coarseField := coarseElevationField(g, s, areas)
 	ocean, partial, land := 0, 0, 0
 	for i := range s.Positions {
-		c := cellIndex(g, s.Positions[i])
-		coarse := coarseSum[c] / coarseArea[c]
+		coarse := sampleCellField(g, coarseField, s.Positions[i])
 		for m := 0; m < Months; m++ {
 			if s.Elevation[i] <= 0 {
 				if !almostEqual(ds.TasMonthly[i*Months+m], tas0, 1e-12) {

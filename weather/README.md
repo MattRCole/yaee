@@ -154,12 +154,13 @@ Flags (all except the directory defaults have defaults):
 The land correction is zero on ocean nodes (`height <= 0`) and rises with a
 smoothstep from 0 at the shoreline to 1 at `-blend-km` inland. Temperature adds
 `lapse_rate * (coarse_height_km - fine_height_km)`, where the coarse height is
-the area-weighted mean fine elevation of the nearest GCM cell. Precipitation
-multiplies by `exp(log_factor)`, where `log_factor` is `orographic_gain` times
-the terrain slope along the lowest-level wind (clamped to [-2, 2]); each cell
-and month is renormalized so the blend-weighted mean over its land nodes is
-unchanged. `runoff` is annual precipitation divided by the area-weighted land
-mean, so its land mean is 1.
+the bilinearly interpolated area-weighted mean fine elevation of each GCM cell.
+Precipitation multiplies by `exp(log_factor)`, where `log_factor` is
+`orographic_gain` times the terrain slope along the lowest-level wind (clamped
+to [-2, 2]). Both corrections are continuous across GCM cell boundaries.
+`global_mean_pr` and `land_mean_pr` are the area-weighted means of the
+downscaled field over all nodes and over land nodes, and `runoff` is annual
+precipitation divided by the land mean, so its land mean is 1.
 
 `erode -world` uses the downscaled `runoff` when its node count and positions
 hash match the domain it built, falling back to `climate-grid` otherwise;

@@ -76,7 +76,7 @@ type Downscaled struct {
 	// OrographicGain is the slope-along-wind multiplier used for precipitation.
 	OrographicGain float64
 	// GlobalMeanPr is the area-weighted global annual mean precipitation of the
-	// source climate grid, in kg m-2 s-1.
+	// downscaled field over all domain nodes, in kg m-2 s-1.
 	GlobalMeanPr float64
 	// LandMeanPr is the area-weighted annual mean precipitation over land nodes
 	// (height > 0), in kg m-2 s-1.
@@ -458,19 +458,17 @@ func ReadDownscaled(dir string) (*Downscaled, error) {
 }
 
 // Downscale evaluates climate from g on the surface s. On land it applies a
-// lapse-rate temperature correction relative to each GCM cell's area-weighted
-// elevation and an orographic precipitation adjustment from the terrain slope
-// along the lowest-level wind. The correction is blended smoothly to zero at
-// the shoreline over opts.BlendKm. Per GCM cell and month, the blend-weighted
-// mean of the precipitation anomaly over the cell's active land nodes is
-// zero, so precipitation is redistributed within a cell without changing its
-// land mean. Temperature is not renormalized per cell: in a mixed land/ocean
-// cell the land is colder or warmer than the cell value by the elevation
-// difference, which is the physically resolved signal.
+// lapse-rate temperature correction relative to the bilinearly interpolated
+// coarse elevation (the area-weighted fine elevation of each GCM cell) and a
+// continuous orographic precipitation adjustment from the terrain slope along
+// the lowest-level wind. The correction is blended smoothly to zero at the
+// shoreline over opts.BlendKm, so the output is continuous across GCM cell
+// boundaries.
 //
-// Ocean nodes (elevation <= 0) keep the bilinear GCM value. The returned
-// Runoff is annual precipitation divided by the area-weighted land mean, so
-// its land mean is 1.
+// Ocean nodes (elevation <= 0) keep the bilinear GCM value. GlobalMeanPr and
+// LandMeanPr are the area-weighted means of the downscaled field over all
+// nodes and over land nodes; Runoff is annual precipitation divided by
+// LandMeanPr, so its land mean is 1.
 func Downscale(g *Grid, s DownscaleSurface, opts DownscaleOptions) (*Downscaled, error) {
 	if g == nil {
 		return nil, fmt.Errorf("climate: nil grid")
@@ -533,17 +531,16 @@ func Downscale(g *Grid, s DownscaleSurface, opts DownscaleOptions) (*Downscaled,
 		return nil, err
 	}
 
-	// Assign every node to the nearest GCM cell and compute the area-weighted
-	// elevation of each GCM cell from the fine surface.
-	cellOf := make([]int32, n)
+	// Compute the area-weighted elevation of each GCM cell from the fine
+	// surface, then sample that coarse elevation field bilinearly at each node.
+	// Interpolating between cells keeps temperature continuous across GCM cell
+	// boundaries; using the nearest cell's mean makes a jump there.
 	coarseElevSum := make([]float64, cells)
 	coarseElevArea := make([]float64, cells)
 	for i := 0; i < n; i++ {
 		c := cellIndex(g, s.Positions[i])
-		cellOf[i] = int32(c)
-		z := s.Elevation[i]
-		if z > 0 {
-			coarseElevSum[c] += areas[i] * z
+		if s.Elevation[i] > 0 {
+			coarseElevSum[c] += areas[i] * s.Elevation[i]
 		}
 		coarseElevArea[c] += areas[i]
 	}
@@ -556,91 +553,22 @@ func Downscale(g *Grid, s DownscaleSurface, opts DownscaleOptions) (*Downscaled,
 
 	weights := coastWeights(s, opts.BlendKm)
 
-	// Pass 1: accumulate per-cell precipitation sums and collect coastal
-	// nodes (0 < w < 1) whose precipitation needs the nonlinear conservation
-	// solve.
-	shiftLogPr := make([]float64, cells*Months)
-	targetPr := make([]float64, cells*Months)
-	interiorA := make([]float64, cells*Months)
-	coastalCells := make([][]int32, cells)
-	// Coastal nodes are stored compactly; coastalRaw and coastalLog use
-	// [coastalIndex*Months + month].
-	coastalIndex := make([]int32, n)
-	for i := range coastalIndex {
-		coastalIndex[i] = -1
-	}
-	var coastalRaw, coastalLog []float64
-
-	for i := 0; i < n; i++ {
-		w := weights[i]
-		if w <= 0 {
-			continue
-		}
-		pos := s.Positions[i]
-		smp := g.sampleAt(pos, globalMeanPr)
-		c := int(cellOf[i])
-		ci := int32(-1)
-		if w < 1 {
-			ci = int32(len(coastalRaw) / Months)
-			coastalIndex[i] = ci
-			coastalRaw = append(coastalRaw, make([]float64, Months)...)
-			coastalLog = append(coastalLog, make([]float64, Months)...)
-			coastalCells[c] = append(coastalCells[c], int32(i))
-		}
-		for m := 0; m < Months; m++ {
-			cellM := c*Months + m
-			pr := smp.PrMonthlyRate[m]
-			if math.IsNaN(pr) || math.IsInf(pr, 0) {
-				continue
-			}
-			if pr < 0 {
-				pr = 0
-			}
-			logF := orographicLogFactor(smp.UaLowestMonthly[m], smp.VaLowestMonthly[m], gradE[i], gradN[i], opts.OrographicGain)
-			targetPr[cellM] += w * pr
-			if ci >= 0 {
-				coastalRaw[int(ci)*Months+m] = pr
-				coastalLog[int(ci)*Months+m] = logF
-			} else {
-				interiorA[cellM] += pr * math.Exp(logF)
-			}
-		}
-	}
-	for c := 0; c < cells; c++ {
-		if len(coastalCells[c]) == 0 {
-			for m := 0; m < Months; m++ {
-				cellM := c*Months + m
-				if interiorA[cellM] > 0 && targetPr[cellM] > 0 {
-					shiftLogPr[cellM] = math.Log(targetPr[cellM] / interiorA[cellM])
-				}
-			}
-			continue
-		}
-		for m := 0; m < Months; m++ {
-			cellM := c*Months + m
-			shiftLogPr[cellM] = solveCoastalLogShift(
-				coastalCells[c], m, weights, coastalIndex, coastalRaw, coastalLog,
-				interiorA[cellM], targetPr[cellM],
-			)
-		}
-	}
-
-	// Pass 2: write the final fields and accumulate the land mean.
 	tasOut := make([]float64, n*Months)
 	prOut := make([]float64, n*Months)
 	runoff := make([]float64, n)
 	landNum := 0.0
 	landDen := 0.0
+	globalNum := 0.0
+	globalDen := 0.0
 	for i := 0; i < n; i++ {
 		w := weights[i]
 		pos := s.Positions[i]
 		smp := g.sampleAt(pos, globalMeanPr)
-		c := int(cellOf[i])
-		delta := opts.LapseRateKPerKm * (coarseElev[c] - s.Elevation[i])
+		coarse := sampleCellField(g, coarseElev, pos)
+		delta := opts.LapseRateKPerKm * (coarse - s.Elevation[i])
 		annualPr := 0.0
 		for m := 0; m < Months; m++ {
 			idx := i*Months + m
-			cellM := c*Months + m
 			rawTas := smp.TasMonthlyK[m]
 			rawPr := smp.PrMonthlyRate[m]
 			if w > 0 && !math.IsNaN(rawTas) {
@@ -650,7 +578,7 @@ func Downscale(g *Grid, s DownscaleSurface, opts DownscaleOptions) (*Downscaled,
 			}
 			if w > 0 && !math.IsNaN(rawPr) && rawPr > 0 {
 				logF := orographicLogFactor(smp.UaLowestMonthly[m], smp.VaLowestMonthly[m], gradE[i], gradN[i], opts.OrographicGain)
-				v := rawPr * math.Exp(w*(logF+shiftLogPr[cellM]))
+				v := rawPr * math.Exp(w*logF)
 				if v < 0 {
 					v = 0
 				}
@@ -663,17 +591,31 @@ func Downscale(g *Grid, s DownscaleSurface, opts DownscaleOptions) (*Downscaled,
 			annualPr += prOut[idx]
 		}
 		annualPr /= float64(Months)
-		if s.Elevation[i] > 0 && !math.IsNaN(annualPr) {
-			landNum += areas[i] * annualPr
-			landDen += areas[i]
+		if !math.IsNaN(annualPr) && !math.IsInf(annualPr, 0) {
+			globalNum += areas[i] * annualPr
+			globalDen += areas[i]
+			if s.Elevation[i] > 0 {
+				landNum += areas[i] * annualPr
+				landDen += areas[i]
+			}
 		}
+	}
+	downscaledGlobalMean := 0.0
+	if globalDen > 0 {
+		downscaledGlobalMean = globalNum / globalDen
+	}
+	if math.IsNaN(downscaledGlobalMean) || math.IsInf(downscaledGlobalMean, 0) || downscaledGlobalMean <= 0 {
+		downscaledGlobalMean = globalMeanPr
+	}
+	if math.IsNaN(downscaledGlobalMean) || math.IsInf(downscaledGlobalMean, 0) || downscaledGlobalMean <= 0 {
+		downscaledGlobalMean = 1
 	}
 	landMean := 0.0
 	if landDen > 0 {
 		landMean = landNum / landDen
 	}
 	if math.IsNaN(landMean) || math.IsInf(landMean, 0) || landMean <= 0 {
-		landMean = globalMeanPr
+		landMean = downscaledGlobalMean
 	}
 	if math.IsNaN(landMean) || math.IsInf(landMean, 0) || landMean <= 0 {
 		landMean = 1
@@ -704,7 +646,7 @@ func Downscale(g *Grid, s DownscaleSurface, opts DownscaleOptions) (*Downscaled,
 		LapseRateKPerKm:       opts.LapseRateKPerKm,
 		BlendKm:               opts.BlendKm,
 		OrographicGain:        opts.OrographicGain,
-		GlobalMeanPr:          globalMeanPr,
+		GlobalMeanPr:          downscaledGlobalMean,
 		LandMeanPr:            landMean,
 		TasMonthly:            tasOut,
 		PrMonthly:             prOut,
@@ -734,60 +676,6 @@ func orographicLogFactor(ua, va, gradE, gradN, gain float64) float64 {
 	return f
 }
 
-// solveCoastalLogShift solves for the log shift c such that the blend-weighted
-// mean of precipitation over the cell's land nodes matches its source mean:
-//
-//	interiorA*exp(c) + Σ_coastal w*rawPr*exp(w*(logF+c)) = targetPr
-//
-// where interiorA already includes the w=1 nodes' rawPr*exp(logF).
-func solveCoastalLogShift(nodes []int32, month int, weights []float64, coastalIndex []int32, rawPr, logF []float64, interiorA, target float64) float64 {
-	if target <= 0 {
-		return 0
-	}
-	eval := func(c float64) float64 {
-		sum := interiorA * math.Exp(c)
-		for _, ni := range nodes {
-			i := int(ni)
-			ci := int(coastalIndex[i])
-			if ci < 0 {
-				continue
-			}
-			w := weights[i]
-			r := rawPr[ci*Months+month]
-			if r <= 0 || math.IsNaN(r) || math.IsInf(r, 0) {
-				continue
-			}
-			sum += w * r * math.Exp(w*(logF[ci*Months+month]+c))
-		}
-		return sum - target
-	}
-	f0 := eval(0)
-	if math.Abs(f0) <= 1e-12*math.Max(1, target) {
-		return 0
-	}
-	lo, hi := 0.0, 0.0
-	if f0 > 0 {
-		lo = -1
-		for lo > -64 && eval(lo) > 0 {
-			lo *= 2
-		}
-	} else {
-		hi = 1
-		for hi < 64 && eval(hi) < 0 {
-			hi *= 2
-		}
-	}
-	for iter := 0; iter < 80; iter++ {
-		mid := 0.5 * (lo + hi)
-		if eval(mid) > 0 {
-			hi = mid
-		} else {
-			lo = mid
-		}
-	}
-	return 0.5 * (lo + hi)
-}
-
 // cellIndex returns the index of the GCM cell nearest pos.
 func cellIndex(g *Grid, pos [3]float64) int {
 	z := pos[2]
@@ -809,6 +697,28 @@ func cellIndex(g *Grid, pos [3]float64) int {
 		i = i1
 	}
 	return j*len(g.Lon) + i
+}
+
+// sampleCellField bilinearly interpolates one value per GCM cell at pos,
+// using the same latitude clamping and longitude wrapping as sampleAt.
+func sampleCellField(g *Grid, field []float64, pos [3]float64) float64 {
+	z := pos[2]
+	if z > 1 {
+		z = 1
+	} else if z < -1 {
+		z = -1
+	}
+	latDeg := math.Asin(z) * 180 / math.Pi
+	lonDeg := math.Atan2(pos[1], pos[0]) * 180 / math.Pi
+	j0, j1, fy := g.latBracket(latDeg)
+	i0, i1, fx := g.lonBracket(lonDeg)
+	nlon := len(g.Lon)
+	w00 := (1 - fy) * (1 - fx)
+	w01 := (1 - fy) * fx
+	w10 := fy * (1 - fx)
+	w11 := fy * fx
+	return w00*field[j0*nlon+i0] + w01*field[j0*nlon+i1] +
+		w10*field[j1*nlon+i0] + w11*field[j1*nlon+i1]
 }
 
 // meshGeometry returns each node's spherical area share (one third of every
