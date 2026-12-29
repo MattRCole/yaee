@@ -306,6 +306,22 @@ func TestForelandBasinBounds(t *testing.T) {
 	if m := feature.Eval(query(outside), env); m.DZ != 0 || m.Influence != 0 {
 		t.Fatalf("outside the bounds gave %+v, want nothing", m)
 	}
+	// The support must fade to zero inside the cap: the orogen side of the
+	// belt is not folded onto the belt line by the wobble, which would leave
+	// a nonzero basin right at the cap edge.
+	e1, e2 := tangentBasis(bounds.Center)
+	for i := 0; i < 360; i++ {
+		az := 2 * math.Pi * float64(i) / 360
+		dir := normalizeVec([3]float64{
+			math.Cos(az)*e1[0] + math.Sin(az)*e2[0],
+			math.Cos(az)*e1[1] + math.Sin(az)*e2[1],
+			math.Cos(az)*e1[2] + math.Sin(az)*e2[2],
+		})
+		p := rotateToward(bounds.Center, dir, bounds.Radius-1e-6)
+		if m := feature.Eval(query(p), env); m.DZ != 0 || m.Influence != 0 {
+			t.Fatalf("bounds edge direction %v gave %+v, want the zero modifier", dir, m)
+		}
+	}
 }
 
 // TestForelandBasinBandLimit: the composer drops the layer at a coarse

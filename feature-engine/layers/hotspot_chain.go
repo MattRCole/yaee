@@ -27,7 +27,8 @@ import (
 // it shapes terrain and never moves sediment.
 //
 // Cones are evaluated analytically from an ordered list of stations; nothing
-// walks the sample mesh. Edifices are masked to oceanic crust, and the profile
+// walks the sample mesh. Edifices are masked to the smoothed oceanic share,
+// fading to zero across a coastline over about crustFadeKm, and the profile
 // is (1 − x²)² up to each cone's radius, so it reaches zero with zero slope.
 // The chain is not clipped where it crosses a plate boundary or a trench, and
 // it does not follow a plate through a split: it is one line from one final
@@ -46,7 +47,7 @@ func init() {
 	fengine.Describe(HotspotChain, fengine.FeatureInfo{
 		Group:   fengine.GroupVolcanism,
 		Summary: "Leaves a chain of seamount cones from one seeded hotspot as the plate moves over it, with the oldest and smallest edifices farthest from the active end. This is a scenario assumption: YAEE records no plumes or volcanism, so the chain is plausible fiction.",
-		LookFor: "A line of separate round highs with a size gradient: the largest cone at one end and progressively smaller ones along the plate's motion. The line should follow the plate's final motion direction, not a plate boundary, and it should stop at continental crust. Old members should read as low drowned knobs, not as a continuous ridge.",
+		LookFor: "A line of separate round highs with a size gradient: the largest cone at one end and progressively smaller ones along the plate's motion. The line should follow the plate's final motion direction, not a plate boundary, and it should fade out at continental crust. Old members should read as low drowned knobs, not as a continuous ridge.",
 		Term:    "Hotspot track",
 		Link:    "https://en.wikipedia.org/wiki/Hotspot_track",
 		Params: []fengine.ParamSpec{
@@ -79,6 +80,7 @@ type hotspotChain struct {
 	direction   [3]float64       // unit direction of plate motion at the source
 	speed       float64          // plate speed at the source, km/My
 	stations    []hotspotStation // youngest first
+	oceanic     []float64        // per sample: smoothed oceanic share, for the coastal fade
 	roughness   float64
 	featureSize float64
 	noise       valueNoise
@@ -103,7 +105,12 @@ func newHotspotChain(env *fengine.Env, seed uint64, params fengine.Params) (feng
 	if !(spacing > 0) || !(baseRadius > 0) || !(ageScale > 0) {
 		return nil, fmt.Errorf("station_spacing_km, base_radius_km, and age_scale_my must be greater than 0")
 	}
+	oceanic, err := crustShare(env, yaee.CrustOceanic)
+	if err != nil {
+		return nil, err
+	}
 	layer := &hotspotChain{
+		oceanic:     oceanic,
 		roughness:   param(params, "roughness", 0.25),
 		featureSize: param(params, "feature_size_km", 100),
 		noise:       newValueNoise(seed),
@@ -181,8 +188,13 @@ func (h *hotspotChain) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier 
 	if len(h.stations) == 0 {
 		return fengine.Modifier{}
 	}
-	crust, ok := env.Categorical(p.P, yaee.AttrCrustType)
-	if !ok || crust != yaee.CrustOceanic {
+	// The smoothed oceanic share fades the chain out across a coastline
+	// instead of stepping at the nearest sample.
+	gate := 1.0
+	if h.oceanic != nil {
+		gate = min(1, max(0, SmoothField(env, p.P, h.oceanic)))
+	}
+	if !(gate > negligible) {
 		return fengine.Modifier{}
 	}
 	radius := env.Radius()
@@ -207,8 +219,8 @@ func (h *hotspotChain) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier 
 	if !(best > 0) {
 		return fengine.Modifier{}
 	}
-	dz := rise * (1 + h.roughness*h.noise.at(p.P, radius, h.featureSize, p.SpacingKm))
-	return fengine.Modifier{DZ: max(0, dz), Influence: min(1, best)}
+	dz := rise * (1 + h.roughness*h.noise.at(p.P, radius, h.featureSize, p.SpacingKm)) * gate
+	return fengine.Modifier{DZ: max(0, dz), Influence: min(1, best*gate)}
 }
 
 // hotspotSource returns a seeded direction on oceanic crust, or false when the

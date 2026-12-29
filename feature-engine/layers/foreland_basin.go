@@ -228,20 +228,14 @@ func (f *forelandBasin) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier
 			return fengine.Modifier{}
 		}
 	}
-	corners, weights := env.SampleWeights(p.P)
 	land := 1.0
 	if f.interior != nil {
-		land = weights[0]*f.interior[corners[0]] +
-			weights[1]*f.interior[corners[1]] +
-			weights[2]*f.interior[corners[2]]
+		land = min(1, max(0, SmoothField(env, p.P, f.interior)))
 	}
 	if !(land > 0) {
 		return fengine.Modifier{}
 	}
-	orogen := weights[0]*f.belt[corners[0]] +
-		weights[1]*f.belt[corners[1]] +
-		weights[2]*f.belt[corners[2]]
-	orogen = min(1, max(0, orogen))
+	orogen := min(1, max(0, SmoothField(env, p.P, f.belt)))
 
 	radius := env.Radius()
 	n := f.noise.at(p.P, radius, f.featureSize, p.SpacingKm)
@@ -252,8 +246,10 @@ func (f *forelandBasin) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier
 	var trough, bulge, influence float64
 	for _, e := range f.events {
 		// Signed distance from the belt's great circle, positive toward the
-		// basin side, as an angle: sin(d/R) is the dot product.
-		d := radius * math.Asin(min(1, max(0, dotVec(p.P, e.facing))))
+		// basin side, as an angle: sin(d/R) is the dot product. Keep the sign:
+		// clamping it to zero would fold the orogen side onto the belt and let
+		// the wobble place a basin there.
+		d := radius * math.Asin(min(1, max(-1, dotVec(p.P, e.facing))))
 		along := radius*math.Atan2(dotVec(p.P, e.axis), dotVec(p.P, e.centre)) +
 			f.roughness*e.half*n
 		window := smoothstep(0, 1, (e.half-math.Abs(along))/(f.taper*e.half))

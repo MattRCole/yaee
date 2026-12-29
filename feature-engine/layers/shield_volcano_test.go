@@ -111,8 +111,8 @@ func TestShieldVolcanoDefaults(t *testing.T) {
 }
 
 // TestShieldVolcanoCrustMask: the crust class decides where shields are placed
-// and where they build. Without continental, a shield stops at a coastline;
-// with it, shields sit inland too.
+// and where they build. The mask is the smoothed oceanic share, so it fades
+// across a coastline; on a world with no oceanic crust it is exactly zero.
 func TestShieldVolcanoCrustMask(t *testing.T) {
 	ocean := shieldWorld(t, 10000, yaee.CrustOceanic)
 	env, layer := buildShield(t, ocean, 5, nil)
@@ -120,13 +120,16 @@ func TestShieldVolcanoCrustMask(t *testing.T) {
 		t.Fatal("an oceanic world gave no shields")
 	}
 	centre := layer.shields[0].centre
-	if m := layer.Eval(query(centre), env); !(m.DZ > 0) || !(m.Influence > 0) {
-		t.Fatalf("a shield summit gave %+v, want a rise", m)
+	full := layer.Eval(query(centre), env)
+	if !(full.DZ > 0) || !(full.Influence > 0) {
+		t.Fatalf("a shield summit gave %+v, want a rise", full)
 	}
-	crust := ocean.Attribute(yaee.AttrCrustType)
-	crust.Uint8s[env.NearestSample(centre)] = yaee.CrustContinental
+
+	// The gate is the smoothed oceanic share. On continental crust the share
+	// is zero, so the same shield profile gives the zero modifier.
+	layer.oceanic = make([]float64, len(layer.oceanic))
 	if m := layer.Eval(query(centre), env); m.DZ != 0 || m.Influence != 0 {
-		t.Fatalf("a continental sample under a shield gave %+v, want no effect", m)
+		t.Fatalf("a zero oceanic share gave %+v, want no effect", m)
 	}
 
 	land := shieldWorld(t, 10000, yaee.CrustContinental)
@@ -156,14 +159,12 @@ func TestShieldVolcanoZeroMask(t *testing.T) {
 	if len(layer.shields) == 0 {
 		t.Fatal("an oceanic world gave no shields")
 	}
-	// The crust gate is the mask: flip the summit's sample and it is zero.
-	crust := w.Attribute(yaee.AttrCrustType)
+	// The crust gate is the mask: zero oceanic share gives zero at the summit.
 	centre := layer.shields[0].centre
-	crust.Uint8s[env.NearestSample(centre)] = yaee.CrustContinental
+	layer.oceanic = make([]float64, len(layer.oceanic))
 	if m := layer.Eval(query(centre), env); m.DZ != 0 || m.Influence != 0 {
 		t.Fatalf("a zero crust mask gave %+v, want the zero modifier", m)
 	}
-	crust.Uint8s[env.NearestSample(centre)] = yaee.CrustOceanic
 
 	_, none := buildShield(t, w, 5, fengine.Params{"shields": 0})
 	for _, p := range w.Positions {

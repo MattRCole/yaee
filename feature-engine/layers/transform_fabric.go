@@ -120,9 +120,13 @@ func newTransformFabric(env *fengine.Env, seed uint64, params fengine.Params) (f
 				continue
 			}
 			decay := math.Exp(-d / fade)
-			layer.fabric[i] = amplitude * decay * math.Sin(2*math.Pi*d/wavelength)
-			layer.trough[i] = -trenchDepth * math.Exp(-0.5*(d/trenchWidth)*(d/trenchWidth))
-			layer.influence[i] = decay
+			// Fade to exactly zero at max_distance with zero slope instead of
+			// cutting the exponential off with a nonzero value.
+			end := 1 - smoothstep(0.75*maxDistance, maxDistance, d)
+			layer.fabric[i] = amplitude * decay * end * math.Sin(2*math.Pi*d/wavelength)
+			layer.trough[i] = -trenchDepth * math.Exp(-0.5*(d/trenchWidth)*(d/trenchWidth)) * end
+			layer.influence[i] = decay * end
+			// end reaches exactly zero with zero slope at max_distance_km.
 		}
 	})
 	layer.extent = extent{

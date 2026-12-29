@@ -147,8 +147,8 @@ func TestHotspotChainFollowsPlateMotion(t *testing.T) {
 	}
 }
 
-// TestHotspotChainMasksToOcean: a continental sample gets nothing, even under a
-// cone, and a world with no ocean has no chain at all.
+// TestHotspotChainMasksToOcean: the oceanic mask fades the chain out at
+// continental crust, and a world with no ocean has no chain at all.
 func TestHotspotChainMasksToOcean(t *testing.T) {
 	w := hotspotWorld(t)
 	env, chain := buildHotspot(t, w, 7, nil)
@@ -156,13 +156,15 @@ func TestHotspotChainMasksToOcean(t *testing.T) {
 		t.Fatal("an oceanic world gave no stations")
 	}
 	p := chain.stations[0].centre
-	if m := chain.Eval(query(p), env); !(m.DZ > 0) || !(m.Influence > 0) {
-		t.Fatalf("the youngest edifice gave %+v, want a rise", m)
+	full := chain.Eval(query(p), env)
+	if !(full.DZ > 0) || !(full.Influence > 0) {
+		t.Fatalf("the youngest edifice gave %+v, want a rise", full)
 	}
-	crust := w.Attribute(yaee.AttrCrustType)
-	crust.Uint8s[env.NearestSample(p)] = yaee.CrustContinental
+	// The gate is the smoothed oceanic share: with no oceanic share under the
+	// cone it is exactly zero.
+	chain.oceanic = make([]float64, len(chain.oceanic))
 	if m := chain.Eval(query(p), env); m.DZ != 0 || m.Influence != 0 {
-		t.Fatalf("a continental sample gave %+v, want no effect", m)
+		t.Fatalf("a zero oceanic share gave %+v, want no effect", m)
 	}
 
 	land := hotspotWorld(t)

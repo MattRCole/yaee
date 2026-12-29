@@ -112,9 +112,12 @@ func newRiftRelief(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 		if math.IsInf(d, 1) || d > maxDistance {
 			continue
 		}
-		layer.valley[i] = math.Exp(-0.5 * (d / valleyWidth) * (d / valleyWidth))
+		// Fade to exactly zero at max_distance with zero slope instead of
+		// cutting the Gaussian tails off with a nonzero value.
+		end := 1 - smoothstep(0.8*maxDistance, maxDistance, d)
+		layer.valley[i] = math.Exp(-0.5*(d/valleyWidth)*(d/valleyWidth)) * end
 		x := (d - shoulderOffset) / shoulderWidth
-		layer.shoulder[i] = math.Exp(-0.5 * x * x)
+		layer.shoulder[i] = math.Exp(-0.5*x*x) * end
 	}
 	layer.extent = extent{
 		scaleKm: min(2*valleyWidth, 2*shoulderWidth, 2*featureSize),

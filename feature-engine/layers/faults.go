@@ -145,6 +145,13 @@ func newFaultScarp(env *fengine.Env, seed uint64, params fengine.Params, name st
 		for k := 0; float64(k)*step < length; k++ {
 			start := float64(k) * step
 			end := min(start+segmentLength, length)
+			// A final sliver would be a needle with the full segment weight
+			// over a tiny length: its peak is not covered by the previous
+			// segment's taper. Drop a trailing piece shorter than a quarter of
+			// a segment so the fault ends with a normal taper.
+			if k > 0 && end-start < 0.25*segmentLength {
+				continue
+			}
 			p0, _ := chain.at(start)
 			p1, _ := chain.at(end)
 			pm, im := chain.at(0.5 * (start + end))

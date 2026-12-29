@@ -579,6 +579,37 @@ func (t *pointTree) search(node int32, p [3]float64, best *float64, index *int32
 	t.search(right, p, best, index)
 }
 
+// within appends the indices of every point whose chord distance to p is
+// less than radius. Traversal order is the tree's, so the result is
+// deterministic.
+func (t *pointTree) within(p [3]float64, radius float64, out []int32) []int32 {
+	if !(radius > 0) || len(t.points) == 0 {
+		return out
+	}
+	return t.searchWithin(0, p, radius, out)
+}
+
+// searchWithin walks the tree, pruning nodes whose box is at least radius
+// from p.
+func (t *pointTree) searchWithin(node int32, p [3]float64, radius float64, out []int32) []int32 {
+	n := &t.nodes[node]
+	if boxChord(n.min, n.max, p) >= radius {
+		return out
+	}
+	if n.left < 0 {
+		for k := n.lo; k < n.hi; k++ {
+			i := t.order[k]
+			d := [3]float64{t.points[i][0] - p[0], t.points[i][1] - p[1], t.points[i][2] - p[2]}
+			if lengthVec(d) < radius {
+				out = append(out, i)
+			}
+		}
+		return out
+	}
+	out = t.searchWithin(n.left, p, radius, out)
+	return t.searchWithin(n.right, p, radius, out)
+}
+
 // boxChord returns the chord distance from p to the axis-aligned box.
 func boxChord(min, max, p [3]float64) float64 {
 	var d [3]float64

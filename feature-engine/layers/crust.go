@@ -172,6 +172,41 @@ func continentalCoast(env *fengine.Env) ([]float64, error) {
 	return coast, nil
 }
 
+// crustFadeKm is the distance over which a crust-class mask fades across a
+// coastline, in km. A binary crust class cannot be a hard step without leaving
+// a cliff where a feature meets the other crust type, so it is averaged over
+// neighbours to this width.
+const crustFadeKm = 100
+
+// crustShare returns, per sample, the smoothed share of samples whose crust
+// type is class, in [0, 1], shared through the Env. It is the continuous
+// replacement for reading AttrCrustType from the nearest sample: a layer that
+// masks itself to a crust type fades across the coastline over about
+// crustFadeKm instead of stepping at the nearest sample. The returned slice is
+// read-only.
+func crustShare(env *fengine.Env, class uint8) ([]float64, error) {
+	key := fmt.Sprintf("layers.crust-share-%d", int(class))
+	value, err := env.Context(key, func() (any, error) {
+		world := env.World
+		crust := world.Attribute(yaee.AttrCrustType)
+		if crust == nil || crust.Type != yaee.Uint8 || crust.Components != 1 || len(crust.Uint8s) != world.NumSamples() {
+			return nil, fmt.Errorf("needs the uint8 %s attribute", yaee.AttrCrustType)
+		}
+		field := make([]float64, world.NumSamples())
+		for i, c := range crust.Uint8s {
+			if c == class {
+				field[i] = 1
+			}
+		}
+		return smoothMask(env, field, smoothingPasses(crustFadeKm, env.MeanSpacingKm())), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	share, _ := value.([]float64)
+	return share, nil
+}
+
 // continentalContext returns the continental margin, shared by every layer
 // through the Env.
 func continentalContext(env *fengine.Env) (*continentContext, error) {

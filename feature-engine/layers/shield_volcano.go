@@ -19,9 +19,9 @@ import (
 // It is a scenario assumption, not an inference: YAEE records no magma, melt,
 // vent, or eruption, and nothing in a world evidences a volcano. Centres are
 // invented from the seed and placed on oceanic crust, or on any crust when
-// continental is 1. The mask is the crust class at the query point, so a
-// shield stops at a coastline unless continental shields are allowed. A
-// consumer that wants volcanic edifices must accept that assumption. It
+// continental is 1. The mask is the smoothed oceanic share, so a shield fades
+// to zero across a coastline over about crustFadeKm unless continental shields
+// are allowed. A consumer that wants volcanic edifices must accept that assumption. It
 // shapes terrain only: it does not erode, move sediment, or emit anything but a
 // height modifier.
 //
@@ -49,7 +49,7 @@ func init() {
 	fengine.Describe(ShieldVolcano, fengine.FeatureInfo{
 		Group:   fengine.GroupVolcanism,
 		Summary: "Raises clusters of broad, low shield volcanoes with summit pit craters, on oceanic crust or, on request, any crust. This is a scenario assumption: YAEE models no magma, so the shields are plausible fiction. They are volcanic shields, not craton shields.",
-		LookFor: "Very wide, very low domes - far wider than they are tall - with a small pit at each summit, gathered in overlapping clusters rather than as steep cones. By default they sit on ocean crust and stop at a coastline; with continental on, some sit inland. Compared with arc_volcanoes they should be flatter and broader, and their clusters should merge into one massif.",
+		LookFor: "Very wide, very low domes - far wider than they are tall - with a small pit at each summit, gathered in overlapping clusters rather than as steep cones. By default they sit on ocean crust and fade out at a coastline; with continental on, some sit inland. Compared with arc_volcanoes they should be flatter and broader, and their clusters should merge into one massif.",
 		Term:    "Shield volcano",
 		Link:    "https://en.wikipedia.org/wiki/Shield_volcano",
 		Params: []fengine.ParamSpec{
@@ -80,7 +80,8 @@ type shieldCentre struct {
 type shieldVolcano struct {
 	extent
 	shields     []shieldCentre
-	continental bool // whether shields may sit and build on continental crust
+	continental bool      // whether shields may sit and build on continental crust
+	oceanic     []float64 // per sample: smoothed oceanic share, for the coastal fade
 	roughness   float64
 	featureSize float64
 	noise       valueNoise
@@ -109,6 +110,13 @@ func newShieldVolcano(env *fengine.Env, seed uint64, params fengine.Params) (fen
 		roughness:   min(1, max(0, param(params, "roughness", 0.2))),
 		featureSize: max(1, param(params, "feature_size_km", 200)),
 		noise:       newValueNoise(seed),
+	}
+	if !layer.continental {
+		oceanic, err := crustShare(env, yaee.CrustOceanic)
+		if err != nil {
+			return nil, err
+		}
+		layer.oceanic = oceanic
 	}
 	layer.place(env, seed, count, fields,
 		max(0, param(params, "field_radius_km", 450)),
@@ -234,9 +242,17 @@ func (s *shieldVolcano) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier
 	if len(s.shields) == 0 {
 		return fengine.Modifier{}
 	}
-	crust, ok := env.Categorical(p.P, yaee.AttrCrustType)
-	if !ok || !s.allows(crust) {
-		return fengine.Modifier{}
+	gate := 1.0
+	if !s.continental {
+		// The smoothed oceanic share fades the shield out across a coastline
+		// instead of stepping at the nearest sample.
+		if s.oceanic == nil {
+			return fengine.Modifier{}
+		}
+		gate = min(1, max(0, SmoothField(env, p.P, s.oceanic)))
+		if !(gate > negligible) {
+			return fengine.Modifier{}
+		}
 	}
 	radius := env.Radius()
 	rise, mask := 0.0, 0.0
@@ -265,5 +281,5 @@ func (s *shieldVolcano) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier
 		return fengine.Modifier{}
 	}
 	roughness := 1 + s.roughness*s.noise.at(p.P, radius, s.featureSize, p.SpacingKm)
-	return fengine.Modifier{DZ: max(0, rise*roughness), Influence: min(1, mask)}
+	return fengine.Modifier{DZ: max(0, rise*roughness*gate), Influence: min(1, mask*gate)}
 }

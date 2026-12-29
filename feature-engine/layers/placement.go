@@ -21,8 +21,9 @@ func (e extent) ScaleKm() float64 { return e.scaleKm }
 // Bounds returns a cap outside which the layer has no influence.
 func (e extent) Bounds() fengine.Cap { return e.bounds }
 
-// marginRadians is two mean sample spacings as an angle: the margin added to a
-// cap so that interpolation near its edge stays inside.
+// marginRadians is the smooth-fit reach plus a margin, as an angle: the
+// margin added to a cap so the smooth lookup's support stays inside it. It is
+// three mean sample spacings, which exceeds smoothReach.
 func marginRadians(world *yaee.World) float64 {
 	n := float64(world.NumSamples())
 	radius := world.Config.Radius
@@ -30,7 +31,7 @@ func marginRadians(world *yaee.World) float64 {
 		return 0
 	}
 	spacing := math.Sqrt(4 * math.Pi * radius * radius / n)
-	return 2 * spacing / radius
+	return 3 * spacing / radius
 }
 
 // capOfMask returns a cap that contains every sample where mask is positive,

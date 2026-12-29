@@ -128,7 +128,8 @@ func newFissureVolcanism(env *fengine.Env, seed uint64, params fengine.Params) (
 		// band-limited noise value gates the ramparts and the swell together.
 		v := 0.5 + 0.5*layer.noise.at(world.Positions[i], radius, segmentSize, spacing)
 		segment := 1 - segmentDepth*(1-smoothstep(0.25, 0.75, v))
-		w := strength * segment
+		end := 1 - smoothstep(0.8*maxDistance, maxDistance, d)
+		w := strength * segment * end
 		if !(w > 0) {
 			continue
 		}

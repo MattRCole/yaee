@@ -91,6 +91,9 @@ func newForearc(env *fengine.Env, seed uint64, params fengine.Params) (fengine.F
 		}
 		high := (d - highOffset) / highWidth
 		basin := (d - basinOffset) / basinWidth
+		// Smooth end at max_distance so the profile has no rim there for
+		// any parameter choice.
+		fade *= 1 - smoothstep(0.8*maxDistance, maxDistance, d)
 		f.high[i] = fade * math.Exp(-0.5*high*high)
 		f.basin[i] = fade * math.Exp(-0.5*basin*basin)
 	}

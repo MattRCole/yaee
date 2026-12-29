@@ -70,7 +70,7 @@ func newTrench(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Fe
 			continue
 		}
 		x := d / widthKm
-		fall := math.Exp(-0.5 * x * x)
+		fall := math.Exp(-0.5*x*x) * (1 - smoothstep(0.8*maxDistanceKm, maxDistanceKm, d))
 		t.profile[i] = -t.depth * fall
 		t.mask[i] = fall
 	}

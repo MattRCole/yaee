@@ -10,8 +10,13 @@ import (
 	"github.com/mattrcole/yaee/feature-engine"
 )
 
-// smoothK is the number of samples a smooth surface lookup fits.
-const smoothK = 12
+// smoothReach is the radius, in units of the mean sample spacing, of the
+// smooth surface lookup's weighted local fit. A fixed radius, not a fixed
+// count of neighbours: every sample inside it contributes, with a kernel
+// that reaches exactly zero at the radius, so the fit is a continuous
+// function of the query point. With a fixed count the support changes
+// discontinuously at Voronoi boundaries and the fitted value jumps there.
+const smoothReach = 2.5
 
 // negligible is the magnitude below which a smooth fit is treated as zero.
 // The fit mixes neighbours, so a field that is zero around p can come out as
@@ -30,16 +35,17 @@ func init() {
 // factored normal matrix. One Eval typically asks for several fields at the
 // same point, so a fit is prepared once and solved per field.
 type smoothFit struct {
-	prepared bool
-	p        [3]float64
-	h        float64
-	index    []int32
-	weight   []float64
-	basis    [][6]float64
-	scale    [6]float64
-	lu       [6][6]float64
-	pivots   [6]int
-	ok       bool
+	prepared   bool
+	p          [3]float64
+	h          float64
+	candidates []int32 // scratch: points inside the kernel radius
+	index      []int32
+	weight     []float64
+	basis      [][6]float64
+	scale      [6]float64
+	lu         [6][6]float64
+	pivots     [6]int
+	ok         bool
 }
 
 // fits is the scratch pool of smooth fits. Each lookup takes one, prepares it
@@ -56,12 +62,25 @@ func (f *smoothFit) prepare(p [3]float64, h float64, tree *pointTree) {
 	f.index = f.index[:0]
 	f.weight = f.weight[:0]
 	f.basis = f.basis[:0]
+	if !(h > 0) {
+		f.lu, f.pivots, f.ok = [6][6]float64{}, [6]int{}, false
+		return
+	}
+	radius := smoothReach * h
+	// The kernel subtracts its value at the cutoff so a sample entering the
+	// support has weight exactly zero: the weighted fit then changes
+	// continuously as the support changes.
+	cutoff := math.Exp(-smoothReach * smoothReach)
+	f.candidates = tree.within(p, radius, f.candidates[:0])
 	var ata [6][6]float64
-	for _, i := range tree.nearestK(p, smoothK) {
+	for _, i := range f.candidates {
 		q := tree.points[i]
 		x := dotVec(q, e1)
 		y := dotVec(q, e2)
-		w := math.Exp(-(x*x + y*y) / (h * h))
+		w := math.Exp(-(x*x+y*y)/(h*h)) - cutoff
+		if !(w > 0) {
+			continue
+		}
 		basis := [6]float64{1, x, y, x * x, x * y, y * y}
 		f.index = append(f.index, i)
 		f.weight = append(f.weight, w)

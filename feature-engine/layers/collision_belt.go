@@ -3,6 +3,7 @@
 package layers
 
 import (
+	"github.com/mattrcole/yaee"
 	"github.com/mattrcole/yaee/feature-engine"
 )
 
@@ -40,15 +41,7 @@ type collisionBelt struct {
 
 func newCollisionBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.Feature, error) {
 	world := env.World
-	mask := make([]float64, world.NumSamples())
-	for _, event := range world.CollisionHistory {
-		for _, s := range event.Samples {
-			if s.Sample < 0 || int(s.Sample) >= len(mask) {
-				continue
-			}
-			mask[s.Sample] = max(mask[s.Sample], s.Influence)
-		}
-	}
+	mask := collisionInfluence(world)
 	featureSize := param(params, "feature_size_km", 600)
 	return &collisionBelt{
 		extent: extent{
@@ -69,4 +62,19 @@ func (c *collisionBelt) Name() string { return CollisionBelt }
 // Eval interpolates the collision footprint at p and raises it.
 func (c *collisionBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	return raiseByMask(p, env, c.mask, c.amplitude, c.roughness, c.featureSize, c.noise)
+}
+
+// collisionInfluence returns, per sample, the greatest surviving collision
+// footprint weight across all COLL events, in [0, 1].
+func collisionInfluence(world *yaee.World) []float64 {
+	mask := make([]float64, world.NumSamples())
+	for _, event := range world.CollisionHistory {
+		for _, s := range event.Samples {
+			if s.Sample < 0 || int(s.Sample) >= len(mask) {
+				continue
+			}
+			mask[s.Sample] = max(mask[s.Sample], s.Influence)
+		}
+	}
+	return mask
 }

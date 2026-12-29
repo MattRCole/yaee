@@ -56,13 +56,17 @@ func newOceanRidge(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 		return nil, fmt.Errorf("age_scale_my must be greater than 0")
 	}
 	mask := make([]float64, len(crust.Uint8s))
-	oceanic := make([]float64, len(crust.Uint8s))
 	for i := range mask {
 		if crust.Uint8s[i] != yaee.CrustOceanic {
 			continue
 		}
-		oceanic[i] = 1
 		mask[i] = math.Exp(-age.Float64s[i] / scale)
+	}
+	// The continental mask is the smoothed oceanic share, so the rise fades
+	// across a coastline instead of cutting at the nearest sample.
+	oceanic, err := crustShare(env, yaee.CrustOceanic)
+	if err != nil {
+		return nil, err
 	}
 	featureSize := param(params, "feature_size_km", 600)
 	return &oceanRidge{
@@ -83,7 +87,8 @@ func newOceanRidge(env *fengine.Env, seed uint64, params fengine.Params) (fengin
 func (o *oceanRidge) Name() string { return OceanRidge }
 
 // Eval interpolates the young-ocean mask at p and raises it, gated by the
-// crust at the query so the smooth mask cannot bleed onto a continent.
+// smoothed oceanic share so the smooth mask fades to zero at a coastline
+// instead of stepping at the nearest sample.
 func (o *oceanRidge) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	m := raiseByMask(p, env, o.mask, o.amplitude, o.roughness, o.featureSize, o.noise)
 	if o.oceanic == nil || m.Influence == 0 {

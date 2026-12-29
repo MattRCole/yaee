@@ -82,6 +82,20 @@ func newOrogenyBelt(kind uint8) fengine.Constructor {
 			}
 			mask[i] = m
 		}
+		// A Himalayan orogeny label covers the whole collision influence disc,
+		// including its rim where the collision itself barely raised anything.
+		// When the world has COLL footprints, weight the belt by the surviving
+		// collision influence so it fades to zero like the collision did
+		// instead of ending as a flat-topped cliff. Files without COLL keep
+		// the orogeny-type mask.
+		if kind == yaee.OrogenyHimalayan && len(world.CollisionHistory) > 0 {
+			collision := collisionInfluence(world)
+			for i := range mask {
+				if mask[i] > 0 {
+					mask[i] *= collision[i]
+				}
+			}
+		}
 		featureSize := param(params, "feature_size_km", 800)
 		return &orogenyBelt{
 			extent: extent{

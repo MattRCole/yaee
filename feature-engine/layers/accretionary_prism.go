@@ -58,6 +58,7 @@ type accretionaryPrism struct {
 	distance      []float64 // per sample: km to the front on the overriding side, -1 unreached
 	envelope      []float64 // per sample: wedge taper × segmentation × crust share × edge fade
 	amplitude     float64   // km
+	maxDistance   float64   // km, beyond this from a front the layer is zero
 	ridgeSpacing  float64   // km
 	ridgeDepth    float64   // share of amplitude a trough removes
 	warpAmplitude float64   // km
@@ -82,6 +83,7 @@ func newAccretionaryPrism(env *fengine.Env, seed uint64, params fengine.Params) 
 		distance:      frontDistance(env, frontOverriding),
 		envelope:      make([]float64, n),
 		amplitude:     param(params, "amplitude_km", 1.2),
+		maxDistance:   maxDistance,
 		ridgeSpacing:  ridgeSpacing,
 		ridgeDepth:    param(params, "ridge_depth", 0.6),
 		warpAmplitude: param(params, "warp_amplitude_km", 20),
@@ -150,11 +152,20 @@ func (f *accretionaryPrism) Eval(p fengine.Query, env *fengine.Env) fengine.Modi
 		return fengine.Modifier{}
 	}
 	corners, weights := env.SampleWeights(p.P)
-	// Interpolate the distance over the corners that have one, so a corner
-	// outside the reached region does not pull it toward zero.
+	// Interpolate the distance over the corners that are on this front's
+	// reached plate and near the nearest such corner, so neither an unreached
+	// corner nor a corner on another overriding plate whose own front is
+	// thousands of km away pulls the phase across a seam.
+	nearest := math.Inf(1)
+	for k := range 3 {
+		if d := f.distance[corners[k]]; d >= 0 && d < nearest {
+			nearest = d
+		}
+	}
+	tolerance := nearest + 3*env.MeanSpacingKm()
 	var distance, total float64
 	for k := range 3 {
-		if d := f.distance[corners[k]]; d >= 0 {
+		if d := f.distance[corners[k]]; d >= 0 && d <= tolerance {
 			distance += weights[k] * d
 			total += weights[k]
 		}

@@ -202,13 +202,13 @@ func frontDistanceAt(env *fengine.Env, p [3]float64, side frontSide) float64 {
 }
 
 // boundaryDistance returns, for every reached sample, the great-circle
-// distance in km to the nearest edge of the reached region. It is +Inf when
-// there is none. Layers use it to fade out before the edge of a plate instead
-// of being cut off there.
+// distance in km to the nearest plate edge bounding the reached region. It is
+// +Inf when there is none. Layers use it to fade out before the edge of a
+// plate instead of being cut off there.
 //
-// An edge whose reached side lies at the front (front distance at least
-// skipBelow) is not counted: that is the front the layer is anchored to, not a
-// seam it should fade away from.
+// An edge on the front itself (both sides' front distance below skipBelow) is
+// not counted: that is the front the layer is anchored to, not a seam it
+// should fade away from.
 func boundaryDistance(env *fengine.Env, reached []bool, front []float64, skipBelow float64) []float64 {
 	world := env.World
 	n := world.NumSamples()
@@ -227,7 +227,12 @@ func boundaryDistance(env *fengine.Env, reached []bool, front []float64, skipBel
 	subset := &plateBoundaries{}
 	for k := range boundaries.segments {
 		s := &boundaries.segments[k]
-		if reached[s.i] == reached[s.j] {
+		// A plate edge bounds the reached region both when it separates a
+		// reached sample from an unreached one and when it separates two
+		// reached samples of different plate identities, whose front
+		// distances are independent and can differ by thousands of km. Both
+		// are seams the layer must fade before.
+		if !reached[s.i] && !reached[s.j] {
 			continue
 		}
 		// A front edge is the layer's anchor, not a seam to fade from.

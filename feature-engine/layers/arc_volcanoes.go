@@ -149,12 +149,11 @@ func (a *arcVolcanoes) Name() string { return ArcVolcanoes }
 
 // Eval interpolates the cone field at p and roughens its height.
 func (a *arcVolcanoes) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
-	corners, weights := env.SampleWeights(p.P)
-	mask := weights[0]*a.mask[corners[0]] + weights[1]*a.mask[corners[1]] + weights[2]*a.mask[corners[2]]
-	rise := weights[0]*a.rise[corners[0]] + weights[1]*a.rise[corners[1]] + weights[2]*a.rise[corners[2]]
-	if !(mask > 0) {
+	mask := min(1, max(0, SmoothField(env, p.P, a.mask)))
+	if !(mask > negligible) {
 		return fengine.Modifier{}
 	}
+	rise := SmoothField(env, p.P, a.rise)
 	dz := rise * (1 + a.roughness*a.noise.at(p.P, env.Radius(), a.featureSize, p.SpacingKm))
 	return fengine.Modifier{DZ: max(0, dz), Influence: min(1, mask)}
 }

@@ -310,18 +310,22 @@ func TestBackarcBasinSegmentsAlongStrike(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p := plain.(*backarcBasin)
+	s := segmented.(*backarcBasin)
+	// The per-sample masks show the exact effect of the segmentation: where
+	// the along-strike segment is fully developed the two masks agree, and
+	// elsewhere the segmented mask is lower. The smooth lookup mixes
+	// neighbouring samples, so comparing the evaluated modifier instead would
+	// blur that exact boundary.
 	reduced, kept := false, false
 	var plainSum, segmentedSum float64
 	for i := range w.NumSamples() {
-		q := query(w.Positions[i])
-		a, b := plain.Eval(q, env).Influence, segmented.Eval(q, env).Influence
+		a := max(p.basin[i], p.ridge[i])
+		b := max(s.basin[i], s.ridge[i])
 		plainSum += a
 		segmentedSum += b
-		// The smooth fit can overshoot a sharp gate by a few percent of the
-		// mask, so "never strengthens" holds per sample to that tolerance;
-		// the basin as a whole must still weaken.
-		if b > a+0.05 {
-			t.Fatalf("segmentation raised the influence at sample %d: %v above %v", i, b, a)
+		if b > a+1e-12 {
+			t.Fatalf("segmentation raised the mask at sample %d: %v above %v", i, b, a)
 		}
 		if b < a-1e-12 {
 			reduced = true
@@ -335,6 +339,21 @@ func TestBackarcBasinSegmentsAlongStrike(t *testing.T) {
 	}
 	if !reduced || !kept {
 		t.Fatalf("segmentation removed: %v, left untouched: %v; want both", reduced, kept)
+	}
+	// The evaluated field as a whole must weaken too, and not strengthen
+	// outside the smooth fit's tolerance.
+	var evalPlain, evalSegmented float64
+	for i := range w.NumSamples() {
+		q := query(w.Positions[i])
+		a, b := plain.Eval(q, env).Influence, segmented.Eval(q, env).Influence
+		evalPlain += a
+		evalSegmented += b
+		if b > a+0.05 {
+			t.Fatalf("segmentation raised the influence at sample %d: %v above %v", i, b, a)
+		}
+	}
+	if !(evalSegmented < evalPlain) {
+		t.Fatalf("segmentation did not weaken the evaluated basin: %v vs %v", evalSegmented, evalPlain)
 	}
 }
 

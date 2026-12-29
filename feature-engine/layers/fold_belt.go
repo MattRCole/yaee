@@ -104,13 +104,15 @@ func init() {
 // envelope.
 type foldBelt struct {
 	extent
-	distance  []float64    // per sample: km to the front on the overriding side, -1 unreached
-	belt      []float64    // per sample: envelope × fold gate × segmentation × edge fade
-	axis      [][3]float64 // per sample: unit fold axis, tangent to the sphere
-	flaw      []float64    // per sample: inherited weakness in [-1, 1]
-	stress    []float64    // per sample: recorded shortening strength, 0 to 1
-	age       []float64    // per sample: orogeny-age fade, 1 fresh and 0 old
-	amplitude float64      // km
+	distance         []float64    // per sample: km to the front on the overriding side, -1 unreached
+	belt             []float64    // per sample: envelope × fold gate × segmentation × edge fade
+	axis             [][3]float64 // per sample: unit fold axis, tangent to the sphere
+	flaw             []float64    // per sample: inherited weakness in [-1, 1]
+	stress           []float64    // per sample: recorded shortening strength, 0 to 1
+	age              []float64    // per sample: orogeny-age fade, 1 fresh and 0 old
+	boundaryStrength []float64    // per sample: smoothed 0.5..1 boundary-convergence factor
+	meanSpacingKm    float64      // mean sample spacing, km
+	amplitude        float64      // km
 	// ridgeSpacing is the wavelength of the coarsest fold in the train, km.
 	ridgeSpacing     float64
 	warpAmplitude    float64 // km
@@ -166,6 +168,7 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 	n := world.NumSamples()
 	b := &foldBelt{
 		distance:         frontDistance(env, frontOverriding),
+		meanSpacingKm:    env.MeanSpacingKm(),
 		belt:             make([]float64, n),
 		axis:             make([][3]float64, n),
 		flaw:             make([]float64, n),
@@ -225,13 +228,61 @@ func newFoldBelt(env *fengine.Env, seed uint64, params fengine.Params) (fengine.
 	maxAge := param(params, "max_age_my", 300)
 	b.peak = peak
 
-	edge := frontBoundaryDistance(env, frontOverriding)
 	foldMask := make([]float64, n)
 	for i := range n {
 		f := [3]float64{fold.Float64s[3*i], fold.Float64s[3*i+1], fold.Float64s[3*i+2]}
 		foldMask[i] = min(1, lengthVec(f)*100/maxFold)
 		b.axis[i] = normalizeVec(crossVec(world.Positions[i], f))
 	}
+
+	// The normal speed and tangent at the nearest plate boundary are piecewise
+	// constant and jump at branch switches; reading them at the query point
+	// would step the belt's height and crack orientation. Compute both per
+	// sample and smooth them over a physical width so they are continuous
+	// fields.
+	if b.boundary != nil {
+		b.boundaryStrength = make([]float64, n)
+		for i := range b.boundaryStrength {
+			b.boundaryStrength[i] = 1
+		}
+		parallelRange(n, func(lo, hi int) {
+			for i := lo; i < hi; i++ {
+				index, km := b.boundary.nearest(world.Positions[i])
+				if index < 0 {
+					continue
+				}
+				if speed, ok := b.boundary.motion(index); ok && b.boundarySpeed > 0 {
+					compression := min(1, max(0, -speed)/b.boundarySpeed)
+					b.boundaryStrength[i] = 0.5 + 0.5*compression
+				}
+				if b.boundaryReach > 0 && km < b.boundaryReach && lengthVec(b.axis[i]) > 0 {
+					w := 1 - smoothstep(0.5*b.boundaryReach, b.boundaryReach, km)
+					tangent := b.boundary.tangent(index)
+					a := b.axis[i]
+					b.axis[i] = normalizeVec([3]float64{
+						(1-w)*a[0] + w*tangent[0],
+						(1-w)*a[1] + w*tangent[1],
+						(1-w)*a[2] + w*tangent[2],
+					})
+				}
+			}
+		})
+		passes := smoothingPasses(100, env.MeanSpacingKm())
+		b.boundaryStrength = smoothMask(env, b.boundaryStrength, passes)
+		components := make([][]float64, 3)
+		for c := range 3 {
+			field := make([]float64, n)
+			for i := range n {
+				field[i] = b.axis[i][c]
+			}
+			components[c] = smoothMask(env, field, passes)
+		}
+		for i := range n {
+			b.axis[i] = normalizeVec([3]float64{components[0][i], components[1][i], components[2][i]})
+		}
+	}
+
+	edge := frontBoundaryDistance(env, frontOverriding)
 	// The per-sample fold cue is patchy; gating each sample with it chops the
 	// belt. Smoothing over the mesh turns it into connected belts, gated as a
 	// whole.
@@ -348,25 +399,12 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	height := 0.3 + 0.7*age
 	detail := 0.25 + 0.75*age
 
-	// The smoothed plate boundary steers the axis nearby, and its recorded
-	// convergence sets how hard the belt is working.
+	// The precomputed, smoothed boundary-convergence field sets how hard the
+	// belt is working; the smoothed sample axis already carries the boundary
+	// tangent blend.
 	strength := 1.0
-	if b.boundary != nil {
-		if index, km := b.boundary.nearest(p.P); index >= 0 {
-			if b.boundaryReach > 0 && km < b.boundaryReach {
-				w := 1 - smoothstep(0.5*b.boundaryReach, b.boundaryReach, km)
-				tangent := b.boundary.tangent(index)
-				axis = normalizeVec([3]float64{
-					(1-w)*axis[0] + w*tangent[0],
-					(1-w)*axis[1] + w*tangent[1],
-					(1-w)*axis[2] + w*tangent[2],
-				})
-			}
-			if speed, ok := b.boundary.motion(index); ok && b.boundarySpeed > 0 {
-				compression := min(1, max(0, -speed)/b.boundarySpeed)
-				strength = 0.5 + 0.5*compression
-			}
-		}
+	if b.boundaryStrength != nil {
+		strength = min(1, max(0.5, SmoothField(env, p.P, b.boundaryStrength)))
 	}
 
 	radius, spacing := env.Radius(), p.SpacingKm
@@ -389,10 +427,17 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 	width := 0.5 - 0.25*b.vergence
 	for k, ratio := range foldRatios {
 		wavelength := localSpacing / ratio
-		if spacing > 0 && wavelength < 2*spacing {
-			continue
+		band := 1.0
+		if spacing > 0 {
+			// Fade a harmonic out smoothly as its wavelength approaches the
+			// query band limit instead of switching it off at a contour in
+			// space (localSpacing varies with the character noise).
+			band = smoothstep(2*spacing, 2.5*spacing, wavelength)
+			if !(band > 0) {
+				continue
+			}
 		}
-		weight := 1 / float64(k+1)
+		weight := band / float64(k+1)
 		if k > 0 {
 			weight *= math.Pow(detail, float64(k))
 		}
@@ -400,9 +445,9 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 		frac -= math.Floor(frac)
 		var tri float64
 		if frac < width {
-			tri = 1 - frac/width
+			tri = 1 - smoothstep(0, width, frac)
 		} else {
-			tri = 1 - (1-frac)/(1-width)
+			tri = smoothstep(width, 1, frac)
 		}
 		train += weight * tri
 		norm += weight
@@ -491,12 +536,23 @@ func (b *foldBelt) Eval(p fengine.Query, env *fengine.Env) fengine.Modifier {
 }
 
 // distanceAt interpolates the per-sample front distance over the triangle's
-// corners that have one, so a corner outside the reached region does not pull
-// it toward zero. ok is false when no corner has a distance.
+// corners that belong to the same nearest front, so neither an unreached corner
+// nor a corner on another overriding plate whose front is thousands of km away
+// pulls the phase across a seam. ok is false when no corner has a distance.
 func (b *foldBelt) distanceAt(corners [3]int32, weights [3]float64) (float64, bool) {
+	nearest := math.Inf(1)
+	for k := range 3 {
+		if d := b.distance[corners[k]]; d >= 0 && d < nearest {
+			nearest = d
+		}
+	}
+	if math.IsInf(nearest, 1) {
+		return 0, false
+	}
+	tolerance := nearest + 3*b.meanSpacingKm
 	var distance, total float64
 	for k := range 3 {
-		if d := b.distance[corners[k]]; d >= 0 {
+		if d := b.distance[corners[k]]; d >= 0 && d <= tolerance {
 			distance += weights[k] * d
 			total += weights[k]
 		}
