@@ -11,7 +11,9 @@
 //	fengine diff -in world.yaee -a stack-a.json -b stack-b.json -out diff.png
 //	fengine preset -in world.yaee -name NAME [-description TEXT] -out preset.json
 //	fengine pack -in world.yaee -out artifact.yaee [-store]
+//	fengine pack [-in world.yaee|WORLD_DIR] -world DIR [-store]
 //	fengine bake -in world.yaee -out baked.yaee [-base elevation] [-attribute baked_elevation]
+//	fengine bake [-in world.yaee|WORLD_DIR] -world DIR [-base elevation] [-attribute baked_elevation]
 //	fengine mesh [-in artifact.yaee] [-lat0 -90 -lon0 -180 -lat1 90 -lon1 180] [-step 1] [-lod 0] [-format csv|obj] [-out file]
 //	fengine oracle -in world.yaee -lat 10 -lon 20 [-depth 0] [-depth-to 10 -step 2] [-spacing 0] [-class name]
 //	fengine regions -in world.yaee -class karst [-threshold 0.5] [-spacing 0] [-depth 0]
@@ -20,6 +22,10 @@
 // Every command that builds a stack accepts -stack or -preset, and -param,
 // -weight, and -disable. mesh and pack accept them too; mesh uses the
 // artifact's stack when neither -stack nor -preset is given.
+//
+// Every -in flag accepts either a yaee datafile or a world directory; a world
+// directory resolves the base role from its manifest.json. pack and bake
+// accept -world DIR to write into a world directory instead of -out.
 package main
 
 import (
@@ -30,6 +36,7 @@ import (
 	"github.com/mattrcole/yaee"
 	"github.com/mattrcole/yaee/feature-engine"
 	_ "github.com/mattrcole/yaee/feature-engine/layers"
+	"github.com/mattrcole/yaee/internal/worlddir"
 )
 
 func main() {
@@ -87,7 +94,9 @@ Usage:
   fengine preset -in world.yaee -name NAME [-description TEXT] -out preset.json
   fengine review -in world.yaee -out review.html
   fengine pack -in world.yaee -out artifact.yaee [-store]
+  fengine pack [-in world.yaee|WORLD_DIR] -world DIR [-store]
   fengine bake -in world.yaee -out baked.yaee [-base elevation] [-attribute baked_elevation]
+  fengine bake [-in world.yaee|WORLD_DIR] -world DIR [-base elevation] [-attribute baked_elevation]
   fengine mesh [-in artifact.yaee] [-lat0 -90 -lon0 -180 -lat1 90 -lon1 180] [-step 1] [-lod 0] [-format csv|obj] [-out file]
   fengine oracle -in world.yaee -lat 10 -lon 20 [-depth 0] [-depth-to 10 -step 2] [-spacing 0] [-class name]
   fengine regions -in world.yaee -class karst [-threshold 0.5] [-spacing 0] [-depth 0]
@@ -101,8 +110,14 @@ diff draws the change from stack A to stack B. preset writes the effective
 stack as a named, described preset. review writes a self-contained HTML page
 with context maps, intensity sweeps, globe views, and stats.
 pack writes one artifact: a world datafile and a layer stack, the world
-gzipped unless -store. bake evaluates the stack at every sample and writes the world with
-the composed surface as an attribute. mesh samples a latitude/longitude box of that artifact
+gzipped unless -store. With -world DIR, pack writes the stack to
+DIR/features/stack.json and registers the feature-stack role in DIR/manifest.json.
+bake evaluates the stack at every sample and writes the world with
+the composed surface as an attribute. With -world DIR, bake writes
+DIR/features/baked.yaee and registers the baked-world role. With -world, the
+input world is -in when given, otherwise the directory's base role; -out and
+-world cannot both be given.
+Every -in flag accepts a yaee datafile or a world directory (reading its base role). mesh samples a latitude/longitude box of that artifact
 and writes the surface as csv vertices or an obj mesh; with no -in it uses the
 artifact embedded at build time (-tags fengine_embedded). oracle prints the
 information records at a point, or one set per depth step. regions prints the
@@ -124,7 +139,11 @@ metadata for people: they do not affect generation.
 }
 
 func loadWorld(path string) *yaee.World {
-	f, err := os.Open(path)
+	resolved, err := resolveWorldInput(path)
+	if err != nil {
+		fail(err)
+	}
+	f, err := os.Open(resolved)
 	if err != nil {
 		fail(err)
 	}
@@ -134,6 +153,15 @@ func loadWorld(path string) *yaee.World {
 		fail(err)
 	}
 	return w
+}
+
+// resolveWorldInput returns the file a world input names: for a world
+// directory, the path of its base role; otherwise path unchanged.
+func resolveWorldInput(path string) (string, error) {
+	if worlddir.IsWorldDir(path) {
+		return worlddir.Resolve(path, worlddir.RoleBase)
+	}
+	return path, nil
 }
 
 func loadEnv(w *yaee.World) *fengine.Env {

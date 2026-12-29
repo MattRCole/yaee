@@ -14,9 +14,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 
 	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/erosion"
+	"github.com/mattrcole/yaee/internal/climate"
+	"github.com/mattrcole/yaee/internal/worlddir"
 	"github.com/mattrcole/yaee/simulation"
 )
 
@@ -196,13 +200,154 @@ func writeJSON(v any) {
 	_, _ = os.Stdout.Write(data)
 }
 
-func loadWorld(path string) *yaee.World {
+// isDir reports whether path exists and is a directory.
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// resolveWorldInput resolves a world input path. When path is a world
+// directory it selects the first present of climate-world, erosion-world, and
+// base and returns the resolved file path and the selected role. Any other
+// path is returned unchanged with an empty role.
+func resolveWorldInput(path string) (string, string, error) {
+	if !worlddir.IsWorldDir(path) && !isDir(path) {
+		return path, "", nil
+	}
+	f, resolved, err := worlddir.Select(path,
+		worlddir.RoleClimateWorld,
+		worlddir.RoleErosionWorld,
+		worlddir.RoleBase)
+	if err != nil {
+		return "", "", err
+	}
+	return resolved, f.Role, nil
+}
+
+// resolveEngineInput returns the artifact path for a SIMU input. A world
+// directory resolves its simulation role.
+func resolveEngineInput(path string) (string, error) {
+	if worlddir.IsWorldDir(path) || isDir(path) {
+		return worlddir.Resolve(path, worlddir.RoleSimulation)
+	}
+	return path, nil
+}
+
+// relativeToWorld returns path relative to worldDir with forward slashes,
+// rejecting paths that escape worldDir or equal it.
+func relativeToWorld(worldDir, path string) (string, error) {
+	absWorld, err := filepath.Abs(worldDir)
+	if err != nil {
+		return "", fmt.Errorf("simulation: resolve world directory %s: %w", worldDir, err)
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("simulation: resolve path %s: %w", path, err)
+	}
+	rel, err := filepath.Rel(absWorld, absPath)
+	if err != nil {
+		return "", fmt.Errorf("simulation: relative path of %s under %s: %w", path, worldDir, err)
+	}
+	rel = filepath.ToSlash(rel)
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("simulation: %s is outside world directory %s", path, worldDir)
+	}
+	return rel, nil
+}
+
+// readWorldFile reads a yaee world from a datafile.
+func readWorldFile(path string) (*yaee.World, error) {
 	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return yaee.Read(f)
+}
+
+// loadWorldFromDir builds a world from a world directory and returns it along
+// with the roles used, in order. When the manifest has both base and
+// erosion-domain, the domain artifact is resampled onto the base world and
+// added to it; otherwise the first present of climate-world, erosion-world,
+// and base is read. A climate-grid role is then applied in memory with
+// monthly = false, replacing any attached climate attributes. The world is
+// never written back to disk.
+func loadWorldFromDir(dir string) (*yaee.World, []string, error) {
+	m, err := worlddir.Load(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	var roles []string
+	var w *yaee.World
+	_, hasBase := m.Find(worlddir.RoleBase)
+	_, hasDomain := m.Find(worlddir.RoleErosionDomain)
+	if hasBase && hasDomain {
+		basePath, err := m.Path(dir, worlddir.RoleBase)
+		if err != nil {
+			return nil, nil, err
+		}
+		w, err = readWorldFile(basePath)
+		if err != nil {
+			return nil, nil, err
+		}
+		domainPath, err := m.Path(dir, worlddir.RoleErosionDomain)
+		if err != nil {
+			return nil, nil, err
+		}
+		da, err := erosion.ReadDomainArtifact(filepath.Dir(domainPath))
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := da.Domain.ResampleToWorld(w, da.Result)
+		if err != nil {
+			return nil, nil, err
+		}
+		res.AddTo(w)
+		roles = []string{worlddir.RoleBase, worlddir.RoleErosionDomain}
+	} else {
+		f, resolved, err := worlddir.Select(dir,
+			worlddir.RoleClimateWorld,
+			worlddir.RoleErosionWorld,
+			worlddir.RoleBase)
+		if err != nil {
+			return nil, nil, err
+		}
+		w, err = readWorldFile(resolved)
+		if err != nil {
+			return nil, nil, err
+		}
+		roles = []string{f.Role}
+	}
+	if _, ok := m.Find(worlddir.RoleClimateGrid); ok {
+		gridPath, err := m.Path(dir, worlddir.RoleClimateGrid)
+		if err != nil {
+			return nil, nil, err
+		}
+		grid, err := climate.Read(filepath.Dir(gridPath))
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := grid.ApplyToWorld(w, "", false); err != nil {
+			return nil, nil, err
+		}
+		roles = append(roles, worlddir.RoleClimateGrid)
+	}
+	return w, roles, nil
+}
+
+func loadWorld(path string) *yaee.World {
+	if worlddir.IsWorldDir(path) || isDir(path) {
+		w, _, err := loadWorldFromDir(path)
+		if err != nil {
+			fail(err)
+		}
+		return w
+	}
+	resolved, _, err := resolveWorldInput(path)
 	if err != nil {
 		fail(err)
 	}
-	defer f.Close()
-	w, err := yaee.Read(f)
+	w, err := readWorldFile(resolved)
 	if err != nil {
 		fail(err)
 	}
@@ -210,7 +355,11 @@ func loadWorld(path string) *yaee.World {
 }
 
 func loadEngine(path string) *simulation.Engine {
-	f, err := os.Open(path)
+	resolved, err := resolveEngineInput(path)
+	if err != nil {
+		fail(err)
+	}
+	f, err := os.Open(resolved)
 	if err != nil {
 		fail(err)
 	}
@@ -223,6 +372,10 @@ func loadEngine(path string) *simulation.Engine {
 }
 
 func saveEngine(eng *simulation.Engine, path string) {
+	if isDir(path) {
+		saveEngineToWorldDir(eng, path)
+		return
+	}
 	f, err := os.Create(path)
 	if err != nil {
 		fail(err)
@@ -236,10 +389,55 @@ func saveEngine(eng *simulation.Engine, path string) {
 	}
 }
 
+// saveEngineToWorldDir writes eng at the existing simulation entry's path in
+// the world directory, or simulation/sim.json when there is none, then
+// registers the entry.
+func saveEngineToWorldDir(eng *simulation.Engine, dir string) {
+	target := filepath.Join(dir, "simulation", "sim.json")
+	var existing worlddir.File
+	hasExisting := false
+	if worlddir.IsWorldDir(dir) {
+		m, err := worlddir.Load(dir)
+		if err != nil {
+			fail(err)
+		}
+		if f, ok := m.Find(worlddir.RoleSimulation); ok {
+			existing = f
+			hasExisting = true
+			target = filepath.Join(dir, filepath.FromSlash(f.Path))
+		}
+	}
+	if _, _, err := worlddir.WriteAtomic(target, eng.Write); err != nil {
+		fail(err)
+	}
+	rel, err := relativeToWorld(dir, target)
+	if err != nil {
+		fail(err)
+	}
+	entry := worlddir.File{
+		Role:    worlddir.RoleSimulation,
+		Kind:    worlddir.KindFile,
+		Stage:   "simulation",
+		Format:  worlddir.FormatSimulation,
+		Path:    rel,
+		Command: "simulation",
+		Version: simulation.Version,
+	}
+	if hasExisting {
+		entry.Inputs = existing.Inputs
+		entry.Command = existing.Command
+		entry.Version = existing.Version
+	}
+	if _, err := worlddir.Register(dir, entry); err != nil {
+		fail(err)
+	}
+}
+
 func runCommand(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	in := fs.String("in", "", "input yaee datafile (required)")
-	out := fs.String("out", "", "output simulation artifact (required)")
+	in := fs.String("in", "", "input yaee datafile or world directory (required unless -world is set)")
+	out := fs.String("out", "", "output simulation artifact or world directory (required unless -world is set)")
+	world := fs.String("world", "", "world directory to read the input world from and write simulation/sim.json into")
 	seed := fs.Uint64("seed", 1, "master seed")
 	years := fs.Int("years", 100, "number of simulated years (steps)")
 	cellDegrees := fs.Float64("cell-degrees", 5, "side of one coarse substrate cell, degrees")
@@ -273,13 +471,44 @@ func runCommand(ctx context.Context, args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if *in == "" || *out == "" {
+	if *world != "" && *out != "" {
+		return usageError{msg: "run: -out and -world are mutually exclusive"}
+	}
+	inPath := *in
+	if inPath == "" && *world != "" {
+		inPath = *world
+	}
+	outPath := *out
+	if outPath == "" && *world != "" {
+		outPath = filepath.Join(*world, "simulation", "sim.json")
+	}
+	if inPath == "" || outPath == "" {
 		return usageError{msg: "run needs -in and -out"}
 	}
 	if *years < 0 {
 		return fmt.Errorf("-years must not be negative")
 	}
-	w := loadWorld(*in)
+	var w *yaee.World
+	var usedRoles []string
+	if worlddir.IsWorldDir(inPath) || isDir(inPath) {
+		var err error
+		w, usedRoles, err = loadWorldFromDir(inPath)
+		if err != nil {
+			return err
+		}
+	} else {
+		resolved, role, err := resolveWorldInput(inPath)
+		if err != nil {
+			return err
+		}
+		w, err = readWorldFile(resolved)
+		if err != nil {
+			return err
+		}
+		if role != "" {
+			usedRoles = []string{role}
+		}
+	}
 	cfg := simulation.DefaultConfig()
 	cfg.Seed = *seed
 	cfg.CellDegrees = *cellDegrees
@@ -317,7 +546,55 @@ func runCommand(ctx context.Context, args []string) error {
 	if err := eng.Advance(ctx, *years); err != nil {
 		return err
 	}
-	saveEngine(eng, *out)
+	if *world != "" {
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+			return err
+		}
+	}
+	saveEngine(eng, outPath)
+	if *world != "" {
+		rel, err := relativeToWorld(*world, outPath)
+		if err != nil {
+			return err
+		}
+		entry := worlddir.File{
+			Role:    worlddir.RoleSimulation,
+			Kind:    worlddir.KindFile,
+			Stage:   "simulation",
+			Format:  worlddir.FormatSimulation,
+			Path:    rel,
+			Command: "simulation run",
+			Version: simulation.Version,
+		}
+		if len(usedRoles) > 0 {
+			entry.Inputs = usedRoles
+		}
+		if _, err := worlddir.Register(*world, entry); err != nil {
+			return err
+		}
+	} else if isDir(outPath) {
+		m, err := worlddir.Load(outPath)
+		if err != nil {
+			return err
+		}
+		if existing, ok := m.Find(worlddir.RoleSimulation); ok {
+			var inputs []string
+			for _, role := range usedRoles {
+				if _, has := m.Find(role); has {
+					inputs = append(inputs, role)
+				}
+			}
+			existing.Inputs = nil
+			if len(inputs) > 0 {
+				existing.Inputs = inputs
+			}
+			existing.Command = "simulation run"
+			existing.Version = simulation.Version
+			if _, err := worlddir.Register(outPath, existing); err != nil {
+				return err
+			}
+		}
+	}
 	writeJSON(map[string]any{
 		"branch":           eng.BranchName(),
 		"time_days":        eng.Now(),

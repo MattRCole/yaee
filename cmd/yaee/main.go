@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Command yaee is the development command of the yaee library: it
-// generates worlds, writes them as datafiles, and renders images of
-// datafiles. Run "yaee help" for its commands, flags, and exit statuses.
+// generates worlds, writes them as datafiles or into world directories,
+// renders images of datafiles or the base role of a world directory, and
+// inspects world directory manifests.
+// Run "yaee help" for its commands, flags, and exit statuses.
 package main
 
 import (
@@ -29,6 +31,7 @@ import (
 	"github.com/mattrcole/yaee"
 	"github.com/mattrcole/yaee/internal/render"
 	"github.com/mattrcole/yaee/internal/stats"
+	"github.com/mattrcole/yaee/internal/worlddir"
 )
 
 // Exit statuses.
@@ -50,10 +53,11 @@ Usage:
   yaee <command> [flags]
 
 Commands:
-  generate   Generate a world and write it as a datafile.
-  render     Read a datafile and write an image of it.
-  diff       Read one or more datafiles and write images of their differences.
-  stats      Read a datafile and print measurements of its world as JSON.
+  generate   Generate a world and write it as a datafile or into a world directory.
+  render     Read a datafile or a world directory and write an image of it.
+  diff       Read one or more datafiles or world directories and write images of their differences.
+  stats      Read a datafile or a world directory and print measurements of its world as JSON.
+  world      Print a world directory's manifest JSON and optionally verify its files.
   version    Print the version of the yaee library.
   help       Print this text. "yaee help <command>" prints a command's help.
 
@@ -62,7 +66,11 @@ type, and its default. Flags may be written -flag value, -flag=value,
 --flag value, or --flag=value. No command takes arguments other than
 flags, and no command reads standard input or prompts.
 
-The datafile format is specified in docs/datafile.md.
+The datafile format is specified in docs/datafile.md. The world directory
+format is specified in docs/world-directory.md: a directory holding
+manifest.json and its stage outputs; commands that accept a world input
+accept either a datafile or a world directory, and read the base role of a
+world directory.
 
 Output:
   Standard output carries only what a command is asked to print: help,
@@ -105,7 +113,7 @@ func (r *repeatable) Set(value string) error {
 // commands returns the sub-commands, freshly built so that a flag's
 // value never survives from one run to the next.
 func commands() []*command {
-	return []*command{generateCommand(), renderCommand(), diffCommand(), statsCommand(), versionCommand()}
+	return []*command{generateCommand(), renderCommand(), diffCommand(), statsCommand(), worldCommand(), versionCommand()}
 }
 
 // run executes the command line and returns the exit status.
@@ -239,6 +247,7 @@ func generateCommand() *command {
 		rockArc     = fs.Float64("rock-arc-uplift", def.RockArcUplift, "Uplift rate above which continental crust is igneous rock (an active volcanic arc), in `km/My`. At least 0.")
 		rockReach   = fs.Float64("rock-reach", def.RockReach, "Distance beyond which a rock type's nearness no longer favours it, in `km`. Greater than 0. A sample farther than this from every other rock type changes type only where the noise makes a patch, and never if it is at least twice -rock-noise-amplitude.")
 		outPath     = fs.String("out", "", "Write the datafile to this `file`, replacing it if it exists.")
+		worldPath   = fs.String("world", "", "Write the world into this world directory as the base role (base/world.yaee), creating the directory and manifest if needed.")
 		checkpoints checkpointFlag
 		writeConfig = fs.String("write-config", "", "Write the effective Config as JSON to this `file`, or to standard output if the value is \"-\".")
 		verbose     = fs.Bool("v", false, "Print the sample count, file size, and timings to standard error.")
@@ -249,10 +258,16 @@ func generateCommand() *command {
 	return &command{
 		name:    "generate",
 		summary: "yaee generate builds a world from a Config and writes it as a datafile.",
-		notes: fmt.Sprintf(`At least one of -out and -write-config is required. With -write-config
-and no -out, the Config is checked and written and no world is generated.
+		notes: fmt.Sprintf(`At least one of -out, -world, and -write-config is required. With
+-write-config and no -out or -world, the Config is checked and written and
+no world is generated.
 
--checkpoint is repeatable and requires -out. Each value is a time in My:
+-out and -world are mutually exclusive. -world writes the world as the
+base role at <world>/base/world.yaee, creating the directory and its
+manifest if needed, and registers the base role in manifest.json. Without
+-world, -out writes a single datafile.
+
+-checkpoint is repeatable and requires -out; it cannot be used with -world. Each value is a time in My:
 write 10M for ten million years, or 10 for the equivalent bare number.
 Each checkpoint is written during the same simulation pass as the final
 world, as {out stem}-{time}M{extension}; for example, world.yaee gives
@@ -266,10 +281,11 @@ boundary uses that boundary. No checkpoints are written by default.
 
 The effective Config is the default Config, then the members of the
 -config file, then each flag that is given, other than -config,
--checkpoint, -cpuprofile, -memprofile, -out, -v, and -write-config: every other flag
-sets one member of the Config. The defaults shown above are the default
-Config: an Earth-like world of 942059 samples. An invalid Config is
-reported with the name of each invalid field, and nothing is written.
+-checkpoint, -cpuprofile, -memprofile, -out, -v, -world, and -write-config:
+every other flag sets one member of the Config. The defaults shown above
+are the default Config: an Earth-like world of 942059 samples. An invalid
+Config is reported with the name of each invalid field, and nothing is
+written.
 
 The Config file is one JSON object. This is the default Config:
 %s
@@ -280,14 +296,18 @@ initial world, before any plate has moved.
 
 Example:
   yaee generate -seed 42 -out tmp/world.yaee
+  yaee generate -seed 42 -spacing 400 -world tmp/world
 `, defaultConfigJSON()),
 		flags: fs,
 		run: func(ctx context.Context, stdout, stderr io.Writer) error {
+			if *outPath != "" && *worldPath != "" {
+				return usageError{"-out and -world are mutually exclusive"}
+			}
 			if len(checkpoints) > 0 && *outPath == "" {
 				return usageError{"-checkpoint requires -out"}
 			}
-			if *outPath == "" && *writeConfig == "" {
-				return usageError{"at least one of -out and -write-config is required"}
+			if *outPath == "" && *worldPath == "" && *writeConfig == "" {
+				return usageError{"at least one of -out, -world, and -write-config is required"}
 			}
 			cfg := yaee.DefaultConfig()
 			if *configPath != "" {
@@ -412,7 +432,7 @@ Example:
 					return err
 				}
 			}
-			if *outPath == "" {
+			if *outPath == "" && *worldPath == "" {
 				return nil
 			}
 
@@ -451,6 +471,30 @@ Example:
 				if _, err := writeFile(*memProfile, func(w io.Writer) error { return pprof.Lookup("allocs").WriteTo(w, 0) }); err != nil {
 					return err
 				}
+			}
+			if *worldPath != "" {
+				basePath := filepath.Join(*worldPath, "base", "world.yaee")
+				_, size, err := worlddir.WriteAtomic(basePath, func(w io.Writer) error { return yaee.Write(w, world) })
+				if err != nil {
+					return err
+				}
+				if _, err := worlddir.Register(*worldPath, worlddir.File{
+					Role:    worlddir.RoleBase,
+					Kind:    worlddir.KindFile,
+					Stage:   "yaee",
+					Format:  worlddir.FormatYAEEDATA,
+					Path:    "base/world.yaee",
+					Command: "yaee generate",
+					Version: yaee.Version().String(),
+				}); err != nil {
+					return err
+				}
+				if *verbose {
+					fmt.Fprintf(stderr, "%s: %d samples, %d triangles, %d bytes; generated in %.2fs, written in %.2fs\n",
+						basePath, world.NumSamples(), world.NumTriangles(), size,
+						generated.Sub(start).Seconds(), time.Since(generated).Seconds())
+				}
+				return nil
 			}
 			size, err := writeFile(*outPath, func(w io.Writer) error { return yaee.Write(w, world) })
 			if err != nil {
@@ -502,7 +546,7 @@ func checkpointOutputPath(out string, timeMy float64) string {
 func renderCommand() *command {
 	fs := flag.NewFlagSet("render", flag.ContinueOnError)
 	var (
-		inPath  = fs.String("in", "", "Read the world from the datafile in this `file`. Required.")
+		inPath  = fs.String("in", "", "Read the world from this datafile `file`, or from the base role of this world directory. Required.")
 		outPath = fs.String("out", "", "Write the PNG image to this `file`, replacing it if it exists. Required.")
 		kind    = fs.String("kind", "elevation", "What to draw: `name` is one of "+kindNames()+".")
 		attr    = fs.String("attribute", "", "Draw this per-sample float64 `name` attribute instead of -kind, as a height field in km.")
@@ -511,11 +555,13 @@ func renderCommand() *command {
 	)
 	return &command{
 		name:    "render",
-		summary: "yaee render reads a datafile and writes an image of one kind of its data.",
-		notes: fmt.Sprintf(`The image is drawn from the datafile alone. It is an equirectangular
-map: north is up, longitude 0 is the vertical line through the middle,
-east is to the right, and the left and right edges are longitude 180.
-Each pixel has the colour of the sample nearest to its centre.
+		summary: "yaee render reads a datafile or a world directory and writes an image of one kind of its data.",
+		notes: fmt.Sprintf(`The image is drawn from the datafile alone. -in may be a datafile or a
+world directory; for a world directory the base role is read. It is an
+equirectangular map: north is up, longitude 0 is the vertical line through
+the middle, east is to the right, and the left and right edges are
+longitude 180. Each pixel has the colour of the sample nearest to its
+centre.
 
 -kind elevation colours by the "elevation" attribute, with sea level at
 0 km:
@@ -574,14 +620,9 @@ Example:
 				return usageError{"-in and -out are both required"}
 			}
 			start := time.Now()
-			f, err := os.Open(*inPath)
+			world, err := readWorld(*inPath)
 			if err != nil {
 				return err
-			}
-			world, err := yaee.Read(f)
-			f.Close()
-			if err != nil {
-				return fmt.Errorf("%s: %w", *inPath, err)
 			}
 			read := time.Now()
 			var img *image.NRGBA
@@ -631,10 +672,31 @@ func worldName(path string) string {
 	return sanitizeName(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
 }
 
-// readWorld reads one datafile.
+// resolveWorldPath accepts a datafile path or a world directory and returns
+// the datafile path to read. For a world directory it resolves the base role.
+func resolveWorldPath(path string) (string, error) {
+	info, err := os.Stat(path)
+	if (err == nil && info.IsDir()) || worlddir.IsWorldDir(path) {
+		resolved, err := worlddir.Resolve(path, worlddir.RoleBase)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+		return resolved, nil
+	}
+	return path, nil
+}
+
+// readWorld reads one datafile, or the base role of a world directory.
 func readWorld(path string) (*yaee.World, error) {
-	f, err := os.Open(path)
+	resolved, err := resolveWorldPath(path)
 	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(resolved)
+	if err != nil {
+		if resolved != path {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 		return nil, err
 	}
 	defer f.Close()
@@ -649,18 +711,21 @@ func diffCommand() *command {
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
 	var against repeatable
 	var (
-		inPath  = fs.String("in", "", "Read the base world from the datafile in this `file`. Required.")
+		inPath  = fs.String("in", "", "Read the base world from this datafile `file`, or from the base role of this world directory. Required.")
 		attr    = fs.String("attribute", "", "Difference this per-sample float64 `name` attribute. Required.")
 		attr2   = fs.String("attribute2", "", "Subtract this `name` attribute of the same file instead. Only without -against; defaults to -attribute.")
 		outPath = fs.String("out", "", "Write the PNG images to this `directory`. Required.")
 		clamp   = fs.Float64("clamp", 0, "Colour limit in km; 0 uses the largest absolute difference.")
 		width   = fs.Int("width", 2048, fmt.Sprintf("Width of each image in `pixels`: an even number from %d to %d. The height is half the width.", render.MinWidth, render.MaxWidth))
 	)
-	fs.Var(&against, "against", "Compare against the world in this `file`; repeatable. Each image is this world minus the base.")
+	fs.Var(&against, "against", "Compare against the world in this `file` or world directory; repeatable. Each image is this world minus the base.")
 	return &command{
 		name:    "diff",
-		summary: "yaee diff reads one or more datafiles and writes images of their differences.",
-		notes: `Every image is drawn from the base world alone: each -against world must
+		summary: "yaee diff reads one or more datafiles or world directories and writes images of their differences.",
+		notes: `-in and each -against may be a datafile or a world directory; for a world
+directory the base role is read.
+
+Every image is drawn from the base world alone: each -against world must
 have the same samples and triangulation as -in, or the command fails. This
 is checked, not assumed, so worlds made with different settings cannot be
 compared by accident.
@@ -752,12 +817,13 @@ Example:
 
 func statsCommand() *command {
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
-	inPath := fs.String("in", "", "Read the world from the datafile in this `file`. Required.")
+	inPath := fs.String("in", "", "Read the world from this datafile `file`, or from the base role of this world directory. Required.")
 	return &command{
 		name:    "stats",
-		summary: "yaee stats reads a datafile and prints measurements of its world as JSON.",
-		notes: fmt.Sprintf(`The measurements are made from the datafile alone. The datafile must
-have the attributes plate, crust_type, elevation, oceanic_age, and
+		summary: "yaee stats reads a datafile or a world directory and prints measurements of its world as JSON.",
+		notes: fmt.Sprintf(`The measurements are made from the datafile alone. -in may be a datafile or a
+world directory; for a world directory the base role is read. The datafile
+must have the attributes plate, crust_type, elevation, oceanic_age, and
 orogeny_type; without one of them the command fails.
 
 Standard output is one JSON object, indented by two spaces and ended by
@@ -783,14 +849,9 @@ Example:
 			if *inPath == "" {
 				return usageError{"-in is required"}
 			}
-			f, err := os.Open(*inPath)
+			world, err := readWorld(*inPath)
 			if err != nil {
 				return err
-			}
-			world, err := yaee.Read(f)
-			f.Close()
-			if err != nil {
-				return fmt.Errorf("%s: %w", *inPath, err)
 			}
 			if err := ctx.Err(); err != nil {
 				return err
@@ -800,6 +861,53 @@ Example:
 				return fmt.Errorf("%s: %w", *inPath, err)
 			}
 			data, err := json.MarshalIndent(s, "", "  ")
+			if err != nil {
+				return err
+			}
+			_, err = stdout.Write(append(data, '\n'))
+			return err
+		},
+	}
+}
+
+func worldCommand() *command {
+	fs := flag.NewFlagSet("world", flag.ContinueOnError)
+	var (
+		dir    = fs.String("dir", "", "World directory containing manifest.json. Required.")
+		verify = fs.Bool("verify", false, "Verify every listed file's size and SHA-256 and every listed directory.")
+	)
+	return &command{
+		name:    "world",
+		summary: "yaee world prints a world directory's manifest JSON and optionally verifies its files.",
+		notes: `-dir names the world directory. Its manifest.json is loaded and printed to
+standard output as indented JSON (two spaces), ended by a newline.
+
+With -verify, every entry in the manifest is checked before anything is
+printed: files must exist with the recorded size and SHA-256, and directories
+must be directories. A failed check prints nothing on standard output.
+
+Exit status is 1 when the directory has no valid manifest or verification
+fails, and 2 when -dir is missing.
+
+Example:
+  yaee world -dir tmp/world
+  yaee world -dir tmp/world -verify
+`,
+		flags: fs,
+		run: func(ctx context.Context, stdout, stderr io.Writer) error {
+			if *dir == "" {
+				return usageError{"-dir is required"}
+			}
+			m, err := worlddir.Load(*dir)
+			if err != nil {
+				return err
+			}
+			if *verify {
+				if err := m.Verify(*dir); err != nil {
+					return err
+				}
+			}
+			data, err := json.MarshalIndent(m, "", "  ")
 			if err != nil {
 				return err
 			}

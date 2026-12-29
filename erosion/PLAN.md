@@ -177,3 +177,38 @@ Uplift from the world's own record: `-uplift-attribute` names a per-sample
 field, scaled by `-uplift-scale`, used in place of the uniform uplift.
 **Done.** The stored `uplift` is the last tectonic step's subduction rate, so
 using it assumes that rate persists; the scale is there to temper that.
+
+### 9. Off-grid continental erosion (2026-12-28)
+
+Erosion is coupled to yaee's tectonic sample mesh only by its adapter, not by
+its physics. The goal is to let erosion run on any spherical triangulation,
+and to build a continental domain at an arbitrary spacing from a yaee world,
+so erosion detail is no longer capped by `Config.SampleSpacing` and the
+25 km `TRIS` mesh.
+
+Decisions:
+
+| Decision | Answer |
+|---|---|
+| Core interface | `erosion.RunOnMesh(ctx, mesh, z, outlets, Inputs, Params)` runs the existing laws on any `erosion.Mesh`. `Inputs` holds optional per-node `RockFactor`, `Runoff`, `Uplift`, and `Soil`. |
+| Existing API | `erosion.Run(ctx, world, params)` stays the yaee adapter and must produce exactly the same output as before. It builds the world mesh, reads attributes, and calls `RunOnMesh`. |
+| Areas on an arbitrary mesh | `NewMeshFromTriangles(positions, triangles, radiusKm)` computes each node's area as one third of the spherical area of every incident triangle. `NewMesh(world)` keeps its existing uniform mean area so existing outputs do not change. |
+| Outlets | `RunOnMesh` takes an explicit `outlets []bool`; a node is also an outlet while its elevation is at or below 0. `Run` passes nil and keeps the old `z <= 0` rule. |
+| Domain construction | `BuildContinentDomain(world, spacingKm, params)` creates a spherical triangulation independent of the world mesh: a Fibonacci candidate lattice at `spacingKm` filtered to the height attribute above 0, the `PATH` shoreline resampled at `spacingKm` as zero-elevation coast outlets, and a sparse ocean point set so the triangulation covers the sphere. Continuous scalar inputs are interpolated at the domain points through `yaee.Locator`; `rock_type` and other categorical fields use the nearest sample. Delaunay comes from `sphere.Triangulate`. |
+| Domain result | `Domain` holds the positions, triangles, mesh, initial height, outlets, and sampled inputs. `Domain.Run(ctx, params)` calls `RunOnMesh` and returns the result on the domain mesh. |
+| Compatibility output | `Domain.ResampleToWorld(world, result)` interpolates the continuous fields back onto the world samples, leaves sea samples at their tectonic height, and recomputes `receiver`/`drainage_area` by routing on the world mesh so existing consumers get a valid sample-indexed `Result`. |
+| Command | `erode -domain-spacing <km>` builds a continental domain at that spacing and runs erosion on it; 0 keeps the current world-mesh behavior. Output is written through the compatibility resampling so the yaee datafile remains readable by existing tools. |
+
+Work split:
+
+- **Core mesh and run** (`erosion/mesh.go`, `erosion/erosion.go`): `NewMeshFromTriangles`, `Inputs`, `RunOnMesh`, refactor `Run` to call it, tests in `erosion/run_on_mesh_test.go`.
+- **Domain builder** (`erosion/domain.go`): `Domain`, `BuildContinentDomain`, `Domain.Run`, `Domain.ResampleToWorld`, tests in `erosion/domain_test.go`.
+- **Command and docs** (`erosion/cmd/erode/main.go`, `erosion/README.md`): `-domain-spacing`, help text, runnable example, and the documented behavior of resampled outputs.
+
+Done when:
+
+- `go test ./...` and `go vet ./...` pass in `erosion/`.
+- `RunOnMesh` on the world mesh with the same inputs reproduces `Run` exactly.
+- A continent domain at a chosen spacing runs erosion, with real spherical node areas, explicit coast outlets, valid receiver chains, and conserved total area.
+- A resolution test runs the same synthetic continent at two spacings and shows the erosion result converges to the same qualitative profile/median within a stated tolerance, rather than depending on the world's 25 km spacing.
+- `erode -domain-spacing` produces a valid yaee datafile readable by `yaee.Read`, with eroded fields updated on land and sea samples unchanged.

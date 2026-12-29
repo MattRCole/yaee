@@ -118,7 +118,18 @@ go run ./cmd/fengine potentials -in ../tmp/world.yaee -spacing 100 -out ../tmp/p
 go run ./cmd/fengine preset -in ../tmp/world.yaee -name demo -description "demo stack" -out ../tmp/demo.preset.json
 go run ./cmd/fengine review -in ../tmp/world.yaee -out ../tmp/review.html
 go run ./cmd/fengine bake -in ../tmp/world.yaee -out ../tmp/baked.yaee
+
+# World directory mode (see docs/world-directory.md):
+go run ./cmd/fengine stats -in ../tmp/worlds/seed-1
+go run ./cmd/fengine pack -world ../tmp/worlds/seed-1
+go run ./cmd/fengine bake -world ../tmp/worlds/seed-1
 ```
+
+Every command that reads a world accepts either a yaee datafile or a world
+directory (reading its `base` role). `pack -world DIR` writes the stack to
+`DIR/features/stack.json` and registers the `feature-stack` role;
+`bake -world DIR` writes the baked world to `DIR/features/baked.yaee` and
+registers the `baked-world` role. `-out` and `-world` cannot both be given.
 
 `eval` prints JSON: the total height modifier and one contribution per feature
 that had an effect. `render` draws the modifier as an equirectangular PNG,

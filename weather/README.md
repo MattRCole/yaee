@@ -65,6 +65,26 @@ go run ./cmd/weather attach \
   -manifest ../tmp/plasic-climate/artifact-manifest.json
 ```
 
+All three commands also accept `-world DIR` with a world directory (format in
+[`docs/world-directory.md`](../docs/world-directory.md)). `surface` defaults its
+input to the directory's `erosion-world` then `base` role and its output to
+`DIR/climate/surface`; `run` defaults `-data-dir` and `-monthly-dir` to
+`DIR/climate/surface` and `DIR/climate/monthly`; `attach` defaults its input to
+`erosion-world` then `base` and `-monthly` to `DIR/climate/monthly`. `run` and
+`attach` write the portable native grid as the `climate-grid` role
+(`DIR/climate/grid/climate.json` plus `lat.f64`, `lon.f64`, `tas_monthly.f64`,
+`pr_monthly.f64`); simulation and the viewer read it directly without a
+`climate-world` file. `attach -world` writes only `climate-grid` by default;
+pass `-write-world` to also write the sample-grid `climate/world.yaee` as the
+`climate-world` role (it defaults the input to `erosion-world` then `base`).
+The format is in [`docs/world-directory.md`](../docs/world-directory.md) section
+8.
+
+```sh
+cd weather
+go run ./cmd/weather attach -world ../tmp/worlds/seed-1 -monthly ../tmp/plasic-climate/monthly
+```
+
 If `mpirun` is not on `PATH`, pass `-mpirun /usr/lib64/openmpi/bin/mpirun`
 (Fedora) or `/usr/bin/mpirun` (Arch). On Fedora, also put
 `/usr/lib64/openmpi/bin` on `PATH` so `mpirun` can find `prterun`.

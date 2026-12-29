@@ -60,7 +60,7 @@ The root `yaee` package builds tectonics and rock type. Erosion, climate/weather
 - [`planet-viewer/`](planet-viewer/README.md): a Go tile server and a WebGL2 front end that view a packed artifact.
 - `simulation/` (planned): the history and society layer described in [docs/vision.md](docs/vision.md).
 
-[docs/vision.md](docs/vision.md) is the product vision, [docs/pipeline.md](docs/pipeline.md) maps how a world flows between the modules, and [docs/project-direction.md](docs/project-direction.md) records cross-module direction.
+[docs/vision.md](docs/vision.md) is the product vision, [docs/pipeline.md](docs/pipeline.md) maps how a world flows between the modules, [docs/world-directory.md](docs/world-directory.md) specifies the world directory artifact, and [docs/project-direction.md](docs/project-direction.md) records cross-module direction.
 
 ## The model
 

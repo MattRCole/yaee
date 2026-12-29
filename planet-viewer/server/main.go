@@ -2,14 +2,16 @@
 
 // Command server serves mesh tiles of a yaee world over HTTP.
 //
-// It reads either a packed feature-engine artifact (a yaee datafile and a
-// layer stack) or a plain yaee datafile, builds the world context once, and
-// answers the tile and metadata endpoints of PROTOCOL.md. Every other path is
-// served from the front-end directory.
+// It reads a packed feature-engine artifact (a yaee datafile and a layer
+// stack), a plain yaee datafile, or a world directory (world from climate-world,
+// erosion-world, or base in that order; stack from feature-stack when present;
+// optional native erosion-domain and climate-grid data), builds the world
+// context once, and answers the tile and metadata endpoints of PROTOCOL.md.
+// Every other path is served from the front-end directory.
 //
 // Usage:
 //
-//	server -in artifact.yaee [-height elevation] [-addr :8080] [-web ../web] [-max-level 9] [-n 64]
+//	server -in artifact.yaee|WORLD_DIR [-height elevation|eroded_elevation] [-addr :8080] [-web ../web] [-max-level 9] [-n 64]
 package main
 
 import (
@@ -21,12 +23,16 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 
 	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/erosion"
 	"github.com/mattrcole/yaee/feature-engine"
-	_ "github.com/mattrcole/yaee/feature-engine/layers"
+	"github.com/mattrcole/yaee/feature-engine/layers"
+	"github.com/mattrcole/yaee/internal/climate"
+	"github.com/mattrcole/yaee/internal/worlddir"
 )
 
 // maxCells is the most cells a tile may have per side. PROTOCOL.md fixes it at
@@ -50,13 +56,19 @@ func main() {
 // fails.
 func run(args []string) error {
 	fs := flag.NewFlagSet("server", flag.ExitOnError)
-	in := fs.String("in", "", "packed feature-engine artifact or yaee datafile to read (required)")
+	in := fs.String("in", "", "packed feature-engine artifact, yaee datafile, or world directory to read (required)")
 	addr := fs.String("addr", ":8080", "address to listen on")
 	web := fs.String("web", "../web", "front-end directory to serve")
 	maxLevel := fs.Int("max-level", 9, fmt.Sprintf("highest tile level to serve, 0 to %d", maxLevelLimit))
 	cells := fs.Int("n", 64, fmt.Sprintf("default cells per side of a tile; values above %d are capped at %d", maxCells, maxCells))
-	height := fs.String("height", yaee.AttrElevation, "per-sample float64 attribute to draw as height")
+	height := fs.String("height", yaee.AttrElevation, "per-sample float64 attribute to draw as height (default elevation, or eroded_elevation for a world directory with an erosion-domain role)")
 	fs.Parse(args)
+	heightSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "height" {
+			heightSet = true
+		}
+	})
 	if *in == "" {
 		return errors.New("-in is required")
 	}
@@ -66,22 +78,14 @@ func run(args []string) error {
 	if *cells < 1 {
 		return fmt.Errorf("-n must be at least 1, got %d", *cells)
 	}
-	data, err := os.ReadFile(*in)
+	artifact, domain, err := loadArtifactInput(*in)
 	if err != nil {
 		return err
 	}
-	var artifact fengine.Artifact
-	if bytes.HasPrefix(data, []byte("FENG")) {
-		artifact, err = fengine.Decode(data)
-		if err != nil {
-			return fmt.Errorf("%s: %w", *in, err)
-		}
-		log.Printf("artifact %s: %d layers, %d world bytes", *in, len(artifact.Stack), len(artifact.World))
-	} else {
-		artifact = fengine.Artifact{World: data}
-		log.Printf("world %s: plain yaee datafile", *in)
+	if domain != nil && !heightSet {
+		*height = "eroded_elevation"
 	}
-	s, err := newServer(artifact, *height, *maxLevel, min(*cells, maxCells))
+	s, err := newServerWithDomain(artifact, *height, *maxLevel, min(*cells, maxCells), domain)
 	if err != nil {
 		return fmt.Errorf("%s: %w", *in, err)
 	}
@@ -91,6 +95,154 @@ func run(args []string) error {
 		return err
 	}
 	return nil
+}
+
+// loadedDomain is the optional native erosion-domain data of a world
+// directory: the decoded artifact, its sampler, and the per-node fields the
+// server can evaluate directly on the domain.
+type loadedDomain struct {
+	artifact *erosion.DomainArtifact
+	sampler  *erosion.DomainSampler
+	fields   map[string][]float64
+}
+
+// newLoadedDomain builds the sampler and field map for a decoded domain
+// artifact.
+func newLoadedDomain(da *erosion.DomainArtifact) (*loadedDomain, error) {
+	if da == nil || da.Domain == nil || da.Result == nil {
+		return nil, errors.New("erosion domain artifact is incomplete")
+	}
+	sampler, err := erosion.NewDomainSampler(da.Domain)
+	if err != nil {
+		return nil, fmt.Errorf("build domain sampler: %w", err)
+	}
+	fields := map[string][]float64{
+		"eroded_elevation":    da.Result.Elevation,
+		"filled_elevation":    da.Result.FilledElevation,
+		"lake_depth":          da.Result.LakeDepth,
+		"drainage_area":       da.Result.DrainageArea,
+		"fluvial_erosion_km":  da.Result.FluvialErosion,
+		"hillslope_change_km": da.Result.HillslopeChange,
+		"soil_change_km":      da.Result.SoilChange,
+		"erosion_power":       da.Result.ErosionPower,
+		"initial_elevation":   da.Domain.Elevation,
+	}
+	if da.Result.Soil != nil {
+		fields["soil_depth"] = da.Result.Soil
+	}
+	if da.Result.Sediment != nil {
+		fields["sediment_depth"] = da.Result.Sediment
+	}
+	return &loadedDomain{artifact: da, sampler: sampler, fields: fields}, nil
+}
+
+// loadArtifactInput reads the world input at path: a world directory, a packed
+// FENG artifact, or a plain yaee datafile. A world directory may also supply a
+// native erosion domain, which is returned as the second value; it is nil for
+// every other input and for a world directory without an erosion-domain role.
+func loadArtifactInput(path string) (fengine.Artifact, *loadedDomain, error) {
+	if worlddir.IsWorldDir(path) {
+		return loadWorldDirArtifact(path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fengine.Artifact{}, nil, err
+	}
+	if bytes.HasPrefix(data, []byte("FENG")) {
+		artifact, err := fengine.Decode(data)
+		if err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: %w", path, err)
+		}
+		log.Printf("artifact %s: %d layers, %d world bytes", path, len(artifact.Stack), len(artifact.World))
+		return artifact, nil, nil
+	}
+	log.Printf("world %s: plain yaee datafile", path)
+	return fengine.Artifact{World: data}, nil, nil
+}
+
+// loadWorldDirArtifact reads an artifact and optional native erosion domain
+// from a world directory. The world is the climate-world, erosion-world, or
+// base role in that order; the stack is the feature-stack role when present,
+// otherwise empty. An erosion-domain role supplies domain fields evaluated
+// directly on the domain. A climate-grid role is applied to the world in
+// memory, so the Surface view works without a climate-world datafile.
+func loadWorldDirArtifact(path string) (fengine.Artifact, *loadedDomain, error) {
+	worldFile, worldPath, err := worlddir.Select(path,
+		worlddir.RoleClimateWorld, worlddir.RoleErosionWorld, worlddir.RoleBase)
+	if err != nil {
+		return fengine.Artifact{}, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	worldData, err := os.ReadFile(worldPath)
+	if err != nil {
+		return fengine.Artifact{}, nil, err
+	}
+	m, err := worlddir.Load(path)
+	if err != nil {
+		return fengine.Artifact{}, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	layers := []fengine.Layer{}
+	stackRole := "none"
+	if _, ok := m.Find(worlddir.RoleFeatureStack); ok {
+		stackPath, err := m.Path(path, worlddir.RoleFeatureStack)
+		if err != nil {
+			return fengine.Artifact{}, nil, err
+		}
+		stackData, err := os.ReadFile(stackPath)
+		if err != nil {
+			return fengine.Artifact{}, nil, err
+		}
+		if err := json.Unmarshal(stackData, &layers); err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: %w", stackPath, err)
+		}
+		if layers == nil {
+			layers = []fengine.Layer{}
+		}
+		stackRole = worlddir.RoleFeatureStack
+	}
+	var domain *loadedDomain
+	domainRole := "none"
+	if _, ok := m.Find(worlddir.RoleErosionDomain); ok {
+		domainPath, err := m.Path(path, worlddir.RoleErosionDomain)
+		if err != nil {
+			return fengine.Artifact{}, nil, err
+		}
+		da, err := erosion.ReadDomainArtifact(filepath.Dir(domainPath))
+		if err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: %w", domainPath, err)
+		}
+		domain, err = newLoadedDomain(da)
+		if err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: %w", domainPath, err)
+		}
+		domainRole = worlddir.RoleErosionDomain
+	}
+	climateRole := "none"
+	if _, ok := m.Find(worlddir.RoleClimateGrid); ok {
+		gridPath, err := m.Path(path, worlddir.RoleClimateGrid)
+		if err != nil {
+			return fengine.Artifact{}, nil, err
+		}
+		grid, err := climate.Read(filepath.Dir(gridPath))
+		if err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: %w", gridPath, err)
+		}
+		world, err := yaee.Read(bytes.NewReader(worldData))
+		if err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: read world: %w", worldPath, err)
+		}
+		if _, err := grid.ApplyToWorld(world, "", true); err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: apply climate grid: %w", gridPath, err)
+		}
+		var buf bytes.Buffer
+		if err := yaee.Write(&buf, world); err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: encode climate world: %w", gridPath, err)
+		}
+		worldData = buf.Bytes()
+		climateRole = worlddir.RoleClimateGrid
+	}
+	log.Printf("world directory %s: world role %s, stack role %s, %d layers, domain role %s, climate role %s, %d world bytes",
+		path, worldFile.Role, stackRole, len(layers), domainRole, climateRole, len(worldData))
+	return fengine.Artifact{World: worldData, Stack: layers}, domain, nil
 }
 
 // server holds one loaded world and the read-only state every tile request
@@ -122,6 +274,11 @@ type server struct {
 	radius   float64 // sphere radius at sea level, in km
 	// heightAttr is the per-sample float64 attribute drawn as height.
 	heightAttr string
+	// domainSampler and domainFields hold optional native erosion-domain data.
+	// When heightAttr is in domainFields, heights are sampled on the domain
+	// instead of interpolated from the world samples.
+	domainSampler *erosion.DomainSampler
+	domainFields  map[string][]float64
 	// attributes lists the per-sample float64 attributes a client may draw
 	// in the mask channel.
 	attributes []attributeInfo
@@ -133,9 +290,17 @@ type server struct {
 }
 
 // newServer reads the world out of a packed artifact and builds the shared
-// world context and feature composer. The artifact must hold a valid yaee
-// datafile with a usable height attribute and a stack of registered layers.
+// world context and feature composer. It is newServerWithDomain without a
+// native erosion domain.
 func newServer(artifact fengine.Artifact, heightAttr string, maxLevel, defaultN int) (*server, error) {
+	return newServerWithDomain(artifact, heightAttr, maxLevel, defaultN, nil)
+}
+
+// newServerWithDomain reads the world out of a packed artifact and builds the
+// shared world context and feature composer. The artifact must hold a valid
+// yaee datafile with a usable height attribute (either in the world or in the
+// optional domain's field map) and a stack of registered layers.
+func newServerWithDomain(artifact fengine.Artifact, heightAttr string, maxLevel, defaultN int, domain *loadedDomain) (*server, error) {
 	world, err := yaee.Read(bytes.NewReader(artifact.World))
 	if err != nil {
 		return nil, fmt.Errorf("read world: %w", err)
@@ -146,7 +311,15 @@ func newServer(artifact fengine.Artifact, heightAttr string, maxLevel, defaultN 
 		return nil, fmt.Errorf("build world context: %w", err)
 	}
 	log.Printf("context: point location index ready")
-	if a := world.Attribute(heightAttr); a == nil || a.Type != yaee.Float64 || a.Components != 1 || len(a.Float64s) != world.NumSamples() {
+	heightInWorld := false
+	if a := world.Attribute(heightAttr); a != nil && a.Type == yaee.Float64 && a.Components == 1 && len(a.Float64s) == world.NumSamples() {
+		heightInWorld = true
+	}
+	heightInDomain := false
+	if domain != nil {
+		_, heightInDomain = domain.fields[heightAttr]
+	}
+	if !heightInWorld && !heightInDomain {
 		return nil, fmt.Errorf("world has no single-component float64 %q attribute", heightAttr)
 	}
 	composer, err := fengine.Build(env, artifact.Stack)
@@ -163,6 +336,21 @@ func newServer(artifact fengine.Artifact, heightAttr string, maxLevel, defaultN 
 		surface:    newSurfaceState(world),
 		maxLevel:   maxLevel,
 		defaultN:   defaultN,
+	}
+	if domain != nil {
+		s.domainSampler = domain.sampler
+		s.domainFields = domain.fields
+		s.surface.domainSampler = domain.sampler
+		s.surface.domainLakeDepth = domain.fields["lake_depth"]
+		s.surface.domainDrainageArea = domain.fields["drainage_area"]
+		if s.surface.available {
+			if len(s.surface.domainLakeDepth) > 0 && !containsString(s.surface.inputs, attrLakeDepth) {
+				s.surface.inputs = append(s.surface.inputs, attrLakeDepth)
+			}
+			if len(s.surface.domainDrainageArea) > 0 && !containsString(s.surface.inputs, attrDrainageArea) {
+				s.surface.inputs = append(s.surface.inputs, attrDrainageArea)
+			}
+		}
 	}
 	s.snapshot.Store(&stackSnapshot{layers: artifact.Stack, composer: composer})
 	s.raster = newFactRaster(env, world.Config.Radius)
@@ -184,6 +372,28 @@ func newServer(artifact fengine.Artifact, heightAttr string, maxLevel, defaultN 
 	}
 	log.Printf("%d layers: facts are extracted per layer on first use", len(s.enabled))
 	return s, nil
+}
+
+// baseHeight returns the height at p before the feature modifier: from the
+// native erosion domain when the height attribute is a domain field, otherwise
+// the smoothed world attribute.
+func (s *server) baseHeight(p [3]float64) (float64, bool) {
+	if s.domainSampler != nil {
+		if values, ok := s.domainFields[s.heightAttr]; ok {
+			return s.domainSampler.Value(values, p)
+		}
+	}
+	return layers.SmoothScalar(s.env, p, s.heightAttr)
+}
+
+// containsString reports whether items contains want.
+func containsString(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }
 
 // routes returns the HTTP handler: the tile and metadata endpoints, and the

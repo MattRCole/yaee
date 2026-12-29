@@ -9,8 +9,8 @@ import (
 	"strconv"
 
 	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/erosion"
 	"github.com/mattrcole/yaee/feature-engine"
-	"github.com/mattrcole/yaee/feature-engine/layers"
 )
 
 // The surface response layout, little endian: the same 36-byte header as a
@@ -338,6 +338,13 @@ type surfaceState struct {
 	lakeDepth    []float64
 	drainageArea []float64
 
+	// Optional native erosion-domain hydrology. When domainSampler and a
+	// field are present, they are sampled directly on the domain instead of
+	// from the world samples.
+	domainSampler      *erosion.DomainSampler
+	domainLakeDepth    []float64
+	domainDrainageArea []float64
+
 	params SurfaceParams
 }
 
@@ -531,14 +538,24 @@ func (st surfaceState) colorAt(env *fengine.Env, p [3]float64, h float64) [3]uin
 	}
 
 	lakeDepth, hasLake := 0.0, false
-	if st.lakeDepth != nil {
+	if st.domainSampler != nil && st.domainLakeDepth != nil {
+		v, ok := st.domainSampler.Value(st.domainLakeDepth, p)
+		if ok {
+			lakeDepth, hasLake = v, true
+		}
+	} else if st.lakeDepth != nil {
 		v, ok := sampler.sample(st.lakeDepth, 1, 0)
 		if ok {
 			lakeDepth, hasLake = v, true
 		}
 	}
 	drainage, hasDrainage := 0.0, false
-	if st.drainageArea != nil {
+	if st.domainSampler != nil && st.domainDrainageArea != nil {
+		v, ok := st.domainSampler.Value(st.domainDrainageArea, p)
+		if ok {
+			drainage, hasDrainage = v, true
+		}
+	} else if st.drainageArea != nil {
 		v, ok := sampler.sample(st.drainageArea, 1, 0)
 		if ok {
 			drainage, hasDrainage = v, true
@@ -623,7 +640,7 @@ func (s *server) surfaceTile(z int, x, y uint64, n int) ([]byte, error) {
 			lon := box.lon0 + float64(col)*lonStep
 			p := direction(lat, lon)
 			query := fengine.Query{Point: fengine.Point{P: p, Depth: 0}, SpacingKm: spacing}
-			base, ok := layers.SmoothScalar(s.env, p, s.heightAttr)
+			base, ok := s.baseHeight(p)
 			if !ok {
 				return nil, fmt.Errorf("world has no %s attribute", s.heightAttr)
 			}

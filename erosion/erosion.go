@@ -60,6 +60,19 @@ type Params struct {
 	TransportLength float64
 }
 
+// Inputs are the per-sample fields RunOnMesh uses in place of the attributes
+// Run reads from a yaee world. Each nil slice selects the default stated.
+type Inputs struct {
+	// RockFactor is the per-sample multiplier on K. nil means 1.
+	RockFactor []float64
+	// Runoff is the per-sample multiplier on drainage area. nil means 1.
+	Runoff []float64
+	// Uplift is the per-sample uplift rate in km/My. nil uses Params.Uplift.
+	Uplift []float64
+	// Soil is the per-sample initial soil depth in km. nil means 0.
+	Soil []float64
+}
+
 // Result is the outcome of Run.
 type Result struct {
 	// Elevation is the eroded surface, one value per sample, in km.
@@ -106,34 +119,10 @@ type Result struct {
 //
 // It returns ctx.Err() if ctx is cancelled between steps.
 func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
-	switch {
-	case p.K < 0:
-		return nil, fmt.Errorf("erosion: K is negative: %v", p.K)
-	case p.M < 0:
-		return nil, fmt.Errorf("erosion: M is negative: %v", p.M)
-	case p.Uplift < 0:
-		return nil, fmt.Errorf("erosion: Uplift is negative: %v", p.Uplift)
-	case p.Dt < 0:
-		return nil, fmt.Errorf("erosion: Dt is negative: %v", p.Dt)
-	case p.Steps < 0:
-		return nil, fmt.Errorf("erosion: Steps is negative: %d", p.Steps)
-	case p.Diffusion < 0:
-		return nil, fmt.Errorf("erosion: Diffusion is negative: %v", p.Diffusion)
-	case p.SoilDiffusion < 0:
-		return nil, fmt.Errorf("erosion: SoilDiffusion is negative: %v", p.SoilDiffusion)
-	case p.SoilDecayDepth < 0:
-		return nil, fmt.Errorf("erosion: SoilDecayDepth is negative: %v", p.SoilDecayDepth)
-	case p.SoilProduction < 0:
-		return nil, fmt.Errorf("erosion: SoilProduction is negative: %v", p.SoilProduction)
-	case p.TransportLength < 0:
-		return nil, fmt.Errorf("erosion: TransportLength is negative: %v", p.TransportLength)
-	case p.UpliftScale < 0 || math.IsNaN(p.UpliftScale) || math.IsInf(p.UpliftScale, 0):
-		return nil, fmt.Errorf("erosion: UpliftScale must be finite and at least 0: %v", p.UpliftScale)
+	if err := validateParams(p); err != nil {
+		return nil, err
 	}
 	soilOn := p.SoilDiffusion > 0 || p.SoilProduction > 0
-	if soilOn && p.SoilDecayDepth <= 0 {
-		return nil, fmt.Errorf("erosion: SoilDecayDepth must be positive when soil processes are on")
-	}
 	heightName := p.HeightAttribute
 	if heightName == "" {
 		heightName = yaee.AttrElevation
@@ -158,32 +147,87 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	z := append([]float64(nil), attr.Float64s...)
-	sea := make([]bool, len(z))
-	for i, v := range z {
-		sea[i] = v <= 0
-	}
 	var soil []float64
 	if soilOn {
-		soil = make([]float64, len(z))
-		if a := w.Attribute(AttrSoilDepth); a != nil && a.Type == yaee.Float64 && a.Components == 1 && len(a.Float64s) == len(z) {
+		soil = make([]float64, len(attr.Float64s))
+		if a := w.Attribute(AttrSoilDepth); a != nil && a.Type == yaee.Float64 && a.Components == 1 && len(a.Float64s) == len(soil) {
 			copy(soil, a.Float64s)
 		}
 	}
-	power := make([]float64, len(z))
-	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, UpliftField: uplift, Factor: factor, Runoff: runoff, Power: power}
+	return RunOnMesh(ctx, mesh, attr.Float64s, nil, Inputs{
+		RockFactor: factor,
+		Runoff:     runoff,
+		Uplift:     uplift,
+		Soil:       soil,
+	}, p)
+}
+
+// RunOnMesh erodes the land of z over mesh. It does not change z, outlets or
+// the slices in in.
+//
+// A sample is an outlet when it is listed in outlets or when its elevation is
+// at or below sea level (0): outlets[i] || z[i] <= 0. With nil outlets this
+// is exactly z[i] <= 0, as in Run. It returns ctx.Err() if ctx is cancelled
+// between steps.
+func RunOnMesh(ctx context.Context, mesh *Mesh, z []float64, outlets []bool, in Inputs, p Params) (*Result, error) {
+	if err := validateParams(p); err != nil {
+		return nil, err
+	}
+	if mesh == nil {
+		return nil, fmt.Errorf("erosion: mesh is nil")
+	}
+	n := mesh.Samples()
+	if n == 0 {
+		return nil, fmt.Errorf("erosion: mesh has no samples")
+	}
+	if len(z) != n {
+		return nil, fmt.Errorf("erosion: z has %d values, want %d", len(z), n)
+	}
+	if outlets != nil && len(outlets) != n {
+		return nil, fmt.Errorf("erosion: outlets has %d values, want %d", len(outlets), n)
+	}
+	if err := validateInput("RockFactor", in.RockFactor, n); err != nil {
+		return nil, err
+	}
+	if err := validateInput("Runoff", in.Runoff, n); err != nil {
+		return nil, err
+	}
+	if err := validateInput("Uplift", in.Uplift, n); err != nil {
+		return nil, err
+	}
+	if err := validateInput("Soil", in.Soil, n); err != nil {
+		return nil, err
+	}
+
+	soilOn := p.SoilDiffusion > 0 || p.SoilProduction > 0
+	z = append([]float64(nil), z...)
+	sea := make([]bool, n)
+	setSea := func() {
+		for i, v := range z {
+			sea[i] = v <= 0 || (outlets != nil && outlets[i])
+		}
+	}
+	setSea()
+	var soil []float64
+	if soilOn {
+		soil = make([]float64, n)
+		if in.Soil != nil {
+			copy(soil, in.Soil)
+		}
+	}
+	power := make([]float64, n)
+	law := StreamPower{K: p.K, M: p.M, Uplift: p.Uplift, UpliftField: in.Uplift, Factor: in.RockFactor, Runoff: in.Runoff, Power: power}
 	creep := Hillslope{D: p.Diffusion}
 	soilLaw := SoilHillslope{Diffusivity: p.SoilDiffusion, DecayDepth: p.SoilDecayDepth, Production: p.SoilProduction}
 	var sediment, before []float64
 	exported := 0.0
 	if p.TransportLength > 0 {
-		sediment = make([]float64, len(z))
+		sediment = make([]float64, n)
 	}
-	before = make([]float64, len(z))
-	fluvial := make([]float64, len(z))
-	hillslopeChange := make([]float64, len(z))
-	soilChange := make([]float64, len(z))
+	before = make([]float64, n)
+	fluvial := make([]float64, n)
+	hillslopeChange := make([]float64, n)
+	soilChange := make([]float64, n)
 	var routing *Routing
 	for step := 0; step < p.Steps; step++ {
 		if err := ctx.Err(); err != nil {
@@ -210,13 +254,11 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 				soilChange[i] += z[i] - before[i]
 			}
 		}
-		for i, v := range z {
-			sea[i] = v <= 0
-		}
+		setSea()
 	}
 	routing = Route(mesh, z, sea)
 	filled := append([]float64(nil), routing.Filled...)
-	lakeDepth := make([]float64, len(z))
+	lakeDepth := make([]float64, n)
 	for i := range z {
 		if d := filled[i] - z[i]; d > 0 {
 			lakeDepth[i] = d
@@ -236,6 +278,55 @@ func Run(ctx context.Context, w *yaee.World, p Params) (*Result, error) {
 		LakeDepth:       lakeDepth,
 		Exported:        exported,
 	}, nil
+}
+
+// validateParams checks the configuration limits shared by Run and RunOnMesh.
+func validateParams(p Params) error {
+	switch {
+	case p.K < 0:
+		return fmt.Errorf("erosion: K is negative: %v", p.K)
+	case p.M < 0:
+		return fmt.Errorf("erosion: M is negative: %v", p.M)
+	case p.Uplift < 0:
+		return fmt.Errorf("erosion: Uplift is negative: %v", p.Uplift)
+	case p.Dt < 0:
+		return fmt.Errorf("erosion: Dt is negative: %v", p.Dt)
+	case p.Steps < 0:
+		return fmt.Errorf("erosion: Steps is negative: %d", p.Steps)
+	case p.Diffusion < 0:
+		return fmt.Errorf("erosion: Diffusion is negative: %v", p.Diffusion)
+	case p.SoilDiffusion < 0:
+		return fmt.Errorf("erosion: SoilDiffusion is negative: %v", p.SoilDiffusion)
+	case p.SoilDecayDepth < 0:
+		return fmt.Errorf("erosion: SoilDecayDepth is negative: %v", p.SoilDecayDepth)
+	case p.SoilProduction < 0:
+		return fmt.Errorf("erosion: SoilProduction is negative: %v", p.SoilProduction)
+	case p.TransportLength < 0:
+		return fmt.Errorf("erosion: TransportLength is negative: %v", p.TransportLength)
+	case p.UpliftScale < 0 || math.IsNaN(p.UpliftScale) || math.IsInf(p.UpliftScale, 0):
+		return fmt.Errorf("erosion: UpliftScale must be finite and at least 0: %v", p.UpliftScale)
+	}
+	if (p.SoilDiffusion > 0 || p.SoilProduction > 0) && p.SoilDecayDepth <= 0 {
+		return fmt.Errorf("erosion: SoilDecayDepth must be positive when soil processes are on")
+	}
+	return nil
+}
+
+// validateInput checks an optional per-sample input field: nil is accepted,
+// otherwise it must have n finite, non-negative values.
+func validateInput(name string, values []float64, n int) error {
+	if values == nil {
+		return nil
+	}
+	if len(values) != n {
+		return fmt.Errorf("erosion: %s has %d values, want %d", name, len(values), n)
+	}
+	for i, v := range values {
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("erosion: %s[%d] must be finite and non-negative: %v", name, i, v)
+		}
+	}
+	return nil
 }
 
 // rockFactor turns the per-rock-type factors into one multiplier per sample.

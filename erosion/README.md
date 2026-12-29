@@ -18,6 +18,36 @@ cd erosion
 go run ./cmd/erode -in ../tmp/world.yaee -out ../tmp/eroded.yaee -steps 100
 ```
 
+`-domain-spacing` sets the spacing in km of a continental erosion domain mesh
+built from the world, independent of yaee's 25 km sample mesh. When it is above
+0, erosion builds that domain with `BuildContinentDomain`, runs there, and
+resamples the continuous results back onto the world's samples for the output
+datafile. The default, 0, uses the world's sample mesh directly:
+
+```sh
+cd erosion
+go run ./cmd/erode -in ../tmp/world.yaee -out ../tmp/eroded-domain.yaee -domain-spacing 12.5
+```
+
+With `-world DIR`, `erode` reads the world directory's `base` role when `-in` is
+empty, writes the eroded sample world as the `erosion-world` role
+(`erosion/world.yaee`), and, when `-domain-spacing > 0`, also writes the native
+off-grid result as the `erosion-domain` role (`erosion/domain/domain.json` plus
+flat little-endian arrays under `erosion/domain/`). The world directory format
+and the domain artifact layout are specified in
+[`docs/world-directory.md`](../docs/world-directory.md).
+
+```sh
+cd erosion
+go run ./cmd/erode -world ../tmp/worlds/seed-1 -domain-spacing 12.5 -steps 100
+```
+
+In world-directory mode with `-domain-spacing` and no `-height-attribute`, the
+domain evaluates the manifest's `feature-stack` role at each domain point; when
+the manifest has a `climate-grid` role and no `-runoff-attribute` (or `-climate`)
+is given, the domain samples annual runoff from that native grid. Both roles are
+recorded in the `erosion-domain` and `erosion-world` entries' `inputs`.
+
 `erode` reads the world, runs the stream-power step, and writes a new datafile
 that adds:
 
@@ -39,7 +69,10 @@ that adds:
 | `soil_change_km` | float64 | km | Cumulative surface change by soil transport; written when a soil process runs |
 | `erosion_power` | float64 | km^(2m)·My | Accumulated `A^m·S·dt`; divide an erosion amount by it for an effective erodibility |
 
-`go run ./cmd/erode -h` lists every flag and its default. `-diffusion` adds
+`go run ./cmd/erode -h` lists every flag and its default. `-domain-spacing`
+selects a continental erosion domain mesh at that spacing in km instead of the
+world's sample mesh, resampling the results back onto the world;
+`-diffusion` adds
 linear hillslope diffusion (km²/My); `-soil-diffusion`, `-soil-decay-depth`, and
 `-soil-production` add depth-dependent soil transport and production;
 `-rock-igneous`, `-rock-metamorphic`, and `-rock-sedimentary` scale the

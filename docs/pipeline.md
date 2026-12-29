@@ -11,6 +11,8 @@ Scope is `yaee`, `feature-engine`, `erosion`, `weather`, `simulation`, and
 `planet-viewer` in this repository.
 The built GCM adapter is `weather/` driving PlaSiC; ExoPlaSim is an optional external climate provider.
 The project vision is in [docs/vision.md](vision.md).
+The world directory format that packages a world's stage outputs is in
+[docs/world-directory.md](world-directory.md).
 
 ## Stages
 
@@ -18,14 +20,14 @@ In this repository:
 
 | Stage | Tool | Input | Output | Resolution it works at |
 |-------|------|-------|--------|------------------------|
-| Tectonic base world | `yaee generate` (`cmd/yaee`) | a `Config`: seed, radius, sample spacing, duration, time step, model parameters | a yaee datafile, such as `tmp/world-25km-v4.yaee` | one sample per 25 km by default (942,059 samples at Earth radius); the finest base spacing is about 1.28 km, set by `MaxSamples` |
-| Pre-erosion features | `fengine pack` (`feature-engine/cmd/fengine`) | a yaee datafile and a layer stack (the default stack, or a `-stack` JSON) | a feature artifact, such as `tmp/artifact.yaee` | queried at any spacing; a query at spacing Δ includes only features whose shortest wavelength is above 2Δ |
-| Baked features | `fengine bake` (`feature-engine/cmd/fengine`) | a yaee datafile and a layer stack | the same world with the composed surface as `baked_elevation` | one value per sample, at the base world's sample spacing |
-| Climate means (GCM) | `weather surface`, `weather run`, `weather attach` (`weather/cmd/weather`) | an eroded or pre-erosion yaee datafile | PlaSiC monthly/annual fields plus compatibility `temperature_c`, `precipitation`, `precipitation_mm_per_year`, and `runoff` attributes | the base world's sample spacing; PlaSiC grid T21/T42/T85/T170 |
-| Climate means (fallback) | `erode -climate` (`erosion/cmd/erode`) | a yaee datafile | `temperature_c`, `precipitation`, `rain_shadow`, and `runoff` attributes | the base world's sample spacing |
-| Erosion and hydrology | `erode` (`erosion/cmd/erode`) | a yaee datafile, optionally a baked height attribute and climate fields | the same world with `eroded_elevation`, `drainage_area`, `receiver`, per-process fields, and optional `soil_depth`, `sediment_depth`, `erosion_power` | the base world's sample spacing |
-| Simulation and history | `simulation run` (`simulation/cmd/simulation`) | a yaee datafile, optionally with erosion, weather, and feature attributes | a simulation artifact (`SIMU` JSON), such as `tmp/sim.json` | coarse substrate cells of `CellDegrees` (default 5°); coarse settlements everywhere, households materialized on demand |
-| Display and query | `server` (`planet-viewer/server`) | a feature artifact or a plain yaee datafile | `PTIL` tiles, `/meta`, `/facts`, `/stack`, and the web front end | tile ground spacing from level and `n`: about 313 km at level 0 with `n=64`, down to about 0.15 km at level 9 with `n=256` |
+| Tectonic base world | `yaee generate` (`cmd/yaee`) | a `Config`: seed, radius, sample spacing, duration, time step, model parameters | the `base` role of a world directory (`base/world.yaee`), or a single yaee datafile | one sample per 25 km by default (942,059 samples at Earth radius); the finest base spacing is about 1.28 km, set by `MaxSamples` |
+| Pre-erosion features | `fengine pack` (`feature-engine/cmd/fengine`) | a yaee datafile or world directory and a layer stack (the default stack, or a `-stack` JSON) | the `feature-stack` role (`features/stack.json`) in a world directory, or a `FENG` artifact file | queried at any spacing; a query at spacing Δ includes only features whose shortest wavelength is above 2Δ |
+| Baked features | `fengine bake` (`feature-engine/cmd/fengine`) | a yaee datafile or world directory and a layer stack | the `baked-world` role (`features/baked.yaee`) in a world directory, or a yaee datafile with `baked_elevation` | one value per sample, at the base world's sample spacing |
+| Climate means (GCM) | `weather surface`, `weather run`, `weather attach` (`weather/cmd/weather`) | an eroded or pre-erosion yaee datafile or world directory | `climate-surface` and `climate-monthly` directories, the portable `climate-grid` role (`climate/grid/climate.json`), and the `climate-world` role with compatibility `temperature_c`, `precipitation`, `precipitation_mm_per_year`, and `runoff` attributes | PlaSiC grid T21/T42/T85/T170 for native climate; attached attributes at the base world's sample spacing |
+| Climate means (fallback) | `erode -climate` (`erosion/cmd/erode`) | a yaee datafile or world directory | `temperature_c`, `precipitation`, `rain_shadow`, and `runoff` attributes | the base world's sample spacing |
+| Erosion and hydrology | `erode` (`erosion/cmd/erode`) | a yaee datafile or world directory, optionally a baked height attribute and climate fields; `-domain-spacing` builds a continental domain at any spacing, evaluating `feature-stack` and `climate-grid` roles at its points when present | the `erosion-world` role with `eroded_elevation`, `drainage_area`, `receiver`, per-process fields and optional `soil_depth`, `sediment_depth`, `erosion_power`; when `-domain-spacing > 0`, the native `erosion-domain` artifact under `erosion/domain/` | the world's sample spacing, or the chosen `-domain-spacing` independent of the tectonic `TRIS` spacing |
+| Simulation and history | `simulation run` (`simulation/cmd/simulation`) | a yaee datafile or world directory; a world directory supplies the native `erosion-domain` over `base` when present, and applies `climate-grid` over the attached climate | the `simulation` role (`simulation/sim.json`, `SIMU` JSON) | coarse substrate cells of `CellDegrees` (default 5°); coarse settlements everywhere, households materialized on demand |
+| Display and query | `server` (`planet-viewer/server`) | a world directory (evaluating native `erosion-domain` and `climate-grid` roles when present), a feature artifact, or a plain yaee datafile | `PTIL` tiles, `/meta`, `/facts`, `/stack`, and the web front end | tile ground spacing from level and `n`: about 313 km at level 0 with `n=64`, down to about 0.15 km at level 9 with `n=256`; heights come from the native domain at its own spacing when one is present |
 
 The commands run from different directories because they are different Go
 modules: the root module, `erosion`, `weather`, `feature-engine`, `simulation`,
@@ -38,13 +40,25 @@ a replacement for it.
 `erode -climate` model is the fallback; `erode` reads runoff from either.
 An external GCM can replace them behind the same attributes.
 
-Erosion output is still a yaee datafile, so it composes with the feature stack.
-Two orders are supported:
+Erosion output is a yaee datafile (`erosion/world.yaee` in a world directory, or
+`-out` in single-file mode), so it composes with the feature stack. Two orders
+are supported:
 - erosion after features: `yaee generate` → `fengine bake` → `erode` → `server`;
 - features after erosion (live composition): `yaee generate` → `erode` → `fengine pack` → `server`.
 
-The viewer's `-height` chooses the base attribute (such as `eroded_elevation`),
-and the feature stack adds its modifiers on top.
+With `-domain-spacing`, `erode` also triangulates the continents at that
+spacing and writes the native off-grid erosion result to the `erosion-domain`
+artifact (`erosion/domain/domain.json` plus flat little-endian arrays), so
+erosion detail is not capped by the base world's `TRIS` spacing. The file layout
+is specified in [docs/world-directory.md](world-directory.md) section 7.
+
+When a world directory has a `climate-grid` role, `simulation` and
+`planet-viewer` read the native PlaSiC grid directly instead of requiring a
+`climate-world` file: simulation applies its annual temperature and
+precipitation in memory, and the viewer applies its monthly fields so the
+Surface view works. The viewer's `-height` chooses the base attribute (such as
+`eroded_elevation`), and the feature stack adds its modifiers on top; for a
+world directory with an `erosion-domain` role it defaults to `eroded_elevation`.
 
 ## Climate and weather
 
@@ -65,13 +79,17 @@ mask.
 Its output belongs behind the same per-sample attributes, so erosion and the
 simulation do not care which produced them.
 
-The seam today is **the yaee datafile**, whose format `docs/datafile.md`
-specifies.
+The single-file seam is **the yaee datafile**, whose format `docs/datafile.md`
+specifies. A world directory packages that datafile as the `base` role together
+with stage outputs in their native formats; see
+[docs/world-directory.md](world-directory.md).
 
 ## What feature-engine provides
 
-- **The artifact** (`FENG` format version 1): the yaee datafile unchanged,
-  optionally gzipped, plus the layer stack as JSON. The layout is in
+- **The artifact**: in a world directory, the `feature-stack` role
+  (`features/stack.json`) alongside the `base` world; in single-file mode, a
+  `FENG` format version 1 file: the yaee datafile unchanged, optionally
+  gzipped, plus the layer stack as JSON. The layout is in
   `feature-engine/artifact.go`'s comment.
 - **Query answers at any spacing**: a height modifier and a mask influence for
   any direction on the sphere (`fengine eval`, `fengine mesh`), and tiles of
@@ -96,6 +114,7 @@ not commitments. Keep using the current ones.
 
 | Path | What it is |
 |------|------------|
+| `tmp/worlds/seed-1/` | A world directory: `manifest.json`, `base/world.yaee`, and stage outputs such as `features/stack.json`, `erosion/domain/`, `erosion/world.yaee`, `climate/`, and `simulation/sim.json` |
 | `tmp/world-25km-v4.yaee` | The current base world, 25 km spacing |
 | `tmp/world-10km-v3.yaee` | A finer base world, 10 km spacing, for comparison |
 | `tmp/artifact.yaee` | The packed artifact the viewer loads |
@@ -132,7 +151,49 @@ cd ../planet-viewer/server
 go run . -in ../../tmp/artifact.yaee -height eroded_elevation -addr :8080
 ```
 
-Each of these replaces its output file.
+The same pipeline with a world directory instead of separate `.yaee` files:
+
+```sh
+# 1. Generate into a world directory.
+go run ./cmd/yaee generate -seed 1 -world tmp/worlds/seed-1
+
+# 2. Pack the feature stack into the same directory.
+cd feature-engine
+go run ./cmd/fengine pack -world ../tmp/worlds/seed-1
+
+# 3. Erode on a continental domain independent of the 25 km tectonic mesh.
+cd ../erosion
+go run ./cmd/erode -world ../tmp/worlds/seed-1 -domain-spacing 12.5 -steps 100
+
+# 4. Run the simulation and write its artifact into the world directory.
+cd ../simulation
+go run ./cmd/simulation run -world ../tmp/worlds/seed-1 -years 100
+
+# 5. Serve the world directory.
+cd ../planet-viewer/server
+go run . -in ../../tmp/worlds/seed-1 -addr :8080
+```
+
+To include a GCM climate in a world directory, add
+`weather attach -world ../tmp/worlds/seed-1 -monthly ../tmp/plasic-climate/monthly`
+between erosion and simulation; it writes the native `climate-grid` role. Add
+`-write-world` to also write the sample-grid `climate-world` role for
+compatibility. Run
+`go run ./cmd/yaee world -dir tmp/worlds/seed-1 -verify` to print the manifest
+and verify every checksum.
+
+The whole directory pipeline is also wrapped by
+[`scripts/build-world.sh`](../scripts/build-world.sh):
+
+```sh
+scripts/build-world.sh tmp/worlds/seed-1 --seed 1 --spacing 25 --duration 250 \
+  --domain-spacing 12.5 --erosion-steps 100 --simulation-years 100
+```
+
+Add `--monthly-dir ../tmp/plasic-climate/monthly` to attach a GCM after erosion.
+
+Each of these replaces its output file (or updates the named role in the
+world directory).
 Run `go run ./cmd/yaee help`, `go run ./cmd/fengine` with no command, or
 `go run . -h` for every flag.
 
@@ -143,7 +204,12 @@ The review page is optional: generate it only when asked, since
 
 - A yaee datafile embeds the `Config` that produced it and the yaee library
   version (`META`; `docs/datafile.md`).
-- An artifact embeds the yaee datafile unchanged and the stack JSON.
+- A world directory's `manifest.json` records each output's role, stage,
+  format, relative path, size, SHA-256, inputs, and command/version where the
+  module has one; its format is in
+  [docs/world-directory.md](world-directory.md).
+- A single-file `FENG` artifact embeds the yaee datafile unchanged and the
+  stack JSON.
   It does **not** record the feature-engine version; until it does, keep the
   feature-engine commit with any artifact you keep.
 - Keep the stack JSON beside the artifact: the artifact contains it, but a

@@ -11,11 +11,13 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/mattrcole/yaee"
 	"github.com/mattrcole/yaee/internal/stats"
+	"github.com/mattrcole/yaee/internal/worlddir"
 )
 
 // yaeeRun runs the command and returns its exit status and output.
@@ -362,7 +364,7 @@ func TestFailures(t *testing.T) {
 		{"malformed flag value", []string{"generate", "-radius", "big", "-out", world}, 2, []string{`invalid value "big" for flag -radius`}},
 		{"negative seed", []string{"generate", "-seed", "-1", "-out", world}, 2, []string{"for flag -seed"}},
 		{"unexpected argument", []string{"generate", "-out", world, "extra"}, 2, []string{`unexpected argument "extra"`}},
-		{"generate without outputs", []string{"generate"}, 2, []string{"at least one of -out and -write-config is required"}},
+		{"generate without outputs", []string{"generate"}, 2, []string{"at least one of -out, -world, and -write-config is required"}},
 		{"render without -in", []string{"render", "-out", filepath.Join(dir, "x.png")}, 2, []string{"-in and -out are both required"}},
 		{"render without -out", []string{"render", "-in", world}, 2, []string{"-in and -out are both required"}},
 		{"stats without -in", []string{"stats"}, 2, []string{"-in is required"}},
@@ -479,6 +481,259 @@ func TestHelp(t *testing.T) {
 	data, _ := json.MarshalIndent(yaee.DefaultConfig(), "  ", "  ")
 	if !strings.Contains(help, "\n  "+string(data)+"\n") {
 		t.Errorf("the help of generate does not show the default Config %s", data)
+	}
+}
+
+// generate -world writes base/world.yaee and registers it in manifest.json,
+// and render, stats, and diff read the base role from the world directory.
+func TestWorldDirectory(t *testing.T) {
+	dir := t.TempDir()
+	worldDir := filepath.Join(dir, "world")
+	mustRun(t, "generate", "-seed", "7", "-spacing", "400", "-world", worldDir)
+
+	manifestPath := filepath.Join(worldDir, worlddir.ManifestName)
+	basePath := filepath.Join(worldDir, "base", "world.yaee")
+	if _, err := os.Stat(manifestPath); err != nil {
+		t.Fatalf("generate -world did not write %s: %v", manifestPath, err)
+	}
+	if _, err := os.Stat(basePath); err != nil {
+		t.Fatalf("generate -world did not write %s: %v", basePath, err)
+	}
+
+	m, err := worlddir.Load(worldDir)
+	if err != nil {
+		t.Fatalf("worlddir.Load: %v", err)
+	}
+	if m.Magic != worlddir.Magic || m.FormatVersion != worlddir.FormatVersion {
+		t.Fatalf("manifest is magic %q version %d, want %q version %d", m.Magic, m.FormatVersion, worlddir.Magic, worlddir.FormatVersion)
+	}
+	entry, ok := m.Find(worlddir.RoleBase)
+	if !ok {
+		t.Fatalf("manifest has no %q role: %+v", worlddir.RoleBase, m.Files)
+	}
+	if entry.Kind != worlddir.KindFile || entry.Stage != "yaee" || entry.Format != worlddir.FormatYAEEDATA ||
+		entry.Path != "base/world.yaee" || entry.Command != "yaee generate" || entry.Version != yaee.Version().String() {
+		t.Errorf("base entry is %+v", entry)
+	}
+	hash, size, err := worlddir.HashFile(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.SHA256 != hash || entry.Bytes != size {
+		t.Errorf("base entry records sha256 %s, %d bytes; file is %s, %d bytes", entry.SHA256, entry.Bytes, hash, size)
+	}
+	w, err := yaee.Read(bytes.NewReader(readFile(t, basePath)))
+	if err != nil {
+		t.Fatalf("the base datafile does not read back: %v", err)
+	}
+	want := yaee.DefaultConfig()
+	want.Seed, want.SampleSpacing = 7, 400
+	if w.Config != want {
+		t.Fatalf("the base datafile records Config %+v, want %+v", w.Config, want)
+	}
+
+	// render reads the base role of the world directory.
+	image := filepath.Join(dir, "world.png")
+	mustRun(t, "render", "-in", worldDir, "-out", image, "-width", "200")
+	cfg, err := png.DecodeConfig(bytes.NewReader(readFile(t, image)))
+	if err != nil || cfg.Width != 200 || cfg.Height != 100 {
+		t.Fatalf("the image is %dx%d (%v), want 200x100", cfg.Width, cfg.Height, err)
+	}
+
+	// stats prints the same JSON for the world directory as for its base file.
+	status, stdout, stderr := yaeeRun(t, "stats", "-in", worldDir)
+	if status != 0 || stderr != "" {
+		t.Fatalf("stats -in worlddir: status %d, stderr %q", status, stderr)
+	}
+	var got stats.Stats
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stats did not print the JSON of a Stats: %v", err)
+	}
+	if got.Samples != w.NumSamples() || got.Triangles != w.NumTriangles() {
+		t.Errorf("stats reports %d samples, %d triangles; want %d, %d", got.Samples, got.Triangles, w.NumSamples(), w.NumTriangles())
+	}
+	status, direct, stderr := yaeeRun(t, "stats", "-in", basePath)
+	if status != 0 || stderr != "" || direct != stdout {
+		t.Errorf("stats of the world directory differs from stats of its base file: status %d, stderr %q", status, stderr)
+	}
+
+	// diff accepts the world directory for both -in and -against.
+	diffOut := filepath.Join(dir, "diffs")
+	status, stdout, stderr = yaeeRun(t, "diff", "-in", worldDir, "-against", worldDir, "-attribute", "elevation", "-out", diffOut)
+	if status != 0 || stdout != "" {
+		t.Fatalf("diff -in worlddir -against worlddir: status %d, stdout %q, stderr %q", status, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "min 0 km, max 0 km") {
+		t.Errorf("diff of the world directory against itself reported %q", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(diffOut, "world-minus-world-elevation.png")); err != nil {
+		t.Errorf("diff did not write the expected image: %v", err)
+	}
+
+	// -v reports the base world path, counts, bytes, and timings.
+	verboseDir := filepath.Join(dir, "verbose")
+	status, stdout, stderr = yaeeRun(t, "generate", "-spacing", "1000", "-duration", "0", "-world", verboseDir, "-v")
+	if status != 0 || stdout != "" {
+		t.Fatalf("generate -world -v: status %d, stdout %q, stderr %q", status, stdout, stderr)
+	}
+	for _, wantText := range []string{filepath.Join(verboseDir, "base", "world.yaee"), "samples", "triangles", "bytes", "generated in", "written in"} {
+		if !strings.Contains(stderr, wantText) {
+			t.Errorf("generate -world -v stderr %q does not contain %q", stderr, wantText)
+		}
+	}
+
+	// Each command's help says that -in accepts a world directory.
+	for _, name := range []string{"render", "diff", "stats"} {
+		_, help, _ := yaeeRun(t, "help", name)
+		if !strings.Contains(help, "world directory") || !strings.Contains(help, "base role") {
+			t.Errorf("the help of %s does not say that -in accepts a world directory and reads its base role", name)
+		}
+	}
+}
+
+func TestWorldDirectoryErrors(t *testing.T) {
+	dir := t.TempDir()
+	worldDir := filepath.Join(dir, "world")
+	validDir := filepath.Join(dir, "valid")
+	emptyDir := filepath.Join(dir, "empty")
+	noBaseDir := filepath.Join(dir, "no-base")
+	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := worlddir.Save(noBaseDir, worlddir.New("no-base")); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "generate", "-spacing", "1000", "-duration", "0", "-world", validDir)
+
+	tests := []struct {
+		name   string
+		args   []string
+		status int
+		stderr []string
+	}{
+		{"out and world", []string{"generate", "-spacing", "1000", "-world", worldDir, "-out", filepath.Join(dir, "world.yaee")}, 2,
+			[]string{"-out and -world are mutually exclusive"}},
+		{"checkpoint with world", []string{"generate", "-spacing", "1000", "-duration", "20", "-world", worldDir, "-checkpoint", "10M"}, 2,
+			[]string{"-checkpoint requires -out"}},
+		{"stats of a directory without a manifest", []string{"stats", "-in", emptyDir}, 1,
+			[]string{emptyDir, worlddir.ErrNotWorldDir.Error()}},
+		{"render of a directory without a manifest", []string{"render", "-in", emptyDir, "-out", filepath.Join(dir, "x.png"), "-width", "64"}, 1,
+			[]string{emptyDir, worlddir.ErrNotWorldDir.Error()}},
+		{"diff of a directory without a manifest", []string{"diff", "-in", emptyDir, "-against", emptyDir, "-attribute", "elevation", "-out", filepath.Join(dir, "diffs")}, 1,
+			[]string{emptyDir, worlddir.ErrNotWorldDir.Error()}},
+		{"stats of a directory without base", []string{"stats", "-in", noBaseDir}, 1,
+			[]string{noBaseDir, worlddir.ErrMissingRole.Error(), worlddir.RoleBase}},
+		{"diff against a directory without a manifest", []string{"diff", "-in", validDir, "-against", emptyDir, "-attribute", "elevation", "-out", filepath.Join(dir, "diffs")}, 1,
+			[]string{emptyDir, worlddir.ErrNotWorldDir.Error()}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			status, stdout, stderr := yaeeRun(t, tt.args...)
+			if status != tt.status || stdout != "" {
+				t.Fatalf("status %d, stdout %q, stderr %q; want status %d and no stdout", status, stdout, stderr, tt.status)
+			}
+			for _, want := range tt.stderr {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("standard error %q does not contain %q", stderr, want)
+				}
+			}
+		})
+	}
+	if _, err := os.Stat(worldDir); err == nil {
+		t.Error("a failed generate -world created the world directory")
+	}
+}
+
+// yaee world prints the manifest JSON, verifies files only with -verify,
+// and reports missing manifests and unmatching checksums as errors.
+func TestWorldCommand(t *testing.T) {
+	dir := t.TempDir()
+	worldDir := filepath.Join(dir, "world")
+	mustRun(t, "generate", "-seed", "7", "-spacing", "400", "-duration", "0", "-world", worldDir)
+
+	manifestPath := filepath.Join(worldDir, worlddir.ManifestName)
+	loaded, err := worlddir.Load(worldDir)
+	if err != nil {
+		t.Fatalf("worlddir.Load: %v", err)
+	}
+
+	status, stdout, stderr := yaeeRun(t, "world", "-dir", worldDir)
+	if status != 0 || stderr != "" {
+		t.Fatalf("yaee world -dir: status %d, stderr %q", status, stderr)
+	}
+	if !strings.HasPrefix(stdout, "{\n  \"magic\": ") || !strings.HasSuffix(stdout, "\n}\n") {
+		t.Errorf("the output is not one indented object ended by a newline: %q", stdout)
+	}
+	var got worlddir.Manifest
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout does not parse as a worlddir.Manifest: %v", err)
+	}
+	if _, ok := got.Find(worlddir.RoleBase); !ok {
+		t.Fatalf("printed manifest has no %q role: %+v", worlddir.RoleBase, got.Files)
+	}
+	var fromFile worlddir.Manifest
+	if err := json.Unmarshal(readFile(t, manifestPath), &fromFile); err != nil {
+		t.Fatalf("the manifest file does not parse: %v", err)
+	}
+	if !reflect.DeepEqual(got, fromFile) || !reflect.DeepEqual(got, *loaded) {
+		t.Errorf("printed manifest %+v does not match the manifest file %+v", got, fromFile)
+	}
+
+	status, verified, stderr := yaeeRun(t, "world", "-dir", worldDir, "-verify")
+	if status != 0 || stderr != "" || verified != stdout {
+		t.Fatalf("yaee world -dir -verify: status %d, stderr %q, or output unlike the unverified run", status, stderr)
+	}
+
+	// Corrupt one byte of the base datafile. Without -verify the manifest is
+	// still printed; with -verify the command fails and prints no manifest.
+	basePath := filepath.Join(worldDir, "base", "world.yaee")
+	data := readFile(t, basePath)
+	data[len(data)-1] ^= 0xff
+	if err := os.WriteFile(basePath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	status, stdout, stderr = yaeeRun(t, "world", "-dir", worldDir)
+	if status != 0 || stderr != "" {
+		t.Fatalf("yaee world -dir on a corrupt world: status %d, stderr %q", status, stderr)
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout after corruption does not parse: %v", err)
+	}
+
+	status, stdout, stderr = yaeeRun(t, "world", "-dir", worldDir, "-verify")
+	if status != 1 || stdout != "" {
+		t.Fatalf("yaee world -dir -verify on a corrupt world: status %d, stdout %q", status, stdout)
+	}
+	if !strings.Contains(stderr, `role "base"`) || !strings.Contains(stderr, "sha256") {
+		t.Errorf("standard error %q does not report the base role's checksum mismatch", stderr)
+	}
+
+	// Missing -dir is a usage error; a directory without a manifest fails.
+	status, stdout, stderr = yaeeRun(t, "world")
+	if status != 2 || stdout != "" || !strings.Contains(stderr, "-dir is required") {
+		t.Fatalf("yaee world without -dir: status %d, stdout %q, stderr %q", status, stdout, stderr)
+	}
+	emptyDir := filepath.Join(dir, "empty")
+	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	status, stdout, stderr = yaeeRun(t, "world", "-dir", emptyDir)
+	if status != 1 || stdout != "" || !strings.Contains(stderr, emptyDir) || !strings.Contains(stderr, worlddir.ErrNotWorldDir.Error()) {
+		t.Fatalf("yaee world -dir empty: status %d, stdout %q, stderr %q", status, stdout, stderr)
+	}
+
+	// A malformed manifest also fails.
+	badDir := filepath.Join(dir, "bad")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, worlddir.ManifestName), []byte(`{"magic": `), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status, stdout, stderr = yaeeRun(t, "world", "-dir", badDir)
+	if status != 1 || stdout != "" || !strings.Contains(stderr, worlddir.ErrCorrupt.Error()) {
+		t.Fatalf("yaee world -dir malformed: status %d, stdout %q, stderr %q", status, stdout, stderr)
 	}
 }
 

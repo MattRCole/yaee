@@ -14,8 +14,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/internal/worlddir"
 	"github.com/mattrcole/yaee/weather"
 )
 
@@ -27,7 +29,8 @@ Commands:
   run       run the PlaSiC executable through mpirun
   attach    attach final-year PlaSiC monthly climate to a yaee datafile
 
-Run "weather <command> -h" for flags.
+Commands accept a world directory for -in and a -world directory to read
+from and write roles into. Run "weather <command> -h" for flags.
 `)
 }
 
@@ -65,10 +68,71 @@ func sha256File(path string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
+// selectWorldInput resolves a world input from a world directory, preferring
+// erosion-world, then base.
+func selectWorldInput(dir string) (string, string, error) {
+	f, resolved, err := worlddir.Select(dir, worlddir.RoleErosionWorld, worlddir.RoleBase)
+	if err != nil {
+		return "", "", err
+	}
+	return resolved, f.Role, nil
+}
+
+// resolveWorldInput resolves an input path that may be a world directory. For
+// a world directory it selects the first present of erosion-world, then base
+// and returns the resolved path and the selected role. Any other path is
+// returned unchanged with an empty role.
+func resolveWorldInput(path string) (string, string, error) {
+	if worlddir.IsWorldDir(path) {
+		return selectWorldInput(path)
+	}
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		return selectWorldInput(path)
+	}
+	return path, "", nil
+}
+
+// relativeToWorld returns path relative to worldDir with forward slashes,
+// rejecting paths that escape worldDir or equal it.
+func relativeToWorld(worldDir, path string) (string, error) {
+	absWorld, err := filepath.Abs(worldDir)
+	if err != nil {
+		return "", fmt.Errorf("weather: resolve world directory %s: %w", worldDir, err)
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("weather: resolve path %s: %w", path, err)
+	}
+	rel, err := filepath.Rel(absWorld, absPath)
+	if err != nil {
+		return "", fmt.Errorf("weather: relative path of %s under %s: %w", path, worldDir, err)
+	}
+	rel = filepath.ToSlash(rel)
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("weather: %s is outside world directory %s", path, worldDir)
+	}
+	return rel, nil
+}
+
+// manifestHasRole reports whether dir's manifest has an entry for role. A
+// directory without a manifest has no roles.
+func manifestHasRole(dir, role string) (bool, error) {
+	if !worlddir.IsWorldDir(dir) {
+		return false, nil
+	}
+	m, err := worlddir.Load(dir)
+	if err != nil {
+		return false, err
+	}
+	_, ok := m.Find(role)
+	return ok, nil
+}
+
 func runSurface(args []string) int {
 	fs := flag.NewFlagSet("weather surface", flag.ContinueOnError)
-	in := fs.String("in", "", "input yaee datafile (required)")
+	in := fs.String("in", "", "input yaee datafile or world directory (required)")
 	out := fs.String("out", "", "PlaSiC --data-dir root (required); files go under <out>/<resolution>/")
+	world := fs.String("world", "", "world directory to read the input world from and write climate output into; -in and -out default to roles under it")
 	res := fs.String("resolution", "T21", "PlaSiC resolution: T21, T31, T42, T85, or T170")
 	heightAttr := fs.String("height-attribute", "eroded_elevation", "float64 per-sample elevation attribute in km")
 	seedMonthly := fs.String("seed-monthly", "", "PlaSiC monthly output directory whose final year seeds surface_temperature and sea_ice_cover")
@@ -77,11 +141,36 @@ func runSurface(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *in == "" || *out == "" {
+	if *world != "" && *out != "" {
+		fmt.Fprintln(os.Stderr, "weather surface: -out and -world are mutually exclusive")
+		return 2
+	}
+	inPath := *in
+	sourceRole := ""
+	if inPath == "" && *world != "" {
+		resolved, role, err := selectWorldInput(*world)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		inPath, sourceRole = resolved, role
+	} else if inPath != "" {
+		resolved, role, err := resolveWorldInput(inPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		inPath, sourceRole = resolved, role
+	}
+	outPath := *out
+	if outPath == "" && *world != "" {
+		outPath = filepath.Join(*world, "climate", "surface")
+	}
+	if inPath == "" || outPath == "" {
 		fmt.Fprintln(os.Stderr, "weather surface: -in and -out are required")
 		return 2
 	}
-	f, err := os.Open(*in)
+	f, err := os.Open(inPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -92,7 +181,7 @@ func runSurface(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	srcHash, err := sha256File(*in)
+	srcHash, err := sha256File(inPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -100,7 +189,7 @@ func runSurface(args []string) int {
 	sum, err := weather.WriteSurface(w, weather.SurfaceOptions{
 		HeightAttribute: *heightAttr,
 		Resolution:      *res,
-		OutputDir:       *out,
+		OutputDir:       outPath,
 		Neighbours:      *neighbours,
 		SigmaKm:         *sigmaKm,
 		SourceSHA256:    srcHash,
@@ -109,6 +198,28 @@ func runSurface(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
+	}
+	if *world != "" {
+		rel, err := relativeToWorld(*world, sum.OutputDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "weather surface: output must be inside the world directory: %v\n", err)
+			return 1
+		}
+		entry := worlddir.File{
+			Role:    worlddir.RoleClimateSurface,
+			Kind:    worlddir.KindDirectory,
+			Stage:   "weather",
+			Format:  worlddir.FormatPlaSiCSurface,
+			Path:    rel,
+			Command: "weather surface",
+		}
+		if sourceRole != "" {
+			entry.Inputs = []string{sourceRole}
+		}
+		if _, err := worlddir.Register(*world, entry); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 	}
 	fmt.Printf("surface written: resolution=%s nlat=%d nlon=%d dir=%s source_land_fraction=%.9f grid_land_mean=%.9f grid_land_cells=%d max_orography_km=%.6f seeded_from=%q source_sha256=%s\n",
 		sum.Resolution.Name, sum.Resolution.NLAT, sum.Resolution.NLON, sum.OutputDir,
@@ -122,8 +233,9 @@ func runModel(args []string) int {
 	mpirun := fs.String("mpirun", "mpirun", "MPI launcher")
 	plasic := fs.String("plasic", "", "path to plasic.x (required)")
 	ranks := fs.Int("ranks", 16, "number of MPI ranks; must equal PlaSiC's compile-time NPRO")
-	dataDir := fs.String("data-dir", "", "PlaSiC surface data root (required)")
-	monthlyDir := fs.String("monthly-dir", "", "PlaSiC monthly NetCDF output directory (required)")
+	dataDir := fs.String("data-dir", "", "PlaSiC surface data root (required unless -world is set)")
+	monthlyDir := fs.String("monthly-dir", "", "PlaSiC monthly NetCDF output directory (required unless -world is set)")
+	world := fs.String("world", "", "world directory; -data-dir and -monthly-dir default to its climate/surface and climate/monthly")
 	statusOut := fs.String("status", "", "PlaSiC final restart path (default <monthly-dir>/../status)")
 	progress := fs.String("progress", "", "PlaSiC JSON progress file (optional)")
 	progressInterval := fs.Int("progress-interval", 480, "steps between progress records")
@@ -134,7 +246,17 @@ func runModel(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *plasic == "" || *dataDir == "" || *monthlyDir == "" {
+	dataDirPath := *dataDir
+	monthlyDirPath := *monthlyDir
+	if *world != "" {
+		if dataDirPath == "" {
+			dataDirPath = filepath.Join(*world, "climate", "surface")
+		}
+		if monthlyDirPath == "" {
+			monthlyDirPath = filepath.Join(*world, "climate", "monthly")
+		}
+	}
+	if *plasic == "" || dataDirPath == "" || monthlyDirPath == "" {
 		fmt.Fprintln(os.Stderr, "weather run: -plasic, -data-dir, and -monthly-dir are required")
 		return 2
 	}
@@ -142,19 +264,28 @@ func runModel(args []string) int {
 		fmt.Fprintln(os.Stderr, "weather run: -ranks must be positive")
 		return 2
 	}
-	if err := os.MkdirAll(*monthlyDir, 0o755); err != nil {
+	monthlyRel := ""
+	if *world != "" {
+		rel, err := relativeToWorld(*world, monthlyDirPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "weather run: -monthly-dir must be inside the world directory: %v\n", err)
+			return 2
+		}
+		monthlyRel = rel
+	}
+	if err := os.MkdirAll(monthlyDirPath, 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	statusPath := *statusOut
 	if statusPath == "" {
-		statusPath = filepath.Join(filepath.Dir(filepath.Clean(*monthlyDir)), "status")
+		statusPath = filepath.Join(filepath.Dir(filepath.Clean(monthlyDirPath)), "status")
 	}
 	argv := []string{"-np", strconv.Itoa(*ranks), *plasic,
-		"--data-dir", *dataDir,
+		"--data-dir", dataDirPath,
 		"--co2-ppm", strconv.FormatFloat(*co2ppm, 'g', -1, 64),
 		"--calendar", *calendar,
-		"--monthly-output", *monthlyDir,
+		"--monthly-output", monthlyDirPath,
 		"--steps", strconv.Itoa(*steps),
 		"--output", statusPath,
 	}
@@ -173,6 +304,50 @@ func runModel(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	if *world != "" {
+		entry := worlddir.File{
+			Role:    worlddir.RoleClimateMonthly,
+			Kind:    worlddir.KindDirectory,
+			Stage:   "weather",
+			Format:  worlddir.FormatPlaSiCMonthly,
+			Path:    monthlyRel,
+			Command: "weather run",
+		}
+		hasSurface, err := manifestHasRole(*world, worlddir.RoleClimateSurface)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if hasSurface {
+			entry.Inputs = []string{worlddir.RoleClimateSurface}
+		}
+		if _, err := worlddir.Register(*world, entry); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		gridDir := filepath.Join(*world, "climate", "grid")
+		if err := weather.WriteClimateGrid(monthlyDirPath, gridDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		gridPath, err := relativeToWorld(*world, filepath.Join(gridDir, "climate.json"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if _, err := worlddir.Register(*world, worlddir.File{
+			Role:    worlddir.RoleClimateGrid,
+			Kind:    worlddir.KindFile,
+			Stage:   "weather",
+			Format:  worlddir.FormatClimateGrid,
+			Path:    gridPath,
+			Inputs:  []string{worlddir.RoleClimateMonthly},
+			Command: "weather run",
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
 	return 0
 }
 
@@ -186,19 +361,91 @@ type manifest struct {
 
 func runAttach(args []string) int {
 	fs := flag.NewFlagSet("weather attach", flag.ContinueOnError)
-	in := fs.String("in", "", "input yaee datafile (required)")
+	in := fs.String("in", "", "input yaee datafile or world directory (required)")
 	monthlyDir := fs.String("monthly", "", "PlaSiC monthly NetCDF output directory (required)")
 	out := fs.String("out", "", "output yaee datafile with climate attributes (required)")
+	world := fs.String("world", "", "world directory to read from and write into; -in, -monthly, and -out default to roles under it")
+	writeWorld := fs.Bool("write-world", false, "with -world, also write the sample-grid climate-world datafile and register climate-world; off by default")
 	landAttr := fs.String("land-attribute", "eroded_elevation", "float64 per-sample elevation attribute in km whose values > 0 define land for runoff normalization")
 	manifestPath := fs.String("manifest", "", "optional JSON manifest of what was attached")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *in == "" || *monthlyDir == "" || *out == "" {
+	if *world != "" && *out != "" {
+		fmt.Fprintln(os.Stderr, "weather attach: -out and -world are mutually exclusive")
+		return 2
+	}
+	if *world != "" && !*writeWorld {
+		monthlyPath := *monthlyDir
+		if monthlyPath == "" {
+			monthlyPath = filepath.Join(*world, "climate", "monthly")
+		}
+		gridDir := filepath.Join(*world, "climate", "grid")
+		if err := weather.WriteClimateGrid(monthlyPath, gridDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		gridRel, err := relativeToWorld(*world, filepath.Join(gridDir, "climate.json"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		var gridInputs []string
+		if *monthlyDir == "" {
+			hasMonthly, err := manifestHasRole(*world, worlddir.RoleClimateMonthly)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			if hasMonthly {
+				gridInputs = []string{worlddir.RoleClimateMonthly}
+			}
+		}
+		if _, err := worlddir.Register(*world, worlddir.File{
+			Role:    worlddir.RoleClimateGrid,
+			Kind:    worlddir.KindFile,
+			Stage:   "weather",
+			Format:  worlddir.FormatClimateGrid,
+			Path:    gridRel,
+			Inputs:  gridInputs,
+			Command: "weather attach",
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		fmt.Printf("wrote climate grid %s\n", filepath.Join(gridDir, "climate.json"))
+		return 0
+	}
+	inPath := *in
+	sourceRole := ""
+	if inPath == "" && *world != "" {
+		resolved, role, err := selectWorldInput(*world)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		inPath, sourceRole = resolved, role
+	} else if inPath != "" {
+		resolved, role, err := resolveWorldInput(inPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		inPath, sourceRole = resolved, role
+	}
+	monthlyPath := *monthlyDir
+	if monthlyPath == "" && *world != "" {
+		monthlyPath = filepath.Join(*world, "climate", "monthly")
+	}
+	outPath := *out
+	if outPath == "" && *world != "" {
+		outPath = filepath.Join(*world, "climate", "world.yaee")
+	}
+	if inPath == "" || monthlyPath == "" || outPath == "" {
 		fmt.Fprintln(os.Stderr, "weather attach: -in, -monthly, and -out are required")
 		return 2
 	}
-	f, err := os.Open(*in)
+	f, err := os.Open(inPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -209,16 +456,16 @@ func runAttach(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	added, err := weather.AttachClimateWithOptions(w, *monthlyDir, weather.AttachOptions{LandAttribute: *landAttr})
+	added, err := weather.AttachClimateWithOptions(w, monthlyPath, weather.AttachOptions{LandAttribute: *landAttr})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	of, err := os.Create(*out)
+	of, err := os.Create(outPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -233,14 +480,69 @@ func runAttach(args []string) int {
 		return 1
 	}
 	if *manifestPath != "" {
-		b, _ := json.MarshalIndent(manifest{Input: *in, MonthlyDir: *monthlyDir, Output: *out, LandAttribute: *landAttr, AddedAttributes: added}, "", "  ")
+		b, _ := json.MarshalIndent(manifest{Input: inPath, MonthlyDir: monthlyPath, Output: outPath, LandAttribute: *landAttr, AddedAttributes: added}, "", "  ")
 		b = append(b, '\n')
 		if err := os.WriteFile(*manifestPath, b, 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
 	}
-	fi, _ := os.Stat(*out)
-	fmt.Printf("attached %d climate attributes to %s (%d bytes; %d total attributes)\n", len(added), *out, fi.Size(), len(w.Attributes))
+	if *world != "" {
+		rel, err := relativeToWorld(*world, outPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "weather attach: -out must be inside the world directory: %v\n", err)
+			return 1
+		}
+		entry := worlddir.File{
+			Role:    worlddir.RoleClimateWorld,
+			Kind:    worlddir.KindFile,
+			Stage:   "weather",
+			Format:  worlddir.FormatYAEEDATA,
+			Path:    rel,
+			Command: "weather attach",
+		}
+		if sourceRole != "" {
+			entry.Inputs = []string{sourceRole}
+		}
+		if _, err := worlddir.Register(*world, entry); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		gridDir := filepath.Join(*world, "climate", "grid")
+		if err := weather.WriteClimateGrid(monthlyPath, gridDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		gridRel, err := relativeToWorld(*world, filepath.Join(gridDir, "climate.json"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		var gridInputs []string
+		if *monthlyDir == "" {
+			hasMonthly, err := manifestHasRole(*world, worlddir.RoleClimateMonthly)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			if hasMonthly {
+				gridInputs = []string{worlddir.RoleClimateMonthly}
+			}
+		}
+		if _, err := worlddir.Register(*world, worlddir.File{
+			Role:    worlddir.RoleClimateGrid,
+			Kind:    worlddir.KindFile,
+			Stage:   "weather",
+			Format:  worlddir.FormatClimateGrid,
+			Path:    gridRel,
+			Inputs:  gridInputs,
+			Command: "weather attach",
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	fi, _ := os.Stat(outPath)
+	fmt.Printf("attached %d climate attributes to %s (%d bytes; %d total attributes)\n", len(added), outPath, fi.Size(), len(w.Attributes))
 	return 0
 }

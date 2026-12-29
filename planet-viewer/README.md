@@ -23,6 +23,15 @@ attribute is drawn as height, such as an erosion module's
 
     go run . -in ../../tmp/eroded.yaee -height eroded_elevation -addr :8080
 
+A world directory (`docs/world-directory.md`) is also accepted: the server
+reads its `climate-world`, then `erosion-world`, then `base` role, and reads the
+`feature-stack` role when present. If the directory has a native
+`erosion-domain` role, its fields are evaluated directly at tile query points
+and `-height` defaults to `eroded_elevation`; if it has a `climate-grid` role,
+the native monthly climate grid is used in memory for the Surface view:
+
+    go run . -in ../../tmp/worlds/seed-1 -addr :8080
+
 ## Surface view
 
 When the world has GCM climate attached (preferred `tas_monthly` and

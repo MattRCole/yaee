@@ -5,58 +5,93 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
 
 	"github.com/mattrcole/yaee"
 	"github.com/mattrcole/yaee/feature-engine"
+	"github.com/mattrcole/yaee/internal/worlddir"
 )
 
 // bakeCommand writes a world with the composed feature stack baked into a
-// per-sample attribute.
+// per-sample attribute, or with -world registers it in a world directory.
 func bakeCommand(args []string) {
-	fs := flag.NewFlagSet("bake", flag.ExitOnError)
-	in := fs.String("in", "", "world datafile to read (required)")
-	out := fs.String("out", "", "world datafile to write (required)")
+	if err := runBake(args); err != nil {
+		fail(err)
+	}
+}
+
+func runBake(args []string) error {
+	fs := flag.NewFlagSet("bake", flag.ContinueOnError)
+	in := fs.String("in", "", "world datafile or world directory to read; with -world defaults to the directory's base role")
+	out := fs.String("out", "", "world datafile to write (required unless -world)")
+	worldPath := fs.String("world", "", "write the baked world into this world directory as the baked-world role (features/baked.yaee)")
 	base := fs.String("base", yaee.AttrElevation, "attribute the composed features are added to")
 	name := fs.String("attribute", "baked_elevation", "attribute to write")
 	var stack stackFlags
 	stack.add(fs)
-	_ = fs.Parse(args)
-	if *in == "" || *out == "" {
-		fail(fmt.Errorf("bake needs -in and -out"))
+	if err := fs.Parse(args); err != nil {
+		return err
 	}
-	f, err := os.Open(*in)
-	if err != nil {
-		fail(err)
+	if *out != "" && *worldPath != "" {
+		return fmt.Errorf("bake: -out and -world cannot both be given")
 	}
-	w, err := yaee.Read(f)
-	f.Close()
-	if err != nil {
-		fail(err)
+	if *out == "" && *worldPath == "" {
+		return fmt.Errorf("bake needs -out or -world")
 	}
+	if *out != "" && *in == "" {
+		return fmt.Errorf("bake needs -in and -out")
+	}
+	input := *in
+	if input == "" {
+		input = *worldPath
+	}
+	w := loadWorld(input)
 	layers, err := stack.layers(w)
 	if err != nil {
-		fail(err)
+		return err
 	}
 	values, err := bakeWorld(w, layers, *base)
 	if err != nil {
-		fail(err)
+		return err
 	}
 	setFloat64Attribute(w, *name, "km", values)
-	g, err := os.Create(*out)
-	if err != nil {
-		fail(err)
-	}
-	if err := yaee.Write(g, w); err != nil {
-		g.Close()
-		fail(err)
-	}
-	if err := g.Close(); err != nil {
-		fail(err)
+	target := *out
+	if *worldPath != "" {
+		target = filepath.Join(*worldPath, "features", "baked.yaee")
+		if _, _, err := worlddir.WriteAtomic(target, func(writer io.Writer) error {
+			return yaee.Write(writer, w)
+		}); err != nil {
+			return err
+		}
+		if _, err := worlddir.Register(*worldPath, worlddir.File{
+			Role:    worlddir.RoleBakedWorld,
+			Kind:    worlddir.KindFile,
+			Stage:   "feature-engine",
+			Format:  worlddir.FormatYAEEDATA,
+			Path:    "features/baked.yaee",
+			Inputs:  []string{worlddir.RoleBase},
+			Command: "fengine bake",
+		}); err != nil {
+			return err
+		}
+	} else {
+		g, err := os.Create(*out)
+		if err != nil {
+			return err
+		}
+		if err := yaee.Write(g, w); err != nil {
+			g.Close()
+			return err
+		}
+		if err := g.Close(); err != nil {
+			return err
+		}
 	}
 	baseValues := w.Attribute(*base).Float64s
 	low, high := math.Inf(1), math.Inf(-1)
@@ -66,7 +101,8 @@ func bakeCommand(args []string) {
 		high = math.Max(high, d)
 	}
 	fmt.Printf("wrote %s: %d samples, %d layers, attribute %s (modifier %g to %g km)\n",
-		*out, w.NumSamples(), len(layers), *name, low, high)
+		target, w.NumSamples(), len(layers), *name, low, high)
+	return nil
 }
 
 // bakeWorld evaluates the layer stack at every sample and returns the base
