@@ -41,6 +41,7 @@ Commands:
   run         Read a yaee datafile, run the simulation, and write an artifact.
   query       Answer a fact query from an artifact as JSON.
   events      List journal events from an artifact as JSON.
+  changes     List audit change receipts from an artifact as JSON.
   log         Print journal events from an artifact as a plain-text timeline.
   explain     Show an event's cause chain and consequences as JSON.
   mechanisms  List the registered mechanisms in run order as JSON.
@@ -97,6 +98,8 @@ func run(ctx context.Context, args []string) int {
 		err = queryCommand(args[1:])
 	case "events":
 		err = eventsCommand(args[1:])
+	case "changes":
+		err = changesCommand(args[1:])
 	case "log":
 		err = logCommand(args[1:])
 	case "explain":
@@ -266,6 +269,7 @@ func runCommand(ctx context.Context, args []string) error {
 	raidChance := fs.Float64("raid-chance", simulation.DefaultConfig().RaidChance, "probability per step that a scarce settlement raids a richer neighbour, 0 to 1; 0 disables raids")
 	raidShare := fs.Float64("raid-share", simulation.DefaultConfig().RaidShare, "share of population raiding and share of defender food sought, > 0 and <= 1")
 	raidMortality := fs.Float64("raid-mortality", simulation.DefaultConfig().RaidMortality, "share of the raiding party that dies on each side of a raid, 0 to 1")
+	beliefDecay := fs.Float64("belief-decay", simulation.DefaultConfig().BeliefDecayPerStep, "share of confidence a telling-derived belief loses per step without new evidence, 0 to 1")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -305,6 +309,7 @@ func runCommand(ctx context.Context, args []string) error {
 	cfg.RaidChance = *raidChance
 	cfg.RaidShare = *raidShare
 	cfg.RaidMortality = *raidMortality
+	cfg.BeliefDecayPerStep = *beliefDecay
 	eng, err := simulation.New(w, cfg)
 	if err != nil {
 		return err
@@ -377,6 +382,32 @@ func eventsCommand(args []string) error {
 		To:            simulation.Time(*to),
 	})
 	writeJSON(evs)
+	return nil
+}
+
+func changesCommand(args []string) error {
+	fs := flag.NewFlagSet("changes", flag.ContinueOnError)
+	in := fs.String("in", "", "simulation artifact (required)")
+	subject := fs.String("subject", "", "only changes to this entity or settlement id")
+	mechanism := fs.String("mechanism", "", "only changes made by this mechanism")
+	field := fs.String("field", "", "only changes to this field, such as population or game")
+	from := fs.Int64("from-days", 0, "first day, inclusive")
+	to := fs.Int64("to-days", 0, "last day, inclusive; 0 means current time")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *in == "" {
+		return usageError{msg: "changes needs -in"}
+	}
+	eng := loadEngine(*in)
+	changes := eng.QueryChanges(simulation.ChangeQuery{
+		Subject:   *subject,
+		Mechanism: *mechanism,
+		Field:     *field,
+		From:      simulation.Time(*from),
+		To:        simulation.Time(*to),
+	})
+	writeJSON(changes)
 	return nil
 }
 

@@ -9,9 +9,12 @@ demand. It follows [docs/vision.md](../docs/vision.md) and
 under [docs/research/simulation/](../docs/research/simulation/) are the method
 background, not a specification.
 
+The guiding principles for decisions not yet fixed by a contract are in
+[docs/design-principles.md](docs/design-principles.md).
+
 ## Status
 
-Version `0.13.0-alpha`. These milestones are done:
+Version `0.14.0-alpha`. These milestones are done:
 
 1. The kernel and the subsistence vertical slice (0.1.0-alpha).
 2. The mechanism registry and scheduler; the plural entity and relation store
@@ -27,6 +30,8 @@ Version `0.13.0-alpha`. These milestones are done:
 11. Dynamic game and forest stocks (0.11.0-alpha).
 12. Migration and satellite founding (0.12.0-alpha).
 13. Institutions, offices, people, and raids (0.13.0-alpha).
+14. Audit completeness: `Change` receipts, `Contributors`, and belief decay
+    (0.14.0-alpha).
 
 `go test ./...` in `simulation/` passes and covers config validation,
 substrate construction, mechanism order and no-op invariance, entity and
@@ -59,6 +64,23 @@ abandonments) instead of being interleaved per settlement. Settlement state and
 snapshots for a given world, config, and seed are unchanged; event IDs and
 order differ. The version and artifact format version were bumped for this
 change.
+
+0.13.1-alpha fixes `strahlerOrders` in `rivers.go`: a receiver's order is its
+largest donor order, plus one only when two or more donors share that largest
+order, independent of donor processing order. Before the fix, a confluence
+whose lower-order donors were processed before a higher-order donor could gain
+too many orders (for example, donors of orders 1, 1, 2 produced order 3
+instead of 2). The simulation artifact format is unchanged (12) because
+Strahler order is derived by `simulation rivers` and is not stored in the
+artifact; for a given seed, settlement state and events are unchanged, while
+the artifact's `simulation_version` is now `0.13.1-alpha`.
+
+0.14.0-alpha adds the audit trail: `Change` records for mechanism-attributed
+state deltas (growth, stocks, ecology, belief decay), same-step `Contributors`
+on multi-cause events, and a `belief-decay` mechanism with `belief_forgotten`
+events and `BeliefDecayPerStep`. Artifact format version 13 adds the top-level
+`changes` array. This changes the artifact bytes and the history for a given
+seed because telling-derived beliefs now decay and can be forgotten.
 
 Next work is the vertical slices below: deeper materialization and GM
 operations, then full-scale runs and calibration. The mechanism registry,
@@ -164,9 +186,20 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   (lower runs first), an optional RNG stream number, and a step function.
   `orderedMechanisms` sorts stably by phase; `Engine` snapshots the ordered
   list. Built in: `ecology` (phase 5, stream 0), `subsistence` (phase 10,
-  stream 2), `information` (phase 15), `census` (phase 20), `migration`
-  (phase 25, stream 0), `conflict` (phase 27, stream 8), and `settlement-fate`
-  (phase 30). The contract is `docs/mechanism-contract.md`.
+  stream 2), `belief-decay` (phase 12), `information` (phase 15), `census`
+  (phase 20), `migration` (phase 25, stream 0), `conflict` (phase 27, stream
+  8), and `settlement-fate` (phase 30). The contract is
+  `docs/mechanism-contract.md`.
+- **Audit trail** (`audit.go`): at each mechanism step, the engine captures
+  settlement state before and after and appends a `Change` for every settlement
+  whose population, capacity, food, water, fuel, game, forest,
+  need satisfaction, or scarcity changed, with the mechanism name, before/after
+  values, events emitted for that settlement, and a reason. `Changes` and
+  `QueryChanges` read it. Same-step enabling events are attached to
+  `Event.Contributors` for multi-cause events. The `belief-decay` mechanism
+  decays telling-derived beliefs and forgets them below confidence 0.1. The
+  contract is `docs/audit-contract.md`; the principles are in
+  `docs/design-principles.md`.
 - **Founding**: candidates are cells with capacity at least
   `MinimumCapacity`, sorted by capacity descending then cell index; at most
   `MaxSettlements` are used. Each founds a settlement with 2% of capacity as
@@ -311,11 +344,11 @@ yaee datafile (+ optional fengine/erosion/weather attributes)
   `1 - FamineFearGrowthPenalty * confidence`. The contract is
   `docs/information-contract.md`.
 - **Artifact**: a single JSON object with `magic: "SIMU"`,
-  `format_version: 12`, and `simulation_version: "0.13.0-alpha"`, specified in
+  `format_version: 13`, and `simulation_version: "0.14.0-alpha"`, specified in
   `docs/artifact.md`. It records the mechanism schedule, config, substrate
   (including hydrology and ecology fields), entities, relations, beliefs (with
-  their accounts), tellings, records, and per-snapshot beliefs, and rejects an
-  artifact whose mechanisms differ from the running build
+  their accounts), tellings, records, per-snapshot beliefs, and audit changes,
+  and rejects an artifact whose mechanisms differ from the running build
   (`ErrMechanismMismatch`). The transport graph is derived from settlement
   positions and rebuilt on read; the sample-level river and lake maps are
   derived from the yaee world and are not stored in the artifact.
@@ -351,8 +384,11 @@ Settled:
 | Migration and satellites | The `migration` mechanism (phase 25, after `census` and before `conflict` and `settlement-fate`, stream 0) moves people from an active settlement with `NeedSatisfaction < 1` and positive population to the one-hop transport neighbour with the most spare capacity that is better satisfied, by `min(floor(pop * MigrationRate * (1 - NeedSatisfaction)), floor(spare))` people, reconciling patches. A satisfied settlement at or above `SatellitePressure * effectiveCapacity` founds at most one satellite per step on the nearest unoccupied cell with `LandFraction > 0` and `Capacity >= MinimumCapacity` within `SatelliteRadiusKm`: `satPop = max(1, floor(cell.Capacity * 0.02))` leaves the parent, and the new settlement gets the next ID, founding resources/belief, and an entity; the transport graph is rebuilt. Defaults: `MigrationRate` 0.05, `SatelliteRadiusKm` 1500, `SatellitePressure` 0.8. Details in `docs/migration-contract.md`. |
 | Refinement | Materialization is forward detail, not re-derivation of the past; aggregates constrain fine patches; revisions are bounded by `SurpriseBudget` and journaled. |
 | Fine detail persistence | A materialized patch persists and is reconciled with the aggregate on every step; it never silently changes the coarse answer. |
-| Artifact | JSON object, magic `SIMU`, format version 12, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities (including society institutions, offices, and people), relations (including `holds_office`, `office_of`, `located_at`), beliefs, tellings, records, events (with `author`), settlements (with `resources`, `game`, `forest`, `need_satisfaction`, `scarcity`, `last_scarcity_event`; no `literate`), snapshots (with beliefs), patches. |
+| Artifact | JSON object, magic `SIMU`, format version 13, embedding the mechanism schedule, config, substrate (with river, lake, and ecology fields), branch, time, entities (including society institutions, offices, and people), relations (including `holds_office`, `office_of`, `located_at`), beliefs, tellings, records, events (with `author`), audit `changes`, settlements (with `resources`, `game`, `forest`, `need_satisfaction`, `scarcity`, `last_scarcity_event`; no `literate`), snapshots (with beliefs), patches. |
 | Command | Development command only; never used by the library. |
+| Shared state and audit | Mechanisms may read and write each other's state directly; the architecture uses the audit route (journal, snapshots, belief provenance, records) rather than encapsulation walls. Every write to shared state must be attributable: actor or mechanism, time, target, before/after or delta, cause or contributors, and reason. `Contributors` is for multi-cause events, and causes refer to current triggers, not stale earlier events. Guidelines: `docs/design-principles.md`. |
+| Noisy loops | A persistent or noisy loop is not automatically a defect. Prefer adding the missing reason, consequence, or exit over gating or tuning it away. Zero-loot raids are intentionally left as a noisy loop for now; do not add a static guard just to silence them. State that never clears or can never be contradicted (for example a belief that never expires) is an audit/correctness issue, not a noisy loop. |
+| Audit receipts | Continuous mechanism changes to settlement state are recorded as `Change` records (mechanism, subject, before/after fields, scarcity lists, emitted events, reason) in addition to discrete `Event`s; `Changes` and `QueryChanges` read them. Multi-cause events list same-step enabling events in `Contributors`. Telling-derived beliefs decay by `BeliefDecayPerStep` (0.1 default), record each decay as a `Change`, and are forgotten below confidence 0.1 with a `belief_forgotten` event. Details: `docs/audit-contract.md`. |
 
 Open questions:
 
@@ -793,14 +829,41 @@ Done when:
   `docs/mechanism-contract.md`, `docs/query-contract.md`,
   `docs/migration-contract.md`, README, `doc.go`, and this plan).
 
-### 14. Materialization and GM operations
+### 14. Audit completeness (done, 0.14.0-alpha)
+
+Make shared-state updates attributable and give news a lifetime, without
+stopping mechanisms from touching each other's state.
+
+Done when:
+
+- `Change` and `FieldChange` exist with `Changes()` and
+  `QueryChanges(ChangeQuery{Subject, Mechanism, Field, From, To})`; every
+  mechanism step records a `Change` per settlement whose population, capacity,
+  food, water, fuel, game, forest, need satisfaction, or scarcity changed, with
+  mechanism name, before/after values, emitted events for that subject, and a
+  reason.
+- `Event.Contributors` is populated for same-step enabling events on `famine`,
+  `scarcity`, `migration`, `raid`, and `settlement_abandoned`, and `Explain`
+  follows contributors.
+- The `belief-decay` mechanism (phase 12, before `information`) decays
+  telling-derived beliefs by `Config.BeliefDecayPerStep` (default 0.1), records
+  each decay as a `Change` with field `belief.<proposition>.confidence`, and
+  removes a belief below confidence 0.1 with a `belief_forgotten` event; local
+  beliefs do not decay.
+- Artifact format version 13 stores the top-level `changes` array; `Read`
+  validates it; `Branch` and artifact round trips preserve it.
+- `docs/audit-contract.md` specifies the rules; `docs/design-principles.md`
+  records the shared-state and noisy-loop stance; `audit_test.go` proves the
+  above.
+
+### 15. Materialization and GM operations
 
 Multiple levels (settlement, locality, scene), event-refinement budgets, the
 repair ladder, and branch/rewind operations with the bill shown before applying.
 Done when the same history can be queried at coarse and fine levels without
 contradictions, and every revision is journaled with a cause.
 
-### 15. Full-scale runs and calibration
+### 16. Full-scale runs and calibration
 
 Run on the 25 km default world over a long history, measure runtime, artifact
 size, and memory, and calibrate mechanisms against the research notes'
@@ -817,5 +880,5 @@ calibration checks and stays within the stated storage budget.
   `docs/query-contract.md`, `docs/artifact.md`, `docs/rivers-contract.md`,
   `docs/lakes-contract.md`, `docs/ecology-contract.md`,
   `docs/ecology-dynamics-contract.md`, `docs/needs-contract.md`,
-  `docs/migration-contract.md`, `docs/society-contract.md`) in step with
-  the code.
+  `docs/migration-contract.md`, `docs/society-contract.md`,
+  `docs/audit-contract.md`) in step with the code.

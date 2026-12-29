@@ -199,6 +199,7 @@ func (e *Engine) Branch(name string) (*Engine, error) {
 		nextTelling:    e.nextTelling,
 		records:        make([]Record, len(e.records)),
 		nextRecord:     e.nextRecord,
+		changes:        make([]Change, len(e.changes)),
 	}
 	for i, s := range e.settlements {
 		b.settlements[i] = s.clone()
@@ -223,6 +224,9 @@ func (e *Engine) Branch(name string) (*Engine, error) {
 	}
 	for i, rec := range e.records {
 		b.records[i] = rec
+	}
+	for i, c := range e.changes {
+		b.changes[i] = c.clone()
 	}
 	b.emit(Event{
 		Time:       b.now,

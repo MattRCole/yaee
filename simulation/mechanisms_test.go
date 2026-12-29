@@ -25,7 +25,7 @@ func (p probeMechanism) step(e *Engine, stepIndex uint64, target Time) {
 
 func TestMechanismsList(t *testing.T) {
 	got := Mechanisms()
-	wantNames := []string{"ecology", "subsistence", "information", "census", "migration", "conflict", "settlement-fate"}
+	wantNames := []string{"ecology", "subsistence", "belief-decay", "information", "census", "migration", "conflict", "settlement-fate"}
 	if len(got) != len(wantNames) {
 		t.Fatalf("got %d mechanisms, want %d", len(got), len(wantNames))
 	}
@@ -49,14 +49,20 @@ func TestMechanismsList(t *testing.T) {
 	if got[1].Stream != streamHarvest {
 		t.Fatalf("subsistence stream = %d, want %d", got[1].Stream, streamHarvest)
 	}
-	mig := got[4]
+	if got[2].Name != "belief-decay" || got[2].Phase != PhaseBelief || int(got[2].Phase) != 12 || got[2].PhaseName != "belief" || got[2].Stream != 0 {
+		t.Fatalf("belief-decay mechanism = %+v, want phase 12 named belief and stream 0", got[2])
+	}
+	if PhaseBelief.String() != "belief" {
+		t.Fatalf("PhaseBelief.String() = %q, want belief", PhaseBelief.String())
+	}
+	mig := got[5]
 	if mig.Name != "migration" || mig.Phase != PhaseMigration || int(mig.Phase) != 25 || mig.PhaseName != "migration" || mig.Stream != 0 {
 		t.Fatalf("migration mechanism = %+v, want phase 25 named migration and stream 0", mig)
 	}
 	if PhaseMigration.String() != "migration" {
 		t.Fatalf("PhaseMigration.String() = %q, want migration", PhaseMigration.String())
 	}
-	conflict := got[5]
+	conflict := got[6]
 	if conflict.Name != "conflict" || conflict.Phase != PhaseConflict || int(conflict.Phase) != 27 || conflict.PhaseName != "conflict" || conflict.Stream != streamConflict {
 		t.Fatalf("conflict mechanism = %+v, want phase 27 named conflict and stream %d", conflict, streamConflict)
 	}

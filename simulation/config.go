@@ -205,6 +205,11 @@ type Config struct {
 	// RaidMortality is the share of the raiding party that dies on each side
 	// of a raid. Must be finite and in [0, 1]. Default 0.1.
 	RaidMortality float64 `json:"raid_mortality"`
+
+	// BeliefDecayPerStep is the share of confidence lost per step by a belief
+	// learned from a telling that has not been refreshed. Must be finite and
+	// in [0, 1]; 0 disables decay. Default 0.1.
+	BeliefDecayPerStep float64 `json:"belief_decay_per_step"`
 }
 
 // DefaultConfig returns the Earth-like configuration for a default 25 km yaee
@@ -252,6 +257,7 @@ func DefaultConfig() Config {
 		RaidChance:                0.25,
 		RaidShare:                 0.1,
 		RaidMortality:             0.1,
+		BeliefDecayPerStep:        0.1,
 	}
 }
 
@@ -381,6 +387,9 @@ func (c Config) Validate() error {
 	}
 	if math.IsNaN(c.RaidMortality) || math.IsInf(c.RaidMortality, 0) || c.RaidMortality < 0 || c.RaidMortality > 1 {
 		problems = append(problems, "RaidMortality must be finite and between 0 and 1")
+	}
+	if math.IsNaN(c.BeliefDecayPerStep) || math.IsInf(c.BeliefDecayPerStep, 0) || c.BeliefDecayPerStep < 0 || c.BeliefDecayPerStep > 1 {
+		problems = append(problems, "BeliefDecayPerStep must be finite and between 0 and 1")
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("%w: %s", ErrInvalidConfig, strings.Join(problems, "; "))

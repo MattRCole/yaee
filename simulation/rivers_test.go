@@ -130,6 +130,58 @@ func TestNewRiverMap(t *testing.T) {
 	}
 }
 
+func TestStrahlerOrders(t *testing.T) {
+	cases := []struct {
+		name     string
+		receiver []int32
+		want     []int
+	}{
+		// A receiver's order is its largest donor order, plus one only when
+		// two or more donors share that largest order. It must not depend on
+		// the order in which donors are processed.
+		{
+			name:     "mixed orders with lower-order donors first",
+			receiver: []int32{2, 2, 4, 4, -1, 4},
+			want:     []int{1, 1, 2, 1, 2, 1},
+		},
+		{
+			name:     "two donors at the largest order",
+			receiver: []int32{2, 2, 7, 5, 5, 7, 7, -1},
+			want:     []int{1, 1, 2, 1, 1, 2, 1, 3},
+		},
+		{
+			name:     "nested equal confluences",
+			receiver: []int32{2, 2, 6, 5, 5, 6, 7, -1},
+			want:     []int{1, 1, 2, 1, 1, 2, 3, 3},
+		},
+		{
+			name:     "single channel stays order one",
+			receiver: []int32{1, 2, 3, -1},
+			want:     []int{1, 1, 1, 1},
+		},
+		{
+			name:     "three lower donors before a higher donor",
+			receiver: []int32{3, 3, 3, 6, 6, 6, -1},
+			want:     []int{1, 1, 1, 2, 1, 1, 2},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := strahlerOrders(tc.receiver)
+			if err != nil {
+				t.Fatalf("strahlerOrders(%v) error: %v", tc.receiver, err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("strahlerOrders(%v) = %v, want %v", tc.receiver, got, tc.want)
+			}
+		})
+	}
+
+	if _, err := strahlerOrders([]int32{1, 0}); !errors.Is(err, ErrInvalidRiverData) {
+		t.Fatalf("cycle: err = %v, want ErrInvalidRiverData", err)
+	}
+}
+
 func TestNewRiverMapErrors(t *testing.T) {
 	w := smallWorld(t)
 	if _, err := NewRiverMap(w, 1000); !errors.Is(err, ErrNoRiverData) || !strings.Contains(err.Error(), AttrDrainageArea) {

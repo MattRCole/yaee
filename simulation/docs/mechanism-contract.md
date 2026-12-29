@@ -35,7 +35,9 @@ A mechanism **must**:
   info.Stream, entityIndex, stepIndex)` with its declared stream number;
 - iterate settlements in founding order and never over a Go map where order
   matters;
-- journal every state change as an `Event` with a cause when one exists;
+- leave a receipt for every state change: a discrete change as an `Event` with
+  a cause when one exists, and a continuous or per-settlement state change as
+  an `Event` or a `Change` record (see [audit-contract.md](audit-contract.md));
 - leave the engine unchanged when it has nothing to do;
 - not register itself twice or have an empty name.
 
@@ -60,6 +62,7 @@ name.
 |---|---|---|---|
 | `PhaseEcology` | 5 | `ecology` | regeneration, harvest, and depletion of wild game and forest stocks |
 | `PhaseSubsistence` | 10 | `subsistence` | production, consumption, food/water/fuel stocks, famine, scarcity, growth |
+| `PhaseBelief` | 12 | `belief` | decay and forgetting of unreinforced telling-derived beliefs |
 | `PhaseInformation` | 15 | `information` | delivery, relay, and sending of tellings |
 | `PhaseSociety` | 20 | `society` | censuses, records, beliefs, institutions |
 | `PhaseMigration` | 25 | `migration` | migration between settlements and satellite founding |
@@ -69,12 +72,13 @@ name.
 A mechanism may use its own phase number; the ordering is always by phase
 number and then registration order.
 
-## 4. Built-in mechanisms in 0.13.0-alpha
+## 4. Built-in mechanisms in 0.14.0-alpha
 
 | Name | Phase | Stream | What it does | Events |
 |---|---|---|---|---|
 | `ecology` | `PhaseEcology` (5) | none (0) | For each active settlement with positive population: regenerate `Game` and `Forest` toward the cell's `Fauna` and `Flora` densities, harvest them by population pressure, and emit `overhunting`/`deforestation` on each transition below `DepletionThreshold * carry` | `overhunting`, `deforestation` |
 | `subsistence` | `PhaseSubsistence` (10) | `streamHarvest` (2) | For each active settlement with positive population: draw the harvest index, emit `poor_harvest` below `PoorHarvestThreshold`; update food (including wild food from `Game`), water, and fuel (from `Forest`) production/consumption/storage; emit `famine` and update the `famine_cause` belief on a food shortfall; apply water/fuel scarcity mortality; emit `scarcity` on each transition into scarcity; set `NeedSatisfaction` to the least resource satisfaction; apply logistic growth scaled by `NeedSatisfaction`, using effective capacity from `Game`/`Forest` (and down by a `famine_nearby` belief); reconcile any materialized patch | `poor_harvest`, `famine`, `scarcity` |
+| `belief-decay` | `PhaseBelief` (12) | none (0) | For each belief whose source is a telling and whose confidence is greater than 0: multiply every account's confidence by `1 - BeliefDecayPerStep`, recompute the aggregate, record a `Change` for `belief.<proposition>.confidence`, and forget the belief (emit `belief_forgotten`) when confidence falls below `minBeliefConfidence` (0.1). Local beliefs are not decayed. See [audit-contract.md](audit-contract.md) | `belief_forgotten` |
 | `information` | `PhaseInformation` (15) | none (0) | Deliver undelivered tellings whose `Arrives <= target` (emit `telling_arrived`, update the receiver's belief, relay within `TellingMaxHops` with `TellingDecay`), then for each famine event at `target` send `famine_nearby` tellings to the famine settlement's neighbours with confidence 0.8 and hops 1 | `telling_sent`, `telling_arrived` |
 | `census` | `PhaseSociety` (20) | none (0) | For each active settlement with positive population and an active chronicle chain (`chronicleAt` succeeds) whose census is due (`target - belief as-of >= CensusYears * Year`): emit a census authored by the chronicle institution, with the keeper office and holder in its detail, and update the `population` belief in the first-class belief store | `census` |
 | `migration` | `PhaseMigration` (25) | none (0) | For each scarce active settlement (`NeedSatisfaction < 1`): move `min(floor(population * MigrationRate * (1 - NeedSatisfaction)), floor(spare))` people to the one-hop neighbour with the most spare capacity that is better satisfied, reconciling patches; then for each satisfied settlement existing at the start of the step with `population >= SatellitePressure * effectiveCapacity`, found at most one satellite on the nearest unoccupied suitable cell within `SatelliteRadiusKm`; rebuild the transport graph if any satellite was founded | `migration`, `settlement_founded` |
@@ -145,8 +149,12 @@ founding, and `Settlement.LastScarcity`, with artifact format version 11 (see
 removed `Settlement.Literate`, added `Event.Author`, and added the `conflict`
 mechanism at `PhaseConflict` (27) between `migration` (25) and `settlement-fate`
 (30), with the `raid` event type and artifact format version 12 (see
-[society-contract.md](society-contract.md)). This is recorded in `PLAN.md` and
-in the module's change notes.
+[society-contract.md](society-contract.md)).
+0.14.0-alpha added the `belief-decay` mechanism at `PhaseBelief` (12) between
+`subsistence` and `information`, the `belief_forgotten` event type, same-step
+`contributors` on multi-cause events, and the `Change` audit records, with
+artifact format version 13 (see [audit-contract.md](audit-contract.md)). This is
+recorded in `PLAN.md` and in the module's change notes.
 
 ## 6. Artifact verification
 
@@ -165,8 +173,9 @@ schedule must not be silently continued under another. See
    if it draws randomness.
 3. Register it in `init()` in `mechanisms.go`, in the order it should run
    within its phase.
-4. Journal its events and document every event type in
-   [event-schema.md](event-schema.md).
+4. Journal its events (and/or leave `Change` receipts) and document every event
+   type in [event-schema.md](event-schema.md) and its audit attribution in
+   [audit-contract.md](audit-contract.md).
 5. Add tests: output is deterministic, two engines with the same seed agree,
    adding a no-op mechanism changes no output, and the mechanism's own
    invariants and conservation rules hold.

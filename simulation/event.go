@@ -35,6 +35,7 @@ const (
 	EventRelationAdded       EventType = "relation_added"
 	EventRelationEnded       EventType = "relation_ended"
 	EventBeliefSet           EventType = "belief_set"
+	EventBeliefForgotten     EventType = "belief_forgotten"
 	EventTellingSent         EventType = "telling_sent"
 	EventTellingArrived      EventType = "telling_arrived"
 	EventRecordAdded         EventType = "record_added"

@@ -20,11 +20,11 @@ Constants:
 | Name | Value |
 |---|---|
 | `ArtifactMagic` | `SIMU` |
-| `ArtifactFormatVersion` | `12` |
-| `Version` (`simulation_version`) | `0.13.0-alpha` |
+| `ArtifactFormatVersion` | `13` |
+| `Version` (`simulation_version`) | `0.14.0-alpha` |
 
 A reader **must** reject a file whose `magic` is not `SIMU` and a file whose
-`format_version` is not `12`. A reader should ignore unknown members if a
+`format_version` is not `13`. A reader should ignore unknown members if a
 newer writer adds them, but must not assume the meaning of a member absent
 from this document.
 
@@ -33,8 +33,8 @@ from this document.
 | JSON member | Type | Meaning |
 |---|---|---|
 | `magic` | string | Must be `SIMU` |
-| `format_version` | integer | Must be 12 |
-| `simulation_version` | string | Version of the simulation module that wrote it, `0.13.0-alpha` today |
+| `format_version` | integer | Must be 13 |
+| `simulation_version` | string | Version of the simulation module that wrote it, `0.14.0-alpha` today |
 | `mechanisms` | array | The mechanisms in run order (section 3) |
 | `config` | object | The full `Config` (section 4) |
 | `substrate` | object | The static `Substrate` (section 5), including the cell table |
@@ -53,6 +53,7 @@ from this document.
 | `tellings` | array | Tellings, delivered or in transit, in creation order (section 9) |
 | `records` | array | Records in creation order (section 9a) |
 | `events` | array | Every `Event` in the branch's journal, in sequence order (section 10) |
+| `changes` | array | Every `Change` audit receipt in recording order (section 10a) |
 | `settlements` | array | Current `Settlement` state (section 11) |
 | `snapshots` | array | `Snapshot` state at time 0 and after every step (section 12) |
 | `patches` | object | Map from settlement ID to `Patch` (section 13); `{}` when none |
@@ -110,6 +111,7 @@ JSON names, in order:
 | `travel_neighbors` | integer | 3 | nearest settlements joined per settlement; 0 disables transport |
 | `telling_max_hops` | integer | 2 | maximum hops a telling may travel |
 | `telling_decay` | number | 0.85 | confidence multiplier per relay hop |
+| `telling_drift` | number | 0.25 | relative standard deviation of numeric drift per relay hop |
 | `famine_fear_growth_penalty` | number | 0.5 | share of growth removed at full `famine_nearby` confidence |
 | `river_min_drainage_km2` | number | 10000 | least drainage area for a river sample, km² |
 | `lake_min_depth_km` | number | 0.01 | least lake depth for a lake sample, km |
@@ -125,6 +127,7 @@ JSON names, in order:
 | `raid_chance` | number | 0.25 | probability per step that a scarce settlement raids a richer neighbour, 0 to 1; 0 disables raids |
 | `raid_share` | number | 0.1 | share of population raiding and share of defender food sought, > 0 and <= 1 |
 | `raid_mortality` | number | 0.1 | share of the raiding party that dies on each side of a raid, 0 to 1 |
+| `belief_decay_per_step` | number | 0.1 | share of confidence a telling-derived belief loses per step without new evidence, 0 to 1 |
 
 The ecological capacity weights are the constants
 `FloraCapacityWeight = 0.7` and `FaunaCapacityWeight = 0.3` in
@@ -277,6 +280,27 @@ resolved at emit time; it is omitted when empty. Each `Field` is
 The event types, their `before`/`after` fields, and their recording and
 belief rules are specified in [event-schema.md](event-schema.md).
 
+## 10a. `changes`
+
+Each entry is a `Change` audit receipt, in recording order, with these
+members in order (omitted when empty: `before_scarcity`, `after_scarcity`,
+`events`):
+
+`time_days` (integer), `mechanism` (string), `subject` (string), `changes`
+(FieldChange[]), `before_scarcity` (string[]), `after_scarcity` (string[]),
+`events` (string[]), `reason` (string).
+
+`changes` is always an array; it is `[]` when only `scarcity` changed. Each
+`FieldChange` is `{"name": string, "before": number, "after": number}`; the
+names are `population`, `capacity`, `food`, `water`, `fuel`, `game`, `forest`,
+`need_satisfaction`, or `belief.<proposition>.confidence`. `mechanism` is the
+registered mechanism name that made the change. `subject` is the entity ID
+whose state changed. `events` lists journal event IDs emitted by that
+mechanism for that subject in that step.
+
+The full rules for capture, querying, contributors, and belief decay are in
+[audit-contract.md](audit-contract.md).
+
 ## 11. `settlements`
 
 Each entry has these members in order:
@@ -307,6 +331,8 @@ written as numbers (never `null`). Format version 11 added
 Format version 12 removed `literate` from settlements (literacy is now the
 active chronicle chain in `entities`/`relations`), added `author` to events,
 and added the society entities and relations and the `conflict` mechanism.
+Format version 13 added the top-level `changes` audit array and the
+`belief-decay` mechanism; the settlement fields are unchanged.
 Resource formulas and the scarcity event are in
 [needs-contract.md](needs-contract.md); the dynamic game and forest stocks are
 in [ecology-dynamics-contract.md](ecology-dynamics-contract.md); migration and
@@ -344,7 +370,7 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
 1. The bytes decode as one JSON value and have no trailing non-whitespace data;
    otherwise the error wraps `ErrCorrupt`.
 2. `magic == "SIMU"`; otherwise `ErrNotArtifact`.
-3. `format_version == 12`; otherwise `ErrUnsupportedVersion`.
+3. `format_version == 13`; otherwise `ErrUnsupportedVersion`.
 4. `mechanisms` equals this build's registered mechanisms in count, name,
    phase, and stream; otherwise `ErrMechanismMismatch`.
 5. `Config.Validate()` passes; otherwise `ErrCorrupt`.
@@ -380,7 +406,12 @@ Each `Household` has `id` (integer, 1-based within the patch), `members`
 16. Every record has a non-empty unique `id`, a non-empty `medium`, an
     `event_id` that exists among the artifact's events, and an `author` that is
     empty or an entity in the artifact; otherwise `ErrCorrupt`.
-17. Every top-level settlement and every snapshot settlement has exactly three
+17. Every audit change has a non-empty registered mechanism name, a subject
+    that is an entity in the artifact, a non-negative time, field changes with
+    non-empty names and finite `before`/`after` values, unique known resource
+    kinds in `before_scarcity`/`after_scarcity`, and event references that
+    exist among the artifact's events; otherwise `ErrCorrupt`.
+18. Every top-level settlement and every snapshot settlement has exactly three
     `resources` entries whose kinds are `food`, `water`, `fuel` in that order,
     each stock finite and non-negative, finite `game` and `forest` in `[0, 1]`,
     a finite `need_satisfaction` in `[0, 1]`, and a `scarcity` list of unique

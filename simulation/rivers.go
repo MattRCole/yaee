@@ -146,6 +146,12 @@ func NewRiverMap(w *yaee.World, minDrainageKm2 float64) (*RiverMap, error) {
 
 // strahlerOrders computes the Strahler stream order of every sample from a
 // receiver array, and rejects cycles.
+//
+// Headwaters (samples with no donors) have order 1. A receiver takes its
+// largest donor order, plus one when two or more donors share that largest
+// order (docs/rivers-contract.md section 2). Donors are processed in
+// topological order, and each sample's order is finalized only once all of its
+// donors have been processed, so the result does not depend on sample order.
 func strahlerOrders(receiver []int32) ([]int, error) {
 	n := len(receiver)
 	donors := make([]int32, n)
@@ -154,7 +160,11 @@ func strahlerOrders(receiver []int32) ([]int, error) {
 			donors[r]++
 		}
 	}
+	// Until a sample is queued, order holds its largest donor order so far and
+	// maxDonors counts its donors at that order. Both are finalized when the
+	// sample's last donor is processed.
 	order := make([]int, n)
+	maxDonors := make([]int32, n)
 	queue := make([]int32, 0, n)
 	for i := 0; i < n; i++ {
 		if donors[i] == 0 {
@@ -171,13 +181,16 @@ func strahlerOrders(receiver []int32) ([]int, error) {
 		switch {
 		case order[u] > order[v]:
 			order[v] = order[u]
-		case order[u] == order[v] && order[v] > 0:
-			order[v]++
+			maxDonors[v] = 1
+		case order[u] == order[v]:
+			maxDonors[v]++
 		}
 		donors[v]--
 		if donors[v] == 0 {
 			if order[v] == 0 {
 				order[v] = 1
+			} else if maxDonors[v] >= 2 {
+				order[v]++
 			}
 			queue = append(queue, v)
 		}

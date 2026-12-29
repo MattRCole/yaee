@@ -302,7 +302,7 @@ field. Command flags for `simulation run`:
 
 ## 8. Artifact and version
 
-- Module `Version` is `0.13.0-alpha` and `ArtifactFormatVersion` is `12`.
+- Module `Version` is `0.14.0-alpha` and `ArtifactFormatVersion` is `13`.
 - `Settlement` loses the `literate` JSON member.
 - `Event` gains `author` after `subjects`, omitted when empty.
 - Entities/relations created by `foundSociety` are stored in the artifact's

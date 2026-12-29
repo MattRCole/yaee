@@ -8,18 +8,20 @@ and writes a simulation artifact that can be queried for what happened
 It is a separate Go module, `github.com/mattrcole/yaee/simulation`, nested in
 the yaee repository with a `replace` directive to the parent module. It never
 changes a yaee datafile. `PLAN.md` is its architecture, decisions, and roadmap;
-`docs/` holds the normative contracts.
+`docs/` holds the normative contracts and
+[design principles](docs/design-principles.md).
 
 ## Status
 
-The module is at version `0.13.0-alpha`. It has the simulation kernel and the
+The module is at version `0.14.0-alpha`. It has the simulation kernel and the
 subsistence slice, a mechanism scheduler, a plural entity and relation store
 with a relation lifecycle, a first-class belief store, information transport
 with tellings, river/lake/freshwater hydrology, ecology-driven carrying
 capacity in the substrate, multi-resource needs with scarcity, dynamic game
 and forest stocks with over-hunting and deforestation, migration between
-settlements with satellite founding, and institutions, offices, people, and
-scarcity-driven raids:
+settlements with satellite founding, institutions, offices, people, and
+scarcity-driven raids, and the audit trail for mechanism-attributed state
+changes, multi-cause events, and belief decay:
 
 - a static `Substrate` read from a yaee world (coarse lat/lon cells with land
   fraction, elevation, temperature, precipitation, coastal distance, land,
@@ -35,8 +37,19 @@ scarcity-driven raids:
   silently covered by `settlement_founded`, with relations `holds_office`,
   `office_of`, and `located_at`;
 - an ordered mechanism schedule (phases; see `docs/mechanism-contract.md`) with
-  seven built-in mechanisms: `ecology`, `subsistence`, `information`, `census`,
-  `migration`, `conflict`, and `settlement-fate`;
+  eight built-in mechanisms: `ecology`, `subsistence`, `belief-decay`,
+  `information`, `census`, `migration`, `conflict`, and `settlement-fate`;
+- audit receipts for continuous state changes: every mechanism step that changes
+  a settlement's population, capacity, food, water, fuel, game, forest, need
+  satisfaction, or scarcity records a `Change` naming the mechanism, subject,
+  fields before and after, events emitted for that subject, and reason; `Changes`
+  and `QueryChanges` read them (`docs/audit-contract.md`);
+- same-step `Contributors` on multi-cause events (`famine`, `scarcity`,
+  `migration`, `raid`, `settlement_abandoned`), so `Explain` sees every
+  enabling event of a step;
+- belief decay for telling-derived beliefs: each step scales account
+  confidences by `1 - BeliefDecayPerStep`, records a `Change`, and forgets a
+  belief below confidence 0.1 with a `belief_forgotten` event;
 - event `Author` (the chronicle institution for recorded events at literate
   settlements) and automatic record authorship from it;
 - a sample-level river map derived from erosion's `drainage_area` and
@@ -82,9 +95,10 @@ scarcity-driven raids:
   relations can be ended later, and as-of queries find who had authority at a
   place at a past time;
 - first-class `Belief` state (holder, proposition, numeric/label value,
-  confidence, source, as-of day, provenance), snapshotted at every time, with
-  GM `SetBelief` and as-of `QueryBeliefs`; beliefs never live as fields on a
-  settlement and are never promoted to truth;
+  confidence, source, as-of day, provenance, accounts), snapshotted at every
+  time, with GM `SetBelief` and as-of `QueryBeliefs`; beliefs never live as
+  fields on a settlement and are never promoted to truth; beliefs from tellings
+  decay unless refreshed, and each decay is receipted;
 - an overland transport graph between settlements (each settlement joined to its
   `TravelNeighbors` nearest settlements by great-circle distance, at
   `TravelSpeedKmPerDay`) and first-class `Telling`s: news of a famine travels
@@ -190,6 +204,8 @@ do, and each journals what it did.
 | `LakeMap` | Sample-level lake/basin map from a yaee world: counts, max depth, and `LakeSegment`s with lat/lon, floor elevation, spill elevation, and depth. |
 | `MechanismInfo` | The name, phase, stream, and description of one registered mechanism. |
 | `Event` | One immutable journal entry: id, branch, sequence, time, type, subjects, author, before/after fields, cause, contributors, reason, importance, recorded flag, evidence, detail. |
+| `Change` | One attributable state change during a mechanism step: time, mechanism, subject, changed fields before/after, scarcity before/after, emitted events, reason. |
+| `FieldChange` | One changed numeric field: name, before, after. |
 | `Snapshot` | The authoritative settlement state at one time, plus total population. |
 | `Patch` | Materialized fine detail for one settlement: households with members and workers. |
 | `Engine` | One branch of one running simulation. |
@@ -215,11 +231,14 @@ do, and each journals what it did.
 | `rivers.go` | `RiverMap`, `RiverSegment`, `NewRiverMap`, Strahler order, and the drainage attribute constants |
 | `lakes.go` | `LakeMap`, `LakeSegment`, `NewLakeMap`, and the lake attribute constants |
 | `engine.go` | `Engine`, `New`, `Settlement`, `Snapshot`, `Advance`, step, subsistence, update helpers |
+| `audit.go` | `Change`, `FieldChange`, `ChangeQuery`, `Changes`, `QueryChanges`, mechanism-attributed state deltas, `Contributors` helper, and belief decay |
 | `commands.go` | `Materialize`, `Override`, `Branch` |
 | `query.go` | `Query`, `QueryEvents`, `Explain` and their types |
 | `artifact.go` | `Write`, `Read`, `Marshal`, artifact magic, format and module version |
 | `internal/cerrs` | Constant sentinel errors |
 | `cmd/simulation` | The development command |
+| `docs/design-principles.md` | Guiding principles for shared state, the audit route, observability, noisy loops, complexity, and build order |
+| `docs/audit-contract.md` | `Change` audit receipts, `Contributors` rules, and belief decay/forgetting |
 | `docs/mechanism-contract.md` | Mechanism registration, phases, streams, and step order |
 | `docs/entity-contract.md` | Entities, typed relations, validity intervals, and as-of queries |
 | `docs/information-contract.md` | Transport graph, tellings, delivery, relay decay, arrival and belief rules |
@@ -255,6 +274,7 @@ cfg.RaidChance = 0.25         // per-step probability a scarce settlement raids
                                 // a richer neighbour; 0 disables raids
 cfg.RaidShare = 0.1           // share of population raiding and of defender food
 cfg.RaidMortality = 0.1       // share of raiders dying on each side
+cfg.BeliefDecayPerStep = 0.1  // confidence lost per step by unreinforced telling beliefs
 err := cfg.Validate()
 ```
 
@@ -274,6 +294,23 @@ res, err := eng.Query(simulation.FactQuery{
 })
 evs := eng.QueryEvents(simulation.EventQuery{Type: simulation.EventFamine})
 chain, err := eng.Explain(simulation.EventID("evt-000012"))
+
+// Audit receipts for continuous state changes.
+changes := eng.QueryChanges(simulation.ChangeQuery{
+    Subject: "settlement-0001", Mechanism: "subsistence", Field: "population",
+})
+for _, c := range changes {
+    _ = c.Time       // day at the end of the step
+    _ = c.Mechanism  // e.g. "subsistence", "ecology", "belief-decay"
+    _ = c.Subject
+    for _, fc := range c.Changes {
+        _ = fc.Name  // population, food, game, belief.<prop>.confidence, ...
+        _ = fc.Before
+        _ = fc.After
+    }
+    _ = c.Events     // journal events emitted for the subject in that step
+    _ = c.Reason
+}
 ```
 
 Changing state (journaled):
@@ -381,11 +418,13 @@ cd simulation
 go run ./cmd/simulation run -in ../tmp/erosion-in.yaee -out ../tmp/sim.json \
   -seed 7 -years 20 -cell-degrees 30
 
+
 # Query truth, record, or belief.
 go run ./cmd/simulation query -in ../tmp/sim.json -view truth -property population
 
-# List events, print a readable timeline, or explain one.
+# List events, list audit changes, print a readable timeline, or explain one.
 go run ./cmd/simulation events -in ../tmp/sim.json -type famine -min-importance 0.8
+go run ./cmd/simulation changes -in ../tmp/sim.json -subject settlement-0001 -mechanism subsistence -field population
 go run ./cmd/simulation log -in ../tmp/sim.json -settlement settlement-0001
 go run ./cmd/simulation log -in ../tmp/sim.json -view record > ../tmp/sim.log
 go run ./cmd/simulation explain -in ../tmp/sim.json -event evt-000019
@@ -470,6 +509,7 @@ writes an artifact. Every other `Config` field keeps its `DefaultConfig` value.
 | `-raid-chance` | float64 | 0.25 | per-step probability that a scarce settlement raids a richer neighbour, 0 to 1; 0 disables raids |
 | `-raid-share` | float64 | 0.1 | share of population raiding and share of defender food sought, > 0 and <= 1 |
 | `-raid-mortality` | float64 | 0.1 | share of the raiding party that dies on each side, 0 to 1 |
+| `-belief-decay` | float64 | 0.1 | share of confidence a telling-derived belief loses per step without new evidence, 0 to 1 |
 
 `query`
 
@@ -490,6 +530,17 @@ writes an artifact. Every other `Config` field keeps its `DefaultConfig` value.
 | `-type` | string | all | event type |
 | `-min-importance` | float64 | 0 | least importance |
 | `-recorded-only` | bool | false | keep only recorded events |
+| `-from-days` | int64 | 0 | first day, inclusive |
+| `-to-days` | int64 | 0 | last day, inclusive; 0 means current time |
+
+`changes` lists audit change receipts from an artifact as JSON.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `-in` | string | required | simulation artifact |
+| `-subject` | string | all | only changes to this entity or settlement id |
+| `-mechanism` | string | all | only changes made by this mechanism |
+| `-field` | string | all | only changes to this field, such as `population` or `game` |
 | `-from-days` | int64 | 0 | first day, inclusive |
 | `-to-days` | int64 | 0 | last day, inclusive; 0 means current time |
 
@@ -620,7 +671,7 @@ count. This is how you advance an artifact after GM edits such as `tell`,
 `override`: `-in`, `-out`, `-settlement` (all required), `-population` (float64,
 default 0).
 `branch`: `-in`, `-out`, `-name` (all required).
-`version` prints `0.13.0-alpha`.
+`version` prints `0.14.0-alpha`.
 `help` prints command help.
 
 Every command prints JSON on standard output (except `log`, which prints text)
@@ -638,21 +689,22 @@ The same world, config, and command sequence give the same artifact bytes on
 the same CPU architecture; ARM and AMD may differ in floating-point rounding,
 as everywhere in this repository.
 
-The artifact records `simulation_version` (`0.13.0-alpha`), `format_version`
-(`12`), the mechanism schedule (including `ecology` before `subsistence`,
-`migration` between `census` and `conflict`, and `conflict` before
-`settlement-fate`), the
+The artifact records `simulation_version` (`0.14.0-alpha`), `format_version`
+(`13`), the mechanism schedule (including `ecology` before `subsistence`,
+`belief-decay` between `subsistence` and `information`, `migration` between
+`census` and `conflict`, and `conflict` before `settlement-fate`), the
 full `Config`, the embedded `Substrate`
 (including `Biome`, `Flora`, `Fauna`, `FloraAttribute`, `FaunaAttribute`, and
 its `Hash`), the `Branch` name, the `time_days`, the event sequence, every
 `Entity`, `Relation`, `Belief` (with its `Accounts`, `Uncertainty`, and
-error-bar inputs), `Telling`, and `Record`, every `Event`, every `Settlement`,
-every `Snapshot` (including the beliefs in force at its time), and every
-`Patch`. `Read` validates all of them (including ecology, belief-account, and
-record fields) and rebuilds the transport graph from the settlement positions.
-The exact layout is in `docs/artifact.md`; the belief, telling, and record
-rules are in `docs/query-contract.md`, `docs/information-contract.md`, and
-`docs/records-contract.md`.
+error-bar inputs), `Telling`, and `Record`, every `Event`, every `Change`,
+every `Settlement`, every `Snapshot` (including the beliefs in force at its
+time), and every `Patch`. `Read` validates all of them (including ecology,
+belief-account, record, and change fields) and rebuilds the transport graph
+from the settlement positions. The exact layout is in `docs/artifact.md`; the
+belief, telling, record, and audit rules are in `docs/query-contract.md`,
+`docs/information-contract.md`, `docs/records-contract.md`, and
+`docs/audit-contract.md`.
 
 ## Development
 
@@ -690,6 +742,10 @@ census gating and chronicle authorship, frozen beliefs after ending a
 chronicle, literate event/record authorship, exact raid events and guards,
 raid determinism/round-trip/branch isolation, and unknown event-author
 rejection (`society_test.go`),
+mechanism-attributed `Change` records, change query filters, scarcity
+transition receipts, same-step `Contributors` and `Explain` over them,
+telling-derived belief decay and forgetting, artifact round-trip and branch
+isolation of changes, and corrupt-change rejection (`audit_test.go`),
 determinism, invariants, causal chains, query
 views and gaps, artifact round trips and errors (including corrupt ecology,
 belief, record, resource, game/forest, and event-author fields), branch

@@ -198,7 +198,7 @@ Command flags for `simulation run`:
 
 ## 6. Artifact and validation
 
-- Module `Version` is `0.13.0-alpha` and `ArtifactFormatVersion` is `12`.
+- Module `Version` is `0.14.0-alpha` and `ArtifactFormatVersion` is `13`.
 - `Settlement` JSON members are, in order: `id`, `name`, `cell`, `lat_deg`,
   `lon_deg`, `population`, `resources`, `game`, `forest`, `need_satisfaction`,
   `scarcity` (omitted when empty), `capacity_persons`,

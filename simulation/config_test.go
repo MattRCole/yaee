@@ -113,6 +113,10 @@ func TestValidateRejectsEachField(t *testing.T) {
 		{"RaidMortality above one", func(c *Config) { c.RaidMortality = 1.1 }},
 		{"RaidMortality NaN", func(c *Config) { c.RaidMortality = math.NaN() }},
 		{"RaidMortality Inf", func(c *Config) { c.RaidMortality = math.Inf(1) }},
+		{"BeliefDecayPerStep negative", func(c *Config) { c.BeliefDecayPerStep = -0.1 }},
+		{"BeliefDecayPerStep above one", func(c *Config) { c.BeliefDecayPerStep = 1.1 }},
+		{"BeliefDecayPerStep NaN", func(c *Config) { c.BeliefDecayPerStep = math.NaN() }},
+		{"BeliefDecayPerStep Inf", func(c *Config) { c.BeliefDecayPerStep = math.Inf(1) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -60,7 +60,7 @@ Reads:
 ## 3. The information mechanism
 
 The `information` mechanism runs in `PhaseInformation` (15), after
-`subsistence` and before `census`.
+`belief-decay` (12) and `subsistence` (10) and before `census` (20).
 
 Each step, with `target` the end of the step:
 
@@ -165,6 +165,13 @@ happened anywhere.
 | `TellingDecay` | 0.85 | (0, 1] | confidence multiplier per relay hop |
 | `TellingDrift` | 0.25 | >= 0, finite | relative standard deviation of numeric drift per relay hop; 0 disables |
 | `FamineFearGrowthPenalty` | 0.5 | [0, 1] | share of growth removed at full `famine_nearby` confidence |
+| `BeliefDecayPerStep` | 0.1 | finite, [0, 1] | share of confidence a telling-derived belief loses per step without new evidence; 0 disables decay |
+
+Beliefs learned from tellings decay in the `belief-decay` mechanism at
+`PhaseBelief` (12), before new tellings are delivered, and are forgotten below
+confidence 0.1. Each decay is recorded as a `Change` and each forgetting as a
+`belief_forgotten` event. The exact formula, receipts, and config validation
+are in [audit-contract.md](audit-contract.md).
 
 ## 7. GM tellings
 

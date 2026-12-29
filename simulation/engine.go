@@ -210,6 +210,7 @@ type Engine struct {
 	nextRelation   int
 	nextBelief     int
 	events         []Event
+	changes        []Change
 	settlements    []Settlement
 	snapshots      []Snapshot
 	patches        map[string]*Patch
@@ -550,7 +551,10 @@ func (e *Engine) step() {
 	target := e.now + Time(e.cfg.StepDays)
 	stepIndex := uint64(e.now / Time(e.cfg.StepDays))
 	for _, m := range e.mechanisms {
+		before := e.captureAuditState()
+		eventsBefore := len(e.events)
 		m.step(e, stepIndex, target)
+		e.recordMechanismChanges(m.info().Name, before, e.events[eventsBefore:], target)
 	}
 	e.now = target
 	e.snapshots = append(e.snapshots, e.snapshot())
@@ -684,7 +688,7 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 		if cause == "" {
 			reason = "food stock exhausted with no recorded poor harvest"
 		}
-		famineID = e.emit(Event{
+		famineEvent := Event{
 			Time:       target,
 			Type:       EventFamine,
 			Subjects:   []string{s.ID},
@@ -700,7 +704,9 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 				"deaths":     fmt.Sprintf("%.6f", deaths),
 				"harvest":    fmt.Sprintf("%.6f", harvest),
 			},
-		})
+		}
+		e.attachContributors(&famineEvent, s.ID, EventOverhunting)
+		famineID = e.emit(famineEvent)
 		s.LastFamine = famineID
 		provenance := []EventID{famineID}
 		if cause != "" {
@@ -774,7 +780,7 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 		if rs.kind == ResourceFood {
 			cause = famineID
 		}
-		s.LastScarcity = e.emit(Event{
+		scarcityEvent := Event{
 			Time:     target,
 			Type:     EventScarcity,
 			Subjects: []string{s.ID},
@@ -800,7 +806,9 @@ func (e *Engine) stepSubsistence(index int, s *Settlement, stepIndex uint64, tar
 				"satisfaction": fmt.Sprintf("%.6f", rs.satisfaction),
 				"deaths":       fmt.Sprintf("%.6f", rs.deaths),
 			},
-		})
+		}
+		e.attachContributors(&scarcityEvent, s.ID, EventOverhunting, EventDeforestation)
+		s.LastScarcity = e.emit(scarcityEvent)
 	}
 	if len(scarcity) == 0 {
 		scarcity = nil
@@ -841,7 +849,7 @@ func (e *Engine) abandon(s *Settlement, target Time, cause EventID) {
 	s.Population = 0
 	s.Abandoned = true
 	delete(e.patches, s.ID)
-	e.emit(Event{
+	ev := Event{
 		Time:       target,
 		Type:       EventSettlementAbandoned,
 		Subjects:   []string{s.ID},
@@ -853,7 +861,9 @@ func (e *Engine) abandon(s *Settlement, target Time, cause EventID) {
 		Recorded:   e.isLiterate(s.ID) && 0.9 >= recordImportance,
 		Evidence:   Derived,
 		Detail:     map[string]string{"settlement": s.ID},
-	})
+	}
+	e.attachContributors(&ev, s.ID, EventFamine, EventScarcity)
+	e.emit(ev)
 }
 
 // emit assigns the next sequence number and ID, fills in the branch, resolves

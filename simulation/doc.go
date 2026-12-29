@@ -77,6 +77,13 @@
 // chronicle institution as their Author, and automatic records use it when set.
 // See docs/society-contract.md.
 //
+// Continuous state changes (growth, stocks, ecology, belief decay) are
+// recorded as Change receipts with mechanism, subject, before/after fields,
+// emitted events, and reason; Changes and QueryChanges read them. Multi-cause
+// events list same-step enabling events in Event.Contributors. Telling-derived
+// beliefs decay in the belief-decay mechanism and are forgotten below the
+// confidence floor. See docs/audit-contract.md and docs/design-principles.md.
+//
 // Start from DefaultConfig and a world produced by yaee:
 //
 //	cfg := simulation.DefaultConfig()

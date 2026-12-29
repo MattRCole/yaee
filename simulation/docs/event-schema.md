@@ -24,7 +24,7 @@ slices and maps with `omitempty` are omitted.
 | `Before` | `before` | Field[] | omitted when empty | Changed state before the event |
 | `After` | `after` | Field[] | omitted when empty | Changed state after the event |
 | `Cause` | `cause` | string | omitted when empty | ID of the event that directly caused this one |
-| `Contributors` | `contributors` | string[] | omitted when empty | Enabling event IDs, in journal order |
+| `Contributors` | `contributors` | string[] | omitted when empty | Other same-step enabling event IDs, in journal order |
 | `Reason` | `reason` | string | omitted when empty | Why the mechanism or actor did this |
 | `Importance` | `importance` | float64 | always | 0 to 1, captured when the event happens |
 | `Recorded` | `recorded` | bool | always | Whether it entered a durable in-world record |
@@ -62,7 +62,9 @@ slices and maps with `omitempty` are omitted.
 
 All event constants are in `simulation/event.go`. Unless noted, `subjects` is
 `[settlementID]`, the event's `branch` is the engine's branch, and `contributors`
-is empty.
+is empty. The rules for which same-step events populate `contributors`, and the
+separate `Change` receipts for continuous state changes, are in
+[audit-contract.md](audit-contract.md).
 
 Constants used below: `recordImportance = 0.2`;
 `harvest ~ Normal(HarvestMean, HarvestStdDev)` clamped to `[0.05, 2.5]`.
@@ -174,6 +176,8 @@ separate `scarcity` events (see below) and never in the famine's `deaths`.
   ConsumptionPerCapita)`).
 - `cause`: the settlement's `LastPoorHarvest` event ID, which may be from an
   earlier step, or empty when there is none.
+- `contributors`: same-step `overhunting` events for the settlement, in journal
+  order (omitted when none).
 - `reason`: `food stock exhausted`, or
   `food stock exhausted with no recorded poor harvest` when `cause` is empty.
 - `importance`: 0.85.
@@ -214,6 +218,8 @@ demand_r)` (1 when `demand_r <= 0`).
   water/fuel scarcity deaths).
 - `cause`: for food scarcity, the `famine` event ID of the same step when there
   was one; otherwise empty.
+- `contributors`: same-step `overhunting` or `deforestation` events for the
+  settlement, in journal order (omitted when none).
 - `reason`: `available supply below demand`.
 - `importance`: 0.5.
 - `recorded`: `isLiterate(settlementID) && 0.5 >= 0.2`, i.e. the settlement
@@ -245,6 +251,8 @@ selection rules are in [migration-contract.md](migration-contract.md).
 - `after`: `from_population` (source after), `to_population` (destination
   after), `migrants` (people moved).
 - `cause`: the source's `LastScarcity` event ID, or empty when none.
+- `contributors`: same-step `scarcity` events for the source other than
+  `cause`, in journal order (omitted when none).
 - `reason`: `population left a scarce settlement for one with more room`.
 - `importance`: 0.4.
 - `recorded`: `isLiterate(src.ID) || isLiterate(dst.ID)`.
@@ -264,6 +272,8 @@ deaths and births or at the start of a step if a previous override left it at 0.
 - `before`: `population` (the value just below 1, or 0).
 - `after`: `population` = 0.
 - `cause`: the `famine` event of the same step, or empty.
+- `contributors`: same-step `famine` or `scarcity` events for the settlement
+  other than `cause`, in journal order (omitted when none).
 - `reason`: `population fell below one person`.
 - `importance`: 0.9.
 - `recorded`: `isLiterate(settlementID)`.
@@ -285,6 +295,8 @@ full trigger and formula are in [society-contract.md](society-contract.md).
   `defender_food`, `attacker_deaths`, `defender_deaths`, `loot` (all after the
   raid).
 - `cause`: the attacker's `LastScarcity` event ID, or empty when none.
+- `contributors`: same-step `scarcity` events for the attacker other than
+  `cause`, in journal order (omitted when none).
 - `reason`: `a scarce settlement raided a neighbour for food`.
 - `importance`: 0.7.
 - `recorded`: `isLiterate(attacker.ID) || isLiterate(defender.ID)`.
@@ -428,6 +440,20 @@ Written by `SetBelief`.
 - `evidence`: `observed`.
 - `detail`: `holder`, `proposition`, `label`.
 
+### `belief_forgotten`
+
+Written by the `belief-decay` mechanism when a telling-derived belief's confidence decays below the belief floor (`minBeliefConfidence = 0.1`). The full decay rule is in [audit-contract.md](audit-contract.md).
+
+- `subjects`: `[holder entity ID]`.
+- `before`: `confidence` of the belief before it was forgotten.
+- `after`: `confidence` = 0.
+- `reason`: `belief confidence fell below the belief floor without new evidence`.
+- `importance`: 0.1.
+- `recorded`: false.
+- `evidence`: `derived`.
+- `detail`: `holder`, `proposition`, `confidence_before`, `confidence_after` (`"0.000000"`), `accounts` (decimal count of accounts).
+- Side effect: the belief is removed from the belief store. Each prior decay step is recorded as a `Change` with mechanism `belief-decay` and field `belief.<proposition>.confidence`; the forgetting step's `Change` has `after: 0` and this event's ID in `events`.
+
 ### `telling_sent`
 
 Written by the `information` mechanism for each hop of a telling (the first hop of famine news, or a relay). The details are in [information-contract.md](information-contract.md).
@@ -466,7 +492,7 @@ Written by `AddRecord`.
 
 ## 3. Order of events
 
-Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `ecology` events for every settlement, then all `subsistence` events for every settlement, then all `information` events (deliveries first, then new famine news), then all `census` events, then all `migration` events (migrations first, then satellite foundings), then all `conflict` events (raids), then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order (for migration, the settlement count is fixed at the start of the mechanism, so newly founded satellites are not visited again in the same step). Within one settlement's ecology update the order is `overhunting`, then `deforestation`; because the ecology phase runs before subsistence, those events precede that settlement's subsistence events in a step. Within one settlement's subsistence step the order is `poor_harvest` (if any), `famine` (if food shortfall), then `scarcity` events in resource order food, water, fuel for transitions only. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism. Version 0.10.0-alpha added the `scarcity` event type and multi-resource needs. Version 0.11.0-alpha added the `ecology` mechanism and the `overhunting` and `deforestation` event types. Version 0.12.0-alpha added the `migration` mechanism, the `migration` event type, and satellite `settlement_founded` events. Version 0.13.0-alpha added the `conflict` mechanism (phase 27) and the `raid` event type.
+Events are emitted in the order the mechanisms run in a step, which is phase order (see [mechanism-contract.md](mechanism-contract.md)): all `ecology` events for every settlement, then all `subsistence` events for every settlement, then all `belief-decay` events (`belief_forgotten` when a belief falls below the floor), then all `information` events (deliveries first, then new famine news), then all `census` events, then all `migration` events (migrations first, then satellite foundings), then all `conflict` events (raids), then all `settlement-fate` events. Within a mechanism, settlements are visited in founding order (for migration, the settlement count is fixed at the start of the mechanism, so newly founded satellites are not visited again in the same step). Within one settlement's ecology update the order is `overhunting`, then `deforestation`; because the ecology phase runs before subsistence, those events precede that settlement's subsistence events in a step. Within one settlement's subsistence step the order is `poor_harvest` (if any), `famine` (if food shortfall), then `scarcity` events in resource order food, water, fuel for transitions only. In version 0.1.0-alpha the subsistence, census, and fate events were interleaved per settlement; 0.2.0-alpha changed the order but not the state reached for a given seed. Version 0.5.0-alpha added the `information` mechanism. Version 0.10.0-alpha added the `scarcity` event type and multi-resource needs. Version 0.11.0-alpha added the `ecology` mechanism and the `overhunting` and `deforestation` event types. Version 0.12.0-alpha added the `migration` mechanism, the `migration` event type, and satellite `settlement_founded` events. Version 0.13.0-alpha added the `conflict` mechanism (phase 27) and the `raid` event type. Version 0.14.0-alpha added the `belief-decay` mechanism (phase 12), the `belief_forgotten` event type, same-step `contributors` on multi-cause events, and the `Change` audit records (see [audit-contract.md](audit-contract.md)).
 
 ## 4. Recording rules
 
@@ -487,9 +513,9 @@ Events are emitted in the order the mechanisms run in a step, which is phase ord
   is 0.7.
 - GM commands (`patch_materialized`, `estimate_revised`, `override_applied`)
   set `Recorded = true`; `branch_created`, `entity_added`, `relation_added`,
-  `relation_ended`, `belief_set`, and `telling_sent` set `Recorded = false`.
-  `telling_arrived` is recorded iff the receiving settlement has an active
-  chronicle chain.
+  `relation_ended`, `belief_set`, `belief_forgotten`, and `telling_sent` set
+  `Recorded = false`. `telling_arrived` is recorded iff the receiving settlement
+  has an active chronicle chain.
 - When a recorded event is emitted with an empty `Author` and a subject whose
   chronicle chain is active at `e.now`, `emit` sets `Author` to that chronicle
   institution ID. Automatic record creation uses `Event.Author` when non-empty,

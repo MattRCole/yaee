@@ -206,6 +206,51 @@ type CausalChain struct {
   consequence. Each included event is cloned.
 - Both slices are `[]` when empty.
 
+## 4a. `Changes` and `QueryChanges`
+
+Continuous state changes and other mechanism-attributed changes that are not
+one event per settlement per step are recorded as `Change` objects. The full
+rules are in [audit-contract.md](audit-contract.md).
+
+```go
+type FieldChange struct {
+    Name   string  `json:"name"`
+    Before float64 `json:"before"`
+    After  float64 `json:"after"`
+}
+
+type Change struct {
+    Time           Time           `json:"time_days"`
+    Mechanism      string         `json:"mechanism"`
+    Subject        string         `json:"subject"`
+    Changes        []FieldChange  `json:"changes"`
+    BeforeScarcity []ResourceKind `json:"before_scarcity,omitempty"`
+    AfterScarcity  []ResourceKind `json:"after_scarcity,omitempty"`
+    Events         []EventID      `json:"events,omitempty"`
+    Reason         string         `json:"reason,omitempty"`
+}
+
+type ChangeQuery struct {
+    Subject   string `json:"subject,omitempty"`
+    Mechanism string `json:"mechanism,omitempty"`
+    Field     string `json:"field,omitempty"`
+    From      Time   `json:"from_days,omitempty"`
+    To        Time   `json:"to_days,omitempty"`
+}
+```
+
+- `Changes() []Change` returns a deep copy of every change in recording order.
+- `QueryChanges(q ChangeQuery) []Change` filters on every non-empty field:
+  `Subject` matches the entity whose state changed, `Mechanism` the registered
+  mechanism name, `Field` a `FieldChange.Name` (such as `population`, `food`,
+  `game`, or `belief.famine_nearby.confidence`), and `From`/`To` the inclusive
+  time bounds (`To` 0 means now). It returns `[]` when nothing matches.
+- Both are pure reads and change nothing.
+- Tracked settlement fields are `population`, `capacity`, `food`, `water`,
+  `fuel`, `game`, `forest`, and `need_satisfaction`; `Scarcity` changes are
+  carried by `BeforeScarcity`/`AfterScarcity`. `Events` lists the journal events
+  emitted by that mechanism for that subject in that step.
+
 ## 5. Entities and relations
 
 The full contract is [entity-contract.md](entity-contract.md). In short:
@@ -302,6 +347,13 @@ type Belief struct {
   returns the belief.
 - Every snapshot holds the beliefs in force at its time, so as-of belief queries
   use the same snapshot mechanism as other views.
+- Beliefs whose source is `telling` decay each step by `BeliefDecayPerStep`
+  (default 0.1) in the `belief-decay` mechanism, which runs before
+  `information`; each decay writes a `Change` with mechanism `belief-decay` and
+  field `belief.<proposition>.confidence`. When confidence falls below 0.1 the
+  belief is removed and a `belief_forgotten` event is journaled. Local beliefs
+  (founding, census, observation, myth, GM) do not decay. See
+  [audit-contract.md](audit-contract.md).
 
 ## 7. Tellings and transport
 
@@ -331,9 +383,10 @@ The full contract is [information-contract.md](information-contract.md).
 ## 8. Purity
 
 `Query`, `QueryEvents`, `QueryBeliefs`, `QueryTellings`, `QueryRelations`,
-`TravelEdges`, `Tellings`, `Records`, `QueryRecords`, `Explain`, and the entity
-and relation read methods do not modify the engine, do not create patches, and
-do not emit events. Only commands change state: `Advance`, `Override`,
+`QueryChanges`, `Changes`, `TravelEdges`, `Tellings`, `Records`, `QueryRecords`,
+`Explain`, and the entity and relation read methods do not modify the engine, do
+not create patches, and do not emit events. Only commands change state:
+`Advance`, `Override`,
 `Materialize`, `Branch`, `AddEntity`, `AddRelation`, `EndRelation`,
 `SetBelief`, `Tell`, and `AddRecord`. Every command's change is journaled
 (see [event-schema.md](event-schema.md)).

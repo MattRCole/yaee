@@ -17,9 +17,9 @@ const (
 	ArtifactMagic = "SIMU"
 	// ArtifactFormatVersion is the format version Write produces and Read
 	// accepts.
-	ArtifactFormatVersion = 12
+	ArtifactFormatVersion = 13
 	// Version is the simulation module version recorded in artifacts.
-	Version = "0.13.0-alpha"
+	Version = "0.14.0-alpha"
 )
 
 // ErrMechanismMismatch means the mechanisms recorded in the artifact differ
@@ -50,6 +50,7 @@ type artifact struct {
 	Tellings          []Telling         `json:"tellings"`
 	Records           []Record          `json:"records"`
 	Events            []Event           `json:"events"`
+	Changes           []Change          `json:"changes"`
 	Settlements       []Settlement      `json:"settlements"`
 	Snapshots         []Snapshot        `json:"snapshots"`
 	Patches           map[string]*Patch `json:"patches"`
@@ -79,6 +80,13 @@ func (e *Engine) Write(w io.Writer) error {
 	records := e.records
 	if records == nil {
 		records = []Record{}
+	}
+	changes := make([]Change, len(e.changes))
+	for i, c := range e.changes {
+		changes[i] = c.clone()
+		if changes[i].Changes == nil {
+			changes[i].Changes = []FieldChange{}
+		}
 	}
 	settlements := make([]Settlement, len(e.settlements))
 	for i, s := range e.settlements {
@@ -114,6 +122,7 @@ func (e *Engine) Write(w io.Writer) error {
 		Tellings:          tellings,
 		Records:           records,
 		Events:            e.events,
+		Changes:           changes,
 		Settlements:       settlements,
 		Snapshots:         snapshots,
 		Patches:           e.patches,
@@ -224,6 +233,9 @@ func Read(r io.Reader) (*Engine, error) {
 	if err := checkRecordList(a.Records, entityIDs, eventIDs); err != nil {
 		return nil, err
 	}
+	if err := checkChangeList(a.Changes, entityIDs, eventIDs); err != nil {
+		return nil, err
+	}
 	for i, s := range a.Settlements {
 		if err := checkSettlement(s, fmt.Sprintf("settlement %d", i)); err != nil {
 			return nil, err
@@ -260,6 +272,10 @@ func Read(r io.Reader) (*Engine, error) {
 	if records == nil {
 		records = []Record{}
 	}
+	changes := a.Changes
+	if changes == nil {
+		changes = []Change{}
+	}
 	eng := &Engine{
 		cfg:            a.Config,
 		sub:            a.Substrate,
@@ -282,6 +298,7 @@ func Read(r io.Reader) (*Engine, error) {
 		beliefs:        beliefs,
 		tellings:       tellings,
 		records:        records,
+		changes:        changes,
 	}
 	eng.travel = buildTravelGraph(eng.settlements, eng.sub.RadiusKm, eng.cfg)
 	return eng, nil
@@ -459,6 +476,51 @@ func checkRecordList(records []Record, entityIDs map[string]bool, eventIDs map[E
 		}
 		if rec.Author != "" && !entityIDs[rec.Author] {
 			return fmt.Errorf("%w: record %q names an unknown author %q", ErrCorrupt, rec.ID, rec.Author)
+		}
+	}
+	return nil
+}
+
+// checkChangeList validates audit change records.
+func checkChangeList(changes []Change, entityIDs map[string]bool, eventIDs map[EventID]bool) error {
+	knownMechanisms := make(map[string]bool)
+	for _, m := range Mechanisms() {
+		knownMechanisms[m.Name] = true
+	}
+	for i, c := range changes {
+		if c.Mechanism == "" || !knownMechanisms[c.Mechanism] {
+			return fmt.Errorf("%w: change %d names unknown mechanism %q", ErrCorrupt, i, c.Mechanism)
+		}
+		if c.Subject == "" || !entityIDs[c.Subject] {
+			return fmt.Errorf("%w: change %d names an unknown subject %q", ErrCorrupt, i, c.Subject)
+		}
+		if c.Time < 0 {
+			return fmt.Errorf("%w: change %d has negative time %d", ErrCorrupt, i, c.Time)
+		}
+		for j, fc := range c.Changes {
+			if fc.Name == "" {
+				return fmt.Errorf("%w: change %d field %d has an empty name", ErrCorrupt, i, j)
+			}
+			if math.IsNaN(fc.Before) || math.IsInf(fc.Before, 0) || math.IsNaN(fc.After) || math.IsInf(fc.After, 0) {
+				return fmt.Errorf("%w: change %d field %q is not finite", ErrCorrupt, i, fc.Name)
+			}
+		}
+		for _, list := range [][]ResourceKind{c.BeforeScarcity, c.AfterScarcity} {
+			seen := make(map[ResourceKind]bool, len(list))
+			for _, k := range list {
+				if !isKnownResource(k) {
+					return fmt.Errorf("%w: change %d names unknown resource %q", ErrCorrupt, i, k)
+				}
+				if seen[k] {
+					return fmt.Errorf("%w: change %d lists resource %q twice", ErrCorrupt, i, k)
+				}
+				seen[k] = true
+			}
+		}
+		for _, id := range c.Events {
+			if !eventIDs[id] {
+				return fmt.Errorf("%w: change %d references unknown event %q", ErrCorrupt, i, id)
+			}
 		}
 	}
 	return nil

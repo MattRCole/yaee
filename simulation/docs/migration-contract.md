@@ -222,7 +222,7 @@ settlement list.
 
 ## 4. Artifact implications
 
-- Module `Version` is `0.13.0-alpha` and `ArtifactFormatVersion` is `12`.
+- Module `Version` is `0.14.0-alpha` and `ArtifactFormatVersion` is `13`.
 - `Settlement` gained `last_scarcity_event` in format 11 and no longer carries
   `literate` since format 12; literacy is the active chronicle chain in
   `entities`/`relations`. No extra numeric validation is applied to

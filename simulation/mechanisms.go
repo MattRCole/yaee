@@ -19,6 +19,9 @@ const (
 	// PhaseSubsistence is where production, consumption, food, water, and
 	// fuel stocks, famine, scarcity, and population growth run.
 	PhaseSubsistence Phase = 10
+	// PhaseBelief is where unreinforced telling-derived beliefs decay and
+	// are forgotten.
+	PhaseBelief Phase = 12
 	// PhaseInformation is where tellings are delivered and sent.
 	PhaseInformation Phase = 15
 	// PhaseSociety is where censuses, records, beliefs, and institutions
@@ -43,6 +46,8 @@ func (p Phase) String() string {
 		return "ecology"
 	case PhaseSubsistence:
 		return "subsistence"
+	case PhaseBelief:
+		return "belief"
 	case PhaseInformation:
 		return "information"
 	case PhaseSociety:
@@ -140,6 +145,7 @@ func mechanismInfos(ms []mechanism) []MechanismInfo {
 func init() {
 	registerMechanism(ecologyMechanism{})
 	registerMechanism(subsistenceMechanism{})
+	registerMechanism(beliefDecayMechanism{})
 	registerMechanism(informationMechanism{})
 	registerMechanism(censusMechanism{})
 	registerMechanism(migrationMechanism{})
@@ -247,6 +253,22 @@ func (subsistenceMechanism) step(e *Engine, stepIndex uint64, target Time) {
 		}
 		e.stepSubsistence(i, s, stepIndex, target)
 	}
+}
+
+// beliefDecayMechanism decays beliefs that arrived as tellings and forgets
+// them below the belief confidence floor.
+type beliefDecayMechanism struct{}
+
+func (beliefDecayMechanism) info() MechanismInfo {
+	return MechanismInfo{
+		Name:        "belief-decay",
+		Phase:       PhaseBelief,
+		Description: "Decays the confidence of beliefs learned from tellings that have not been refreshed, and forgets them below the belief floor.",
+	}
+}
+
+func (beliefDecayMechanism) step(e *Engine, stepIndex uint64, target Time) {
+	e.decayBeliefs(target)
 }
 
 // informationMechanism delivers due tellings, updates receivers' beliefs,
@@ -544,7 +566,7 @@ func (migrationMechanism) step(e *Engine, stepIndex uint64, target Time) {
 			reconcilePatch(p, dst.Population)
 		}
 
-		e.emit(Event{
+		ev := Event{
 			Time:     target,
 			Type:     EventMigration,
 			Subjects: []string{srcID, dstID},
@@ -569,7 +591,9 @@ func (migrationMechanism) step(e *Engine, stepIndex uint64, target Time) {
 				"from_need_satisfaction": fmt.Sprintf("%.6f", srcNeed),
 				"to_need_satisfaction":   fmt.Sprintf("%.6f", dstNeed),
 			},
-		})
+		}
+		e.attachContributors(&ev, srcID, EventScarcity)
+		e.emit(ev)
 	}
 
 	// 2. Satellite founding. Only settlements that existed at the start of the
@@ -816,7 +840,7 @@ func (conflictMechanism) step(e *Engine, stepIndex uint64, target Time) {
 
 		_, _, attackerLeader, _ := e.speakerAt(s.ID)
 		_, _, defenderLeader, _ := e.speakerAt(dst.ID)
-		e.emit(Event{
+		ev := Event{
 			Time:     target,
 			Type:     EventRaid,
 			Subjects: []string{s.ID, dst.ID},
@@ -852,7 +876,9 @@ func (conflictMechanism) step(e *Engine, stepIndex uint64, target Time) {
 				"attacker_leader":       attackerLeader,
 				"defender_leader":       defenderLeader,
 			},
-		})
+		}
+		e.attachContributors(&ev, s.ID, EventScarcity)
+		e.emit(ev)
 	}
 }
 
