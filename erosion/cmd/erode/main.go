@@ -198,6 +198,14 @@ func run() error {
 				}
 			}
 			if runoffAttribute == "" && manifest != nil {
+				if _, ok := manifest.Find(worlddir.RoleClimateDownscaled); ok {
+					downscaledPath, err := worlddir.Resolve(*world, worlddir.RoleClimateDownscaled)
+					if err != nil {
+						return err
+					}
+					opts.DownscaledClimateDir = filepath.Dir(downscaledPath)
+					extraDomainInputs = appendInputRole(extraDomainInputs, worlddir.RoleClimateDownscaled)
+				}
 				if _, ok := manifest.Find(worlddir.RoleClimateGrid); ok {
 					gridPath, err := worlddir.Resolve(*world, worlddir.RoleClimateGrid)
 					if err != nil {

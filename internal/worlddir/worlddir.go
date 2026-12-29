@@ -49,6 +49,8 @@ const (
 	RoleClimateMonthly = "climate-monthly"
 	// RoleClimateGrid is the portable native-grid climate layer.
 	RoleClimateGrid = "climate-grid"
+	// RoleClimateDownscaled is the climate downscaled onto the erosion domain.
+	RoleClimateDownscaled = "climate-downscaled"
 	// RoleClimateWorld is the world datafile with attached climate attributes.
 	RoleClimateWorld = "climate-world"
 	// RoleSimulation is the simulation artifact.
@@ -77,6 +79,8 @@ const (
 	FormatPlaSiCMonthly = "plasic-monthly"
 	// FormatClimateGrid is the portable native-grid climate layer format.
 	FormatClimateGrid = "climate-grid"
+	// FormatClimateDownscaled is the downscaled climate layer format.
+	FormatClimateDownscaled = "climate-downscaled"
 	// FormatSimulation is the simulation JSON format.
 	FormatSimulation = "simu-json"
 )
@@ -142,13 +146,14 @@ type rawFile struct {
 }
 
 var knownFormats = map[string]bool{
-	FormatYAEEDATA:      true,
-	FormatFeatureStack:  true,
-	FormatErosionDomain: true,
-	FormatPlaSiCSurface: true,
-	FormatPlaSiCMonthly: true,
-	FormatClimateGrid:   true,
-	FormatSimulation:    true,
+	FormatYAEEDATA:          true,
+	FormatFeatureStack:      true,
+	FormatErosionDomain:     true,
+	FormatPlaSiCSurface:     true,
+	FormatPlaSiCMonthly:     true,
+	FormatClimateGrid:       true,
+	FormatClimateDownscaled: true,
+	FormatSimulation:        true,
 }
 
 // Load reads and validates <dir>/manifest.json.

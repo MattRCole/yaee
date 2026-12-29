@@ -63,22 +63,31 @@ go run ./cmd/weather attach \
   -out ../tmp/tune25-baked-eroded-climate.yaee \
   -land-attribute eroded_elevation \
   -manifest ../tmp/plasic-climate/artifact-manifest.json
+
+# 4. Downscale the coarse GCM grid onto the erosion domain's high-resolution
+# surface (continents only, smooth blend to the GCM across the shoreline).
+go run ./cmd/weather downscale -world ../tmp/worlds/seed-1
 ```
 
-All three commands also accept `-world DIR` with a world directory (format in
+All four commands also accept `-world DIR` with a world directory (format in
 [`docs/world-directory.md`](../docs/world-directory.md)). `surface` defaults its
 input to the directory's `erosion-world` then `base` role and its output to
 `DIR/climate/surface`; `run` defaults `-data-dir` and `-monthly-dir` to
 `DIR/climate/surface` and `DIR/climate/monthly`; `attach` defaults its input to
-`erosion-world` then `base` and `-monthly` to `DIR/climate/monthly`. `run` and
-`attach` write the portable native grid as the `climate-grid` role
-(`DIR/climate/grid/climate.json` plus `lat.f64`, `lon.f64`, `tas_monthly.f64`,
-`pr_monthly.f64`); simulation and the viewer read it directly without a
-`climate-world` file. `attach -world` writes only `climate-grid` by default;
-pass `-write-world` to also write the sample-grid `climate/world.yaee` as the
-`climate-world` role (it defaults the input to `erosion-world` then `base`).
-The format is in [`docs/world-directory.md`](../docs/world-directory.md) section
-8.
+`erosion-world` then `base` and `-monthly` to `DIR/climate/monthly`; `downscale`
+defaults `-climate`, `-domain`, and `-out` to `DIR/climate/grid`,
+`DIR/erosion/domain`, and `DIR/climate/downscaled`. `run` and `attach` write the
+portable native grid as the `climate-grid` role (`DIR/climate/grid/climate.json`
+plus `lat.f64`, `lon.f64`, `tas_monthly.f64`, `pr_monthly.f64`,
+`ua_lowest_monthly.f64`, `va_lowest_monthly.f64`); simulation and the viewer
+read it directly without a `climate-world` file. `attach -world` writes only
+`climate-grid` by default; pass `-write-world` to also write the sample-grid
+`climate/world.yaee` as the `climate-world` role (it defaults the input to
+`erosion-world` then `base`). `downscale` writes the `climate-downscaled` role
+(`DIR/climate/downscaled/climate.json` plus `tas_monthly.f64`,
+`pr_monthly.f64`, `runoff.f64`), indexed by the erosion-domain node order.
+The formats are in [`docs/world-directory.md`](../docs/world-directory.md)
+sections 8 and 9.
 
 ```sh
 cd weather
@@ -102,6 +111,9 @@ If `mpirun` is not on `PATH`, pass `-mpirun /usr/lib64/openmpi/bin/mpirun`
 6. cold-start 3-D-ocean PlaSiC run on the eroded surface;
 7. attach the final climate to the eroded world.
 
+After the final attach, `weather downscale -world "$WORLD"` maps the GCM climate
+onto the erosion domain (the script does not run it).
+
 Run from the repository root:
 
 ```sh
@@ -116,6 +128,44 @@ erosion steps; override with `SLAB_YEARS`, `FINAL_YEARS`, `EROSION_STEPS`,
 `MPIRUN`, and `RANKS`. The script does not try to reuse a warm start across a
 changed surface: PlaSiC’s warm start ignores `--data-dir` and restores orography
 and land mask from the restart, and a restart cannot change resolution.
+
+## Downscaling
+
+`weather downscale` evaluates the climate grid at the nodes of the erosion
+domain, not at the base world's samples. It reads the final-year grid
+(`tas`, `pr`, and lowest-level `ua`/`va`) and the domain artifact, and writes a
+`climate-downscaled` artifact with monthly near-surface temperature,
+precipitation, and annual runoff per domain node. The manifest entry lists
+`climate-grid` and `erosion-domain` in `inputs`.
+
+Flags (all except the directory defaults have defaults):
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-climate` | `<world>/climate/grid` | climate-grid directory |
+| `-domain` | `<world>/erosion/domain` | erosion-domain artifact directory |
+| `-out` | `<world>/climate/downscaled` | output climate-downscaled directory |
+| `-world` | empty | world directory to read defaults from and register the role into |
+| `-height-attribute` | `elevation` | domain field used as the fine surface: `elevation` or `initial_elevation` |
+| `-lapse-rate` | `6.5` | temperature fall with height, K/km |
+| `-blend-km` | `50` | smooth land-to-ocean blend width inland from the shoreline, km; 0 keeps a sharp land mask |
+| `-orographic-gain` | `5` | multiplier on terrain slope along the lowest-level wind for the precipitation factor |
+
+The land correction is zero on ocean nodes (`height <= 0`) and rises with a
+smoothstep from 0 at the shoreline to 1 at `-blend-km` inland. Temperature adds
+`lapse_rate * (coarse_height_km - fine_height_km)`, where the coarse height is
+the area-weighted mean fine elevation of the nearest GCM cell. Precipitation
+multiplies by `exp(log_factor)`, where `log_factor` is `orographic_gain` times
+the terrain slope along the lowest-level wind (clamped to [-2, 2]); each cell
+and month is renormalized so the blend-weighted mean over its land nodes is
+unchanged. `runoff` is annual precipitation divided by the area-weighted land
+mean, so its land mean is 1.
+
+`erode -world` uses the downscaled `runoff` when its node count and positions
+hash match the domain it built, falling back to `climate-grid` otherwise;
+`simulation` and `planet-viewer` prefer `climate-downscaled` over
+`climate-grid`. The artifact and algorithm are specified in
+[`docs/world-directory.md`](../docs/world-directory.md) section 9.
 
 ## Surface inputs
 
@@ -180,5 +230,12 @@ are preserved except names replaced by the new climate attributes.
 - PlaSiC NetCDF output is monthly means only. Full 3-D levels remain in the raw
   PlaSiC monthly files; this module attaches the 22 single-level fields and the
   lowest atmospheric level of the 5 three-dimensional atmospheric fields.
+- Downscaling is diagnostic, not a regional climate model: it applies a
+  lapse-rate temperature correction and a wind-driven orographic precipitation
+  adjustment to the GCM fields. It does not solve new atmospheric dynamics. A
+  later regional climate model can replace the algorithm behind the same
+  `climate-downscaled` artifact.
+- `albedo` is present in PlaSiC's monthly output but is not part of
+  `climate-grid` or `climate-downscaled` yet.
 - Exact bytes can differ across CPU architectures, compilers, FFT libraries, and
   MPI decompositions; the same machine and build are deterministic.

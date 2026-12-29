@@ -213,10 +213,12 @@ func TestLoadArtifactInputWorldDirDomainAndClimateGrid(t *testing.T) {
 
 	nlat, nlon := 3, 4
 	grid := &climate.Grid{
-		Lat:        []float64{60, 0, -60},
-		Lon:        []float64{0, 90, 180, 270},
-		TasMonthly: make([]float64, 12*nlat*nlon),
-		PrMonthly:  make([]float64, 12*nlat*nlon),
+		Lat:             []float64{60, 0, -60},
+		Lon:             []float64{0, 90, 180, 270},
+		TasMonthly:      make([]float64, 12*nlat*nlon),
+		PrMonthly:       make([]float64, 12*nlat*nlon),
+		UaLowestMonthly: make([]float64, 12*nlat*nlon),
+		VaLowestMonthly: make([]float64, 12*nlat*nlon),
 	}
 	for i := range grid.TasMonthly {
 		grid.TasMonthly[i] = 280
@@ -387,6 +389,68 @@ func TestLoadArtifactInputWorldDirDomainAndClimateGrid(t *testing.T) {
 	}
 	if want := surfaceHeader + 3*side*side; len(surfaceData) != want {
 		t.Fatalf("surface tile length = %d, want %d", len(surfaceData), want)
+	}
+
+	// A climate-downscaled role takes precedence over the coarse climate-grid.
+	ds := &climate.Downscaled{
+		NodeCount:             len(domain.Positions),
+		DomainPositionsSHA256: climate.HashPositions(domain.Positions),
+		DomainSpacingKm:       domain.SpacingKm,
+		DomainRadiusKm:        domain.RadiusKm,
+		HeightAttribute:       "elevation",
+		LapseRateKPerKm:       climate.DefaultLapseRateKPerKm,
+		BlendKm:               climate.DefaultBlendKm,
+		OrographicGain:        climate.DefaultOrographicGain,
+		GlobalMeanPr:          1e-5,
+		LandMeanPr:            2e-5,
+		TasMonthly:            make([]float64, len(domain.Positions)*climate.Months),
+		PrMonthly:             make([]float64, len(domain.Positions)*climate.Months),
+		Runoff:                make([]float64, len(domain.Positions)),
+	}
+	for i := range ds.TasMonthly {
+		ds.TasMonthly[i] = 300
+	}
+	for i := range ds.PrMonthly {
+		ds.PrMonthly[i] = 2e-5
+	}
+	for i := range ds.Runoff {
+		ds.Runoff[i] = 2
+	}
+	if err := climate.WriteDownscaled(filepath.Join(dir, "climate", "downscaled"), ds); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worlddir.Register(dir, worlddir.File{
+		Role:   worlddir.RoleClimateDownscaled,
+		Kind:   worlddir.KindFile,
+		Stage:  "weather",
+		Format: worlddir.FormatClimateDownscaled,
+		Path:   "climate/downscaled/climate.json",
+		Inputs: []string{worlddir.RoleClimateGrid, worlddir.RoleErosionDomain},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	artifact, _, err = loadArtifactInput(dir)
+	if err != nil {
+		t.Fatalf("loadArtifactInput with downscaled climate: %v", err)
+	}
+	decoded, err = yaee.Read(bytes.NewReader(artifact.World))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := decoded.Attribute("tas_monthly"); a == nil || math.Abs(a.Float64s[0]-300) > 1e-9 {
+		t.Fatalf("tas_monthly after downscaled climate = %v, want 300", a)
+	}
+	if a := decoded.Attribute("pr_monthly"); a == nil || math.Abs(a.Float64s[0]-2e-5) > 1e-12 {
+		t.Fatalf("pr_monthly after downscaled climate = %v, want 2e-5", a)
+	}
+	if a := decoded.Attribute("temperature_c"); a == nil || math.Abs(a.Float64s[0]-(300-273.15)) > 1e-9 {
+		t.Fatalf("temperature_c after downscaled climate = %v, want 26.85", a)
+	}
+	if a := decoded.Attribute("precipitation_mm_per_year"); a == nil || math.Abs(a.Float64s[0]-2e-5*86400*360) > 1e-9 {
+		t.Fatalf("precipitation_mm_per_year after downscaled climate = %v, want downscaled value", a)
+	}
+	if a := decoded.Attribute("runoff"); a == nil || math.Abs(a.Float64s[0]-2) > 1e-9 {
+		t.Fatalf("runoff after downscaled climate = %v, want 2", a)
 	}
 }
 

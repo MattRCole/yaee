@@ -26,7 +26,20 @@ paths below are the conventions every writer uses.
     surface/
       T21/                          # PlaSiC cold-start surface files
     monthly/                       # PlaSiC monthly NetCDF output
+    grid/
+      climate.json                  # role climate-grid, format climate-grid
+      lat.f64
+      lon.f64
+      tas_monthly.f64
+      pr_monthly.f64
+      ua_lowest_monthly.f64
+      va_lowest_monthly.f64
     world.yaee                     # role climate-world, format yaeedata (optional)
+    downscaled/
+      climate.json                  # role climate-downscaled, format climate-downscaled
+      tas_monthly.f64
+      pr_monthly.f64
+      runoff.f64
   erosion/
     world.yaee                     # role erosion-world, format yaeedata
     domain/
@@ -127,6 +140,7 @@ Rules:
 | `climate-surface` | `weather` | `plasic-surface` | directory | `climate/surface/<resolution>` | source role |
 | `climate-monthly` | `weather` | `plasic-monthly` | directory | `climate/monthly` | `climate-surface` when present |
 | `climate-grid` | `weather` | `climate-grid` | file | `climate/grid/climate.json` | `climate-monthly` when present |
+| `climate-downscaled` | `weather` | `climate-downscaled` | file | `climate/downscaled/climate.json` | `climate-grid` and `erosion-domain` |
 | `climate-world` | `weather` | `yaeedata` | file | `climate/world.yaee` | source role |
 | `simulation` | `simulation` | `simu-json` | file | `simulation/sim.json` | source role |
 
@@ -155,11 +169,12 @@ const (
     RoleBakedWorld     = "baked-world"
     RoleErosionDomain  = "erosion-domain"
     RoleErosionWorld   = "erosion-world"
-    RoleClimateSurface = "climate-surface"
-    RoleClimateMonthly = "climate-monthly"
-    RoleClimateGrid    = "climate-grid"
-    RoleClimateWorld   = "climate-world"
-    RoleSimulation     = "simulation"
+    RoleClimateSurface    = "climate-surface"
+    RoleClimateMonthly    = "climate-monthly"
+    RoleClimateGrid       = "climate-grid"
+    RoleClimateDownscaled = "climate-downscaled"
+    RoleClimateWorld      = "climate-world"
+    RoleSimulation         = "simulation"
 )
 
 const (
@@ -173,8 +188,9 @@ const (
     FormatErosionDomain = "erosion-domain"
     FormatPlaSiCSurface = "plasic-surface"
     FormatPlaSiCMonthly = "plasic-monthly"
-    FormatClimateGrid   = "climate-grid"
-    FormatSimulation    = "simu-json"
+    FormatClimateGrid       = "climate-grid"
+    FormatClimateDownscaled = "climate-downscaled"
+    FormatSimulation        = "simu-json"
 )
 
 var (
@@ -250,9 +266,10 @@ role listed here; existing single-file behavior is unchanged.
 | `fengine mesh` (`-in`) | world from `base`; stack from `feature-stack` when present, otherwise empty |
 | `erode` (input world) | `base` |
 | `weather surface`, `weather attach` (input world) | `erosion-world`, then `base` |
+| `weather downscale` | `climate-grid` and `erosion-domain` (or the `-climate` and `-domain` directories) |
 | `simulation run`, `simulation rivers`, `simulation lakes` (input world) | `climate-world`, then `erosion-world`, then `base` |
 | `simulation` commands taking a `SIMU` artifact (`query`, `events`, `changes`, `log`, `explain`, `entities`, `beliefs`, `records`, `travel`, `tellings`, and the mutating commands) | `simulation` |
-| `planet-viewer/server` (`-in`) | world from `climate-world`, then `erosion-world`, then `base`; stack from `feature-stack` when present; native `erosion-domain` and `climate-grid` are evaluated directly when present |
+| `planet-viewer/server` (`-in`) | world from `climate-world`, then `erosion-world`, then `base`; stack from `feature-stack` when present; native `erosion-domain`, `climate-downscaled`, and `climate-grid` are evaluated directly when present |
 
 ## 6. Writing a world directory
 
@@ -269,7 +286,8 @@ directory and manifest if needed. Existing `-out` file flags keep working, and
 | `weather surface -world DIR` | `climate-surface` at `climate/surface/<resolution>` (directory) | Input world is `-in` or the directory's `erosion-world` then `base`; `-out` defaults to `<DIR>/climate/surface` |
 | `weather run -world DIR` | `climate-monthly` at `climate/monthly` (directory) | `-data-dir` defaults to `<DIR>/climate/surface`; `-monthly-dir` defaults to `<DIR>/climate/monthly` |
 | `weather attach -world DIR` | `climate-grid` at `climate/grid/climate.json`; with `-write-world`, also `climate-world` at `climate/world.yaee` | `-monthly` defaults to `<DIR>/climate/monthly`; `-write-world` reads `-in` or the directory's `erosion-world` then `base` and writes the sample-grid world too |
-| `simulation run -world DIR` | `simulation` at `simulation/sim.json` | Input world is derived from the directory: `erosion-domain` over `base` when present, otherwise `climate-world`, `erosion-world`, `base`; native `climate-grid` overrides climate attributes when present |
+| `weather downscale -world DIR` | `climate-downscaled` at `climate/downscaled/climate.json` | Reads `climate-grid` and `erosion-domain` under `DIR`; `-climate`, `-domain`, and `-out` override the directories; `-height-attribute` is `elevation` (default) or `initial_elevation`; `-lapse-rate` defaults to 6.5 K/km, `-blend-km` to 50 km, and `-orographic-gain` to 5 |
+| `simulation run -world DIR` | `simulation` at `simulation/sim.json` | Input world is derived from the directory: `erosion-domain` over `base` when present, otherwise `climate-world`, `erosion-world`, `base`; `climate-downscaled` overrides climate attributes when present, otherwise `climate-grid` does |
 
 When a command writes an output derived from a role in the same directory, it
 records that role in the entry's `inputs`.
@@ -401,6 +419,8 @@ climate/grid/
   lon.f64
   tas_monthly.f64
   pr_monthly.f64
+  ua_lowest_monthly.f64
+  va_lowest_monthly.f64
 ```
 
 `climate.json` members, in order:
@@ -408,22 +428,28 @@ climate/grid/
 | Member | Type | Meaning |
 |---|---|---|
 | `magic` | string | Exactly `CLIMGRID` |
-| `format_version` | integer | Exactly `1` |
+| `format_version` | integer | Exactly `2` |
 | `nlat` | integer | at least 2 |
 | `nlon` | integer | at least 2 |
 | `months` | integer | Exactly `12` |
 | `lat` | array descriptor | `lat.f64`, `float64`, 1 component, count `nlat`, unit `degrees_north` |
 | `lon` | array descriptor | `lon.f64`, `float64`, 1 component, count `nlon`, unit `degrees_east` |
-| `fields` | array of array descriptors | `tas_monthly` and `pr_monthly`, in that order |
+| `fields` | array of array descriptors | `tas_monthly`, `pr_monthly`, `ua_lowest_monthly`, `va_lowest_monthly`, in that order |
 
 Each array descriptor has `name` (in `fields` only), `path`, `type`,
 `components`, `count`, `sha256`, `bytes`, and `unit` (in `fields` only).
-`tas_monthly.f64` and `pr_monthly.f64` are `float64`, 12 components,
-`count = nlat × nlon`, record order `j*nlon + i` where `j` indexes the stored
-`lat` order and `i` the stored `lon` order; components are January to December.
-`tas_monthly` is in K and `pr_monthly` is in kg m-2 s-1, as PlaSiC wrote them.
-`lat` and `lon` are stored in the PlaSiC NetCDF order (lat usually descending
-from north to south, lon ascending). NaN marks a masked source cell.
+All four fields are `float64`, 12 components, `count = nlat × nlon`, record
+order `j*nlon + i` where `j` indexes the stored `lat` order and `i` the stored
+`lon` order; components are January to December. Units are `K` for
+`tas_monthly`, `kg m-2 s-1` for `pr_monthly`, and `m s-1` for
+`ua_lowest_monthly` and `va_lowest_monthly` (the lowest atmospheric level of
+eastward and northward wind, sigma 0.9833 in the standard T21 build), as
+PlaSiC wrote them. `lat` and `lon` are stored in the PlaSiC NetCDF order (lat
+usually descending from north to south, lon ascending). NaN marks a masked
+source cell.
+
+Version 1 held only `tas_monthly` and `pr_monthly`; version 2 adds the two
+lowest-level wind fields, used by the downscaled climate stage.
 
 Derived quantities use the same definitions as `weather attach`:
 
@@ -442,20 +468,24 @@ Go API in root module package `github.com/mattrcole/yaee/internal/climate`:
 ```go
 const (
     Magic         = "CLIMGRID"
-    FormatVersion = 1
+    FormatVersion = 2
     Months        = 12
 )
 
 type Grid struct {
-    Lat         []float64 // degrees north, stored PlaSiC order
-    Lon         []float64 // degrees east, stored PlaSiC order
-    TasMonthly []float64 // len 12*nlat*nlon, [cell*12 + month], K
-    PrMonthly  []float64 // len 12*nlat*nlon, [cell*12 + month], kg m-2 s-1
+    Lat              []float64 // degrees north, stored PlaSiC order
+    Lon              []float64 // degrees east, stored PlaSiC order
+    TasMonthly      []float64 // len 12*nlat*nlon, [cell*12 + month], K
+    PrMonthly       []float64 // len 12*nlat*nlon, [cell*12 + month], kg m-2 s-1
+    UaLowestMonthly []float64 // len 12*nlat*nlon, [cell*12 + month], m s-1
+    VaLowestMonthly []float64 // len 12*nlat*nlon, [cell*12 + month], m s-1
 }
 
 type Sample struct {
     TasMonthlyK            [12]float64
     PrMonthlyRate          [12]float64
+    UaLowestMonthly        [12]float64 // m s-1
+    VaLowestMonthly        [12]float64 // m s-1
     TemperatureC          float64
     PrecipitationMMPerYear float64
     Precipitation          float64 // relative to global mean
@@ -473,16 +503,165 @@ func (g *Grid) ApplyToWorld(w *yaee.World, heightAttribute string, monthly bool)
 `Sample` uses bilinear interpolation in `(lat, lon)` with longitude wrapping.
 `ApplyToWorld` samples at every world sample: it always writes `temperature_c`,
 `precipitation`, `precipitation_mm_per_year`, and `runoff`; when `monthly` is
-true it also writes `tas_monthly` (K, 12 components) and `pr_monthly`
-(kg m-2 s-1, 12 components). `heightAttribute` empty tries `eroded_elevation`
-then `elevation`. It does not write the world to disk.
+true it also writes `tas_monthly` (K, 12 components), `pr_monthly`
+(kg m-2 s-1, 12 components), `ua_lowest_monthly` (m s-1, 12 components), and
+`va_lowest_monthly` (m s-1, 12 components). `heightAttribute` empty tries
+`eroded_elevation` then `elevation`. It does not write the world to disk.
 
 In the weather module:
-`func WriteClimateGrid(monthlyDir, dir string) error` reads PlaSiC's `tas` and
-`pr`
-and writes the grid directory using `internal/climate`.
+`func WriteClimateGrid(monthlyDir, dir string) error` reads PlaSiC's `tas`,
+`pr`, `ua`, and `va` (lowest level) and writes the grid directory using
+`internal/climate`.
 
-## 9. Domain sampling and native consumers
+## 9. Downscaled climate (`climate-downscaled`)
+
+`weather downscale` evaluates the coarse climate grid on the nodes of an
+erosion domain and writes the portable downscaled climate into
+`climate/downscaled/`. The artifact is indexed by the erosion-domain node
+order; it is not a latitude/longitude grid.
+
+```text
+climate/downscaled/
+  climate.json
+  tas_monthly.f64
+  pr_monthly.f64
+  runoff.f64
+```
+
+`climate.json` members, in order:
+
+| Member | Type | Meaning |
+|---|---|---|
+| `magic` | string | Exactly `CLIMDOWN` |
+| `format_version` | integer | Exactly `1` |
+| `node_count` | integer | Erosion-domain node count, at least 3 |
+| `months` | integer | Exactly `12` |
+| `domain` | object | Domain identity and fine surface |
+| `params` | object | Downscaling parameters and mean precipitation |
+| `fields` | array of array descriptors | `tas_monthly`, `pr_monthly`, `runoff`, in that order |
+
+`domain` members, in order: `positions_sha256` (string, lowercase hex SHA-256
+of the domain's positions encoded as little-endian float64 triples in node
+order, the same bytes as the `erosion-domain` `positions.f64` array),
+`spacing_km` (number, positive), `radius_km` (number, positive),
+`height_attribute` (string, `elevation` or `initial_elevation`: the
+erosion-domain field used as the fine surface height).
+
+`params` members, in order: `lapse_rate_k_per_km` (number, default 6.5),
+`blend_km` (number, at least 0, default 50), `orographic_gain` (number,
+default 5), `global_mean_pr` (number, at least 0, kg m-2 s-1; global annual
+mean of the source grid), `land_mean_pr` (number, positive, kg m-2 s-1;
+area-weighted annual mean over land nodes).
+
+Field descriptors have `name`, `path`, `type` (`float64`), `components`,
+`count`, `sha256`, `bytes`, and `unit`. `tas_monthly` and `pr_monthly` have 12
+components, count `node_count`, and units `K` and `kg m-2 s-1`; `runoff` has 1
+component, count `node_count`, and unit `1`. Record order is node outer, month
+January to December inner: `tas_monthly[node*12 + month]`. `runoff[node]` is
+annual precipitation divided by `land_mean_pr`, so its area-weighted land mean
+is 1.
+
+Algorithm (`climate.Downscale` in `internal/climate`):
+
+- Each node is assigned to the nearest `climate-grid` cell.
+- The coarse surface height of a cell is the area-weighted mean of
+  `max(fine_height_km, 0)` over all domain nodes in the cell, using spherical
+  triangle areas.
+- The land blend weight is 0 for ocean nodes (`height <= 0`) and for the
+  shoreline, rising smoothly (smoothstep) to 1 at `blend_km` inland; with
+  `blend_km = 0` it is 1 for every land node.
+- Temperature: `tas_fine[m] = tas_grid[m] + w * lapse_rate_k_per_km *
+  (coarse_height_km - fine_height_km)` for every month. Ocean nodes (`w = 0`)
+  keep the bilinear grid value. In a mixed land/ocean cell land is colder or
+  warmer than the cell value by its elevation difference; temperature is not
+  renormalized per cell.
+- Precipitation: the terrain gradient is computed from the domain triangles;
+  the slope along the lowest-level wind is `(ua*grad_east + va*grad_north) /
+  speed`, the log factor is `orographic_gain * slope` clamped to `[-2, 2]` (0
+  in calm wind), and the raw factor is `exp(log_factor)`. The final value is
+  `pr_grid[m] * exp(w * (log_factor + shift))`, where `shift` is solved per
+  cell and month so the blend-weighted mean over the cell's land nodes equals
+  the blend-weighted mean of the bilinear grid values over those nodes.
+  Precipitation is clamped to at least 0.
+- `runoff` is annual precipitation (mean of the 12 months) divided by
+  `land_mean_pr`, the area-weighted mean over nodes with `height > 0`; if no
+  land node exists it falls back to `global_mean_pr`, then 1.
+
+Consumers:
+
+- **`erode -world DIR -domain-spacing d`**: passes the manifest's
+  `climate-downscaled` directory to `erosion.DomainOptions.DownscaledClimateDir`.
+  When its `node_count` and `positions_sha256` match the domain being built
+  and neither `-runoff-attribute` nor `-climate` is set, `Domain.Inputs.Runoff`
+  is its `runoff`; otherwise it falls back to `climate-grid` when present, or
+  fails when not. A missing or corrupt artifact is an error.
+- **`simulation run -world DIR`**: prefers `climate-downscaled` over
+  `climate-grid`, resamples it onto the base world through the erosion domain
+  (`Domain.ResampleFieldToWorld` and `climate.ApplyDownscaledToWorld`), and
+  writes `temperature_c`, `precipitation`, `precipitation_mm_per_year`, and
+  `runoff`.
+- **`planet-viewer/server`**: prefers `climate-downscaled` over
+  `climate-grid` and applies the same attributes plus `tas_monthly` and
+  `pr_monthly` in memory.
+
+Go API in `github.com/mattrcole/yaee/internal/climate`:
+
+```go
+const (
+    DownscaledMagic         = "CLIMDOWN"
+    DownscaledFormatVersion = 1
+    DefaultLapseRateKPerKm  = 6.5
+    DefaultBlendKm          = 50.0
+    DefaultOrographicGain   = 5.0
+)
+
+type Downscaled struct {
+    NodeCount              int
+    DomainPositionsSHA256 string
+    DomainSpacingKm       float64
+    DomainRadiusKm        float64
+    HeightAttribute       string
+    LapseRateKPerKm       float64
+    BlendKm               float64
+    OrographicGain       float64
+    GlobalMeanPr         float64
+    LandMeanPr           float64
+    TasMonthly           []float64 // len NodeCount*12, K
+    PrMonthly            []float64 // len NodeCount*12, kg m-2 s-1
+    Runoff                []float64 // len NodeCount, dimensionless
+}
+
+type DownscaleSurface struct {
+    Positions       [][3]float64
+    Triangles       [][3]int32
+    Elevation       []float64 // km
+    RadiusKm        float64
+    SpacingKm       float64
+    HeightAttribute string
+}
+
+type DownscaleOptions struct {
+    LapseRateKPerKm float64
+    BlendKm          float64
+    OrographicGain  float64
+}
+
+func HashPositions(positions [][3]float64) string
+func Downscale(g *Grid, s DownscaleSurface, opts DownscaleOptions) (*Downscaled, error)
+func WriteDownscaled(dir string, d *Downscaled) error
+func ReadDownscaled(dir string) (*Downscaled, error)
+func (d *Downscaled) Validate() error
+func ApplyDownscaledToWorld(w *yaee.World, d *Downscaled, resample DownscaledResampler, monthly bool) ([]string, error)
+```
+
+`HashPositions` equals the `sha256` of the erosion-domain `positions.f64`
+descriptor. `ApplyDownscaledToWorld` writes `temperature_c`, `precipitation`
+(relative to `global_mean_pr`), `precipitation_mm_per_year`, and `runoff`;
+with `monthly` true it also writes `tas_monthly` and `pr_monthly`.
+`DownscaledResampler` is `func(values []float64, components int) ([]float64,
+error)`, returning world-sample-major values.
+
+## 10. Domain sampling and native consumers
 
 Package `erosion` adds:
 
@@ -507,12 +686,17 @@ Consumers:
 - **`erosion` command**: `erode -world DIR -domain-spacing d` evaluates a
   `feature-stack` role, when present and `-height-attribute` is empty, at every
   domain point through `fengine.Composer.Z(Query{Point, SpacingKm: d})` plus
-  the base elevation. When the manifest has a `climate-grid` role and
-  `-runoff-attribute` is empty, the domain's `Inputs.Runoff` is sampled from
-  that grid. `BuildContinentDomainWithOptions` takes
-  `DomainOptions{SpacingKm, CoastBufferKm, JitterFraction, Seed, HeightAttribute, HeightAt, ClimateDir}`;
+  the base elevation. When the manifest has a `climate-downscaled` role whose
+  node count and positions hash match the domain and `-runoff-attribute` is
+  empty, the domain's `Inputs.Runoff` comes from it; otherwise, when the
+  manifest has a `climate-grid` role, runoff is sampled from that grid.
+  `BuildContinentDomainWithOptions` takes
+  `DomainOptions{SpacingKm, CoastBufferKm, JitterFraction, Seed, HeightAttribute, HeightAt, ClimateDir, DownscaledClimateDir}`;
   `BuildContinentDomain(w, spacing, p)` remains as a shortcut with no coast
   buffer and `DefaultDomainJitterFraction` (0.25) jitter.
+  `Domain.ResampleFieldToWorld(w, values, components)` interpolates any
+  continuous per-node field onto the world's samples through the domain
+  triangulation.
   `CoastBufferKm` (CLI `-domain-buffer`, default 50 km) keeps candidate
   ocean nodes within that great-circle distance past the shoreline as dense
   outlet nodes, so the erosion mesh continues smoothly across the coast instead
@@ -528,9 +712,10 @@ Consumers:
 - **`simulation` command**: when its input is a world directory, `loadWorld`
   builds the world from `erosion-domain` over `base` when a domain role exists
   (using `Domain.ResampleToWorld` and `AddTo`), otherwise from `climate-world`,
-  `erosion-world`, or `base`. If a `climate-grid` role exists, it is applied to
-  the in-memory world with `monthly = false`, replacing any attached climate
-  attributes. The `simulation` manifest entry lists the roles used in `inputs`.
+  `erosion-world`, or `base`. If a `climate-downscaled` role exists, it is
+  applied to the in-memory world with `monthly = false`, replacing any attached
+  climate attributes; otherwise a `climate-grid` role is applied.
+  The `simulation` manifest entry lists the roles used in `inputs`.
 - **`planet-viewer/server`**: when its input is a world directory, the world
   role is `climate-world`, then `erosion-world`, then `base`; the stack is
   `feature-stack` when present. If `erosion-domain` is present, the server
@@ -544,12 +729,12 @@ Consumers:
   the `erosion-domain` manifest entry lists `feature-stack` in `inputs`, the
   domain surface already contains the feature modifier, so the server does not
   add the composer again on domain-served points (it adds it only on the
-  pre-erosion portion of the blend). If `climate-grid` is present, its monthly
-  fields are applied in memory to the world so the Surface view works without a
-  `climate-world` file. If `-height` is not given explicitly and an
-  `erosion-domain` role exists, the server uses `eroded_elevation`.
+  pre-erosion portion of the blend). If `climate-downscaled` is present, its
+  monthly fields are applied in memory to the world; otherwise `climate-grid`
+  is used. If `-height` is not given explicitly and an `erosion-domain` role
+  exists, the server uses `eroded_elevation`.
 
-## 10. Inspecting a world directory
+## 11. Inspecting a world directory
 
 `yaee world -dir DIR [-verify]` prints the manifest JSON (indented by two
 spaces, ending in a newline) to standard output. With `-verify`, it also checks

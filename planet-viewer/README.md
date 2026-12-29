@@ -30,8 +30,9 @@ reads its `climate-world`, then `erosion-world`, then `base` role, and reads the
 and `-height` defaults to `eroded_elevation`. The dense domain (land, shoreline,
 and the coastal buffer) blends smoothly into the pre-erosion `elevation` at the
 sparse ocean edge, and features already included in the erosion domain are not
-applied a second time. If it has a `climate-grid` role, the native monthly
-climate grid is used in memory for the Surface view:
+applied a second time. If it has a `climate-downscaled` role, its monthly
+climate fields on the erosion domain are used in memory for the Surface view;
+otherwise a `climate-grid` role supplies the native monthly climate grid:
 
     go run . -in ../../tmp/worlds/seed-1 -addr :8080
 

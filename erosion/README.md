@@ -51,9 +51,11 @@ go run ./cmd/erode -world ../tmp/worlds/seed-1 -domain-spacing 12.5 -steps 100
 
 In world-directory mode with `-domain-spacing` and no `-height-attribute`, the
 domain evaluates the manifest's `feature-stack` role at each domain point; when
-the manifest has a `climate-grid` role and no `-runoff-attribute` (or `-climate`)
-is given, the domain samples annual runoff from that native grid. Both roles are
-recorded in the `erosion-domain` and `erosion-world` entries' `inputs`.
+the manifest has a `climate-downscaled` role whose node count and positions
+hash match the built domain and no `-runoff-attribute` (or `-climate`) is given,
+the domain uses its per-node annual runoff; otherwise, when the manifest has a
+`climate-grid` role, it samples annual runoff from that native grid. These roles
+are recorded in the `erosion-domain` and `erosion-world` entries' `inputs`.
 
 `erode` reads the world, runs the stream-power step, and writes a new datafile
 that adds:

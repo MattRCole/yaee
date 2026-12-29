@@ -117,7 +117,9 @@ The analytic fallback is built: `AnalyticClimate` with `ClimateParams`
 writes `temperature_c`, `precipitation`, `runoff`, and `rain_shadow`, and
 `erode -climate` feeds the runoff to erosion. It is a deliberately simple model
 - latitude bands, coastal moisture, orographic rain and rain shadow - tunable
-and deterministic. The built GCM adapter is `weather/`, which drives PlaSiC;
+and deterministic. The built GCM adapter is `weather/`, which drives PlaSiC and
+can downscale its climate grid onto the erosion domain (`climate-downscaled`);
+`erode -world` uses that per-node runoff when the artifact matches the domain;
 the target flow is a quick/slab PlaSiC run, erosion with its runoff, then a
 3D-ocean PlaSiC run warm-started from the first run's final year (still being
 completed). ExoPlaSim or PLASIM can also replace the climate behind the same

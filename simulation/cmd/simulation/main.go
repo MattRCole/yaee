@@ -269,9 +269,10 @@ func readWorldFile(path string) (*yaee.World, error) {
 // with the roles used, in order. When the manifest has both base and
 // erosion-domain, the domain artifact is resampled onto the base world and
 // added to it; otherwise the first present of climate-world, erosion-world,
-// and base is read. A climate-grid role is then applied in memory with
-// monthly = false, replacing any attached climate attributes. The world is
-// never written back to disk.
+// and base is read. A climate-downscaled role is then applied in memory with
+// monthly = false, or a climate-grid role when no downscaled role is present,
+// replacing any attached climate attributes. The world is never written back
+// to disk.
 func loadWorldFromDir(dir string) (*yaee.World, []string, error) {
 	m, err := worlddir.Load(dir)
 	if err != nil {
@@ -279,6 +280,7 @@ func loadWorldFromDir(dir string) (*yaee.World, []string, error) {
 	}
 	var roles []string
 	var w *yaee.World
+	var da *erosion.DomainArtifact
 	_, hasBase := m.Find(worlddir.RoleBase)
 	_, hasDomain := m.Find(worlddir.RoleErosionDomain)
 	if hasBase && hasDomain {
@@ -294,7 +296,7 @@ func loadWorldFromDir(dir string) (*yaee.World, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		da, err := erosion.ReadDomainArtifact(filepath.Dir(domainPath))
+		da, err = erosion.ReadDomainArtifact(filepath.Dir(domainPath))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -318,12 +320,33 @@ func loadWorldFromDir(dir string) (*yaee.World, []string, error) {
 		}
 		roles = []string{f.Role}
 	}
-	if _, ok := m.Find(worlddir.RoleClimateGrid); ok {
+	if _, ok := m.Find(worlddir.RoleClimateDownscaled); ok {
+		if da == nil {
+			return nil, nil, fmt.Errorf("simulation: climate-downscaled requires an erosion-domain role")
+		}
+		downscaledPath, err := m.Path(dir, worlddir.RoleClimateDownscaled)
+		if err != nil {
+			return nil, nil, err
+		}
+		ds, err := climate.ReadDownscaled(filepath.Dir(downscaledPath))
+		if err != nil {
+			return nil, nil, err
+		}
+		if ds.NodeCount != len(da.Domain.Positions) || ds.DomainPositionsSHA256 != climate.HashPositions(da.Domain.Positions) {
+			return nil, nil, fmt.Errorf("simulation: climate-downscaled %s does not match the erosion domain", downscaledPath)
+		}
+		if _, err := climate.ApplyDownscaledToWorld(w, ds, func(values []float64, components int) ([]float64, error) {
+			return da.Domain.ResampleFieldToWorld(w, values, components)
+		}, false); err != nil {
+			return nil, nil, err
+		}
+		roles = append(roles, worlddir.RoleClimateDownscaled)
+	} else if _, ok := m.Find(worlddir.RoleClimateGrid); ok {
 		gridPath, err := m.Path(dir, worlddir.RoleClimateGrid)
 		if err != nil {
 			return nil, nil, err
 		}
-		grid, err := climate.Read(filepath.Dir(gridPath))
+		grid, err := climate.Read(filepath.Join(filepath.Dir(gridPath)))
 		if err != nil {
 			return nil, nil, err
 		}

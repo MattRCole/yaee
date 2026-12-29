@@ -523,11 +523,158 @@ func writeTestClimateGrid(t *testing.T) string {
 		tas[i] = 280
 		pr[i] = 1e-5
 	}
-	grid := &climate.Grid{Lat: lat, Lon: lon, TasMonthly: tas, PrMonthly: pr}
+	ua := make([]float64, cells*climate.Months)
+	va := make([]float64, cells*climate.Months)
+	for i := range ua {
+		ua[i] = 1
+		va[i] = 0
+	}
+	grid := &climate.Grid{Lat: lat, Lon: lon, TasMonthly: tas, PrMonthly: pr, UaLowestMonthly: ua, VaLowestMonthly: va}
 	if err := climate.Write(dir, grid); err != nil {
 		t.Fatalf("write climate grid: %v", err)
 	}
 	return dir
+}
+
+func writeTestDownscaled(t *testing.T, n int, hash string, runoff float64) string {
+	t.Helper()
+	dir := t.TempDir()
+	ds := &climate.Downscaled{
+		NodeCount:             n,
+		DomainPositionsSHA256: hash,
+		DomainSpacingKm:       1000,
+		DomainRadiusKm:        6370,
+		HeightAttribute:       "elevation",
+		LapseRateKPerKm:       climate.DefaultLapseRateKPerKm,
+		BlendKm:               climate.DefaultBlendKm,
+		OrographicGain:        climate.DefaultOrographicGain,
+		GlobalMeanPr:          1e-5,
+		LandMeanPr:            1e-5,
+		TasMonthly:            make([]float64, n*climate.Months),
+		PrMonthly:             make([]float64, n*climate.Months),
+		Runoff:                make([]float64, n),
+	}
+	for i := range ds.TasMonthly {
+		ds.TasMonthly[i] = 280
+	}
+	for i := range ds.PrMonthly {
+		ds.PrMonthly[i] = 1e-5
+	}
+	for i := range ds.Runoff {
+		ds.Runoff[i] = runoff
+	}
+	if err := climate.WriteDownscaled(dir, ds); err != nil {
+		t.Fatalf("write downscaled climate: %v", err)
+	}
+	return dir
+}
+
+func TestBuildContinentDomainDownscaledClimate(t *testing.T) {
+	w := smallWorld(t)
+	params := Params{K: 0.01, M: 0.5, Dt: 2, Steps: 1}
+	constant := func([3]float64) (float64, bool) { return 2.0, true }
+	base, err := BuildContinentDomainWithOptions(w, params, DomainOptions{
+		SpacingKm: 1000,
+		HeightAt:  constant,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(base.Positions)
+	dsDir := writeTestDownscaled(t, n, climate.HashPositions(base.Positions), 2.5)
+	got, err := BuildContinentDomainWithOptions(w, params, DomainOptions{
+		SpacingKm:            1000,
+		HeightAt:             constant,
+		DownscaledClimateDir: dsDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Inputs.Runoff) != n {
+		t.Fatalf("Runoff has %d values, want %d", len(got.Inputs.Runoff), n)
+	}
+	for i, r := range got.Inputs.Runoff {
+		if r != 2.5 {
+			t.Fatalf("Runoff[%d] = %v, want 2.5 from the downscaled climate", i, r)
+		}
+	}
+
+	// A downscaled artifact whose positions do not match the domain falls
+	// back to the coarse climate grid when one is given...
+	badDir := writeTestDownscaled(t, n, climate.HashPositions([][3]float64{{1, 0, 0}}), 9)
+	climateDir := writeTestClimateGrid(t)
+	fallback, err := BuildContinentDomainWithOptions(w, params, DomainOptions{
+		SpacingKm:            1000,
+		HeightAt:             constant,
+		DownscaledClimateDir: badDir,
+		ClimateDir:           climateDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range fallback.Inputs.Runoff {
+		if math.Abs(r-1) > 1e-9 {
+			t.Fatalf("fallback Runoff[%d] = %v, want 1 from the coarse climate grid", i, r)
+		}
+	}
+
+	// ...and fails when there is nothing to fall back to.
+	if _, err := BuildContinentDomainWithOptions(w, params, DomainOptions{
+		SpacingKm:            1000,
+		HeightAt:             constant,
+		DownscaledClimateDir: badDir,
+	}); err == nil || !strings.Contains(err.Error(), "does not match the domain") {
+		t.Fatalf("mismatched downscaled climate error = %v, want a does-not-match error", err)
+	}
+
+	// A missing or corrupt artifact is an error, not a silent fallback.
+	corruptDir := t.TempDir()
+	if _, err := BuildContinentDomainWithOptions(w, params, DomainOptions{
+		SpacingKm:            1000,
+		HeightAt:             constant,
+		DownscaledClimateDir: corruptDir,
+		ClimateDir:           climateDir,
+	}); err == nil || !strings.Contains(err.Error(), "read downscaled climate") {
+		t.Fatalf("corrupt downscaled climate error = %v, want a read error", err)
+	}
+}
+
+func TestResampleFieldToWorld(t *testing.T) {
+	w := smallWorld(t)
+	params := Params{K: 0.01, M: 0.5, Dt: 2, Steps: 1}
+	d, err := BuildContinentDomainWithOptions(w, params, DomainOptions{SpacingKm: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const components = 2
+	values := make([]float64, len(d.Positions)*components)
+	for i := range values {
+		values[i] = 3.25
+	}
+	got, err := d.ResampleFieldToWorld(w, values, components)
+	if err != nil {
+		t.Fatalf("ResampleFieldToWorld: %v", err)
+	}
+	if len(got) != w.NumSamples()*components {
+		t.Fatalf("got %d values, want %d", len(got), w.NumSamples()*components)
+	}
+	for i, v := range got {
+		if math.Abs(v-3.25) > 1e-12 {
+			t.Fatalf("value %d = %v, want 3.25 for a constant field", i, v)
+		}
+	}
+	if _, err := d.ResampleFieldToWorld(w, values[:len(values)-1], components); err == nil {
+		t.Error("short field was accepted")
+	}
+	if _, err := d.ResampleFieldToWorld(w, values, 0); err == nil {
+		t.Error("zero components was accepted")
+	}
+	if _, err := d.ResampleFieldToWorld(nil, values, components); err == nil {
+		t.Error("nil domain was accepted")
+	}
+	if _, err := d.ResampleFieldToWorld(w, nil, components); err == nil {
+		t.Error("nil world was accepted")
+	}
 }
 
 func TestBuildContinentDomainWithOptions(t *testing.T) {

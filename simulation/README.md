@@ -420,8 +420,8 @@ go run ./cmd/simulation run -in ../tmp/erosion-in.yaee -out ../tmp/sim.json \
 
 # Or run directly in a world directory (docs/world-directory.md):
 # loads erosion-domain over base when present, otherwise climate-world,
-# erosion-world, or base; applies climate-grid over the attached climate;
-# writes simulation/sim.json.
+# erosion-world, or base; applies climate-downscaled when present, otherwise
+# climate-grid, over the attached climate; writes simulation/sim.json.
 go run ./cmd/simulation run -world ../tmp/worlds/seed-1 -years 20 -cell-degrees 30
 go run ./cmd/simulation query -in ../tmp/worlds/seed-1 -view truth -property population
 

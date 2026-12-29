@@ -23,11 +23,12 @@ In this repository:
 | Tectonic base world | `yaee generate` (`cmd/yaee`) | a `Config`: seed, radius, sample spacing, duration, time step, model parameters | the `base` role of a world directory (`base/world.yaee`), or a single yaee datafile | one sample per 25 km by default (942,059 samples at Earth radius); the finest base spacing is about 1.28 km, set by `MaxSamples` |
 | Pre-erosion features | `fengine pack` (`feature-engine/cmd/fengine`) | a yaee datafile or world directory and a layer stack (the default stack, or a `-stack` JSON) | the `feature-stack` role (`features/stack.json`) in a world directory, or a `FENG` artifact file | queried at any spacing; a query at spacing Δ includes only features whose shortest wavelength is above 2Δ |
 | Baked features | `fengine bake` (`feature-engine/cmd/fengine`) | a yaee datafile or world directory and a layer stack | the `baked-world` role (`features/baked.yaee`) in a world directory, or a yaee datafile with `baked_elevation` | one value per sample, at the base world's sample spacing |
-| Climate means (GCM) | `weather surface`, `weather run`, `weather attach` (`weather/cmd/weather`) | an eroded or pre-erosion yaee datafile or world directory | `climate-surface` and `climate-monthly` directories, the portable `climate-grid` role (`climate/grid/climate.json`), and the `climate-world` role with compatibility `temperature_c`, `precipitation`, `precipitation_mm_per_year`, and `runoff` attributes | PlaSiC grid T21/T42/T85/T170 for native climate; attached attributes at the base world's sample spacing |
+| Climate means (GCM) | `weather surface`, `weather run`, `weather attach` (`weather/cmd/weather`) | an eroded or pre-erosion yaee datafile or world directory | `climate-surface` and `climate-monthly` directories, the portable `climate-grid` role (`climate/grid/climate.json`) with monthly `tas`, `pr`, and lowest-level `ua`/`va`, and the `climate-world` role with compatibility `temperature_c`, `precipitation`, `precipitation_mm_per_year`, and `runoff` attributes | PlaSiC grid T21/T42/T85/T170 for native climate; attached attributes at the base world's sample spacing |
+| Downscaled climate | `weather downscale` (`weather/cmd/weather`) | a world directory with `climate-grid` and `erosion-domain` roles | the `climate-downscaled` role (`climate/downscaled/climate.json`): monthly `tas` and `pr` and annual `runoff` on the erosion domain's nodes | the erosion domain's node spacing, blended smoothly to the coarse GCM over `-blend-km` inland from the shoreline |
 | Climate means (fallback) | `erode -climate` (`erosion/cmd/erode`) | a yaee datafile or world directory | `temperature_c`, `precipitation`, `rain_shadow`, and `runoff` attributes | the base world's sample spacing |
-| Erosion and hydrology | `erode` (`erosion/cmd/erode`) | a yaee datafile or world directory, optionally a baked height attribute and climate fields; `-domain-spacing` builds a continental domain at any spacing, evaluating `feature-stack` and `climate-grid` roles at its points when present | the `erosion-world` role with `eroded_elevation`, `drainage_area`, `receiver`, per-process fields and optional `soil_depth`, `sediment_depth`, `erosion_power`; when `-domain-spacing > 0`, the native `erosion-domain` artifact under `erosion/domain/` | the world's sample spacing, or the chosen `-domain-spacing` independent of the tectonic `TRIS` spacing |
-| Simulation and history | `simulation run` (`simulation/cmd/simulation`) | a yaee datafile or world directory; a world directory supplies the native `erosion-domain` over `base` when present, and applies `climate-grid` over the attached climate | the `simulation` role (`simulation/sim.json`, `SIMU` JSON) | coarse substrate cells of `CellDegrees` (default 5°); coarse settlements everywhere, households materialized on demand |
-| Display and query | `server` (`planet-viewer/server`) | a world directory (evaluating native `erosion-domain` and `climate-grid` roles when present), a feature artifact, or a plain yaee datafile | `PTIL` tiles, `/meta`, `/facts`, `/stack`, and the web front end | tile ground spacing from level and `n`: about 313 km at level 0 with `n=64`, down to about 0.15 km at level 9 with `n=256`; heights come from the native domain at its own spacing when one is present |
+| Erosion and hydrology | `erode` (`erosion/cmd/erode`) | a yaee datafile or world directory, optionally a baked height attribute and climate fields; `-domain-spacing` builds a continental domain at any spacing, evaluating `feature-stack` and `climate-downscaled` (preferred when matching) or `climate-grid` roles at its points when present | the `erosion-world` role with `eroded_elevation`, `drainage_area`, `receiver`, per-process fields and optional `soil_depth`, `sediment_depth`, `erosion_power`; when `-domain-spacing > 0`, the native `erosion-domain` artifact under `erosion/domain/` | the world's sample spacing, or the chosen `-domain-spacing` independent of the tectonic `TRIS` spacing |
+| Simulation and history | `simulation run` (`simulation/cmd/simulation`) | a yaee datafile or world directory; a world directory supplies the native `erosion-domain` over `base` when present, and applies `climate-downscaled` when present, otherwise `climate-grid`, over the attached climate | the `simulation` role (`simulation/sim.json`, `SIMU` JSON) | coarse substrate cells of `CellDegrees` (default 5°); coarse settlements everywhere, households materialized on demand |
+| Display and query | `server` (`planet-viewer/server`) | a world directory (evaluating native `erosion-domain`, `climate-downscaled`, and `climate-grid` roles when present), a feature artifact, or a plain yaee datafile | `PTIL` tiles, `/meta`, `/facts`, `/stack`, and the web front end | tile ground spacing from level and `n`: about 313 km at level 0 with `n=64`, down to about 0.15 km at level 9 with `n=256`; heights come from the native domain at its own spacing when one is present |
 
 The commands run from different directories because they are different Go
 modules: the root module, `erosion`, `weather`, `feature-engine`, `simulation`,
@@ -52,10 +53,14 @@ artifact (`erosion/domain/domain.json` plus flat little-endian arrays), so
 erosion detail is not capped by the base world's `TRIS` spacing. The file layout
 is specified in [docs/world-directory.md](world-directory.md) section 7.
 
-When a world directory has a `climate-grid` role, `simulation` and
-`planet-viewer` read the native PlaSiC grid directly instead of requiring a
-`climate-world` file: simulation applies its annual temperature and
-precipitation in memory, and the viewer applies its monthly fields so the
+When a world directory has a `climate-downscaled` role, `erosion`, `simulation`,
+and `planet-viewer` prefer it to the coarse `climate-grid`: it carries the GCM
+climate evaluated on the erosion domain's nodes with a lapse-rate temperature
+correction, wind-driven orographic precipitation, and a smooth blend to the
+coarse GCM at the shoreline. When only a `climate-grid` role is present,
+`simulation` and `planet-viewer` read the native PlaSiC grid directly instead
+of requiring a `climate-world` file: simulation applies its annual temperature
+and precipitation in memory, and the viewer applies its monthly fields so the
 Surface view works. The viewer's `-height` chooses the base attribute (such as
 `eroded_elevation`), and the feature stack adds its modifiers on top; for a
 world directory with an `erosion-domain` role it defaults to `eroded_elevation`.
@@ -63,8 +68,10 @@ world directory with an `erosion-domain` role it defaults to `eroded_elevation`.
 ## Climate and weather
 
 `weather/` is the built PlaSiC adapter: `weather surface` writes PlaSiC cold-start
-surface files, `weather run` runs PlaSiC, and `weather attach` attaches the final
-complete calendar year of PlaSiC output to a yaee world as attributes.
+surface files, `weather run` runs PlaSiC, `weather attach` attaches the final
+complete calendar year of PlaSiC output to a yaee world as attributes, and
+`weather downscale` maps the GCM climate grid onto an erosion domain's
+high-resolution surface.
 See [weather/README.md](../weather/README.md) for the commands and the attribute list.
 
 The target climate flow is a quick/slab-ocean PlaSiC run to get a GCM artifact,

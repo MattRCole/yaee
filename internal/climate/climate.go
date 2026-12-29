@@ -26,8 +26,9 @@ const (
 	// Magic is the value of climate.json's magic member.
 	Magic = "CLIMGRID"
 	// FormatVersion is the climate.json format version written and accepted
-	// by this package.
-	FormatVersion = 1
+	// by this package. Version 2 adds the lowest-level wind fields
+	// ua_lowest_monthly and va_lowest_monthly.
+	FormatVersion = 2
 	// Months is the number of monthly components in each field.
 	Months = 12
 )
@@ -39,16 +40,21 @@ const (
 	fileLon  = "lon.f64"
 	fileTas  = "tas_monthly.f64"
 	filePr   = "pr_monthly.f64"
+	fileUa   = "ua_lowest_monthly.f64"
+	fileVa   = "va_lowest_monthly.f64"
 	fileJSON = "climate.json"
 
 	unitDegreesNorth = "degrees_north"
 	unitDegreesEast  = "degrees_east"
 	unitTas          = "K"
 	unitPr           = "kg m-2 s-1"
+	unitUa           = "m s-1"
+	unitVa           = "m s-1"
 )
 
 // Grid is a native climate grid: latitude and longitude coordinates and the
-// monthly surface air temperature and precipitation fields.
+// monthly surface air temperature, precipitation, and lowest-level wind
+// fields.
 type Grid struct {
 	// Lat holds latitudes in degrees north, in stored PlaSiC order
 	// (typically descending from north to south).
@@ -64,6 +70,14 @@ type Grid struct {
 	// len(Lat)*len(Lon)*12, laid out as [(j*nlon+i)*12 + month] where j
 	// indexes Lat, i indexes Lon, and month 0 is January.
 	PrMonthly []float64
+	// UaLowestMonthly holds the lowest-level atmospheric eastward wind in
+	// m s-1, length len(Lat)*len(Lon)*12, laid out as [(j*nlon+i)*12 + month]
+	// where j indexes Lat, i indexes Lon, and month 0 is January.
+	UaLowestMonthly []float64
+	// VaLowestMonthly holds the lowest-level atmospheric northward wind in
+	// m s-1, length len(Lat)*len(Lon)*12, laid out as [(j*nlon+i)*12 + month]
+	// where j indexes Lat, i indexes Lon, and month 0 is January.
+	VaLowestMonthly []float64
 
 	// mu guards the lazily computed global mean precipitation. A Grid is
 	// read-only after Read or Write; these fields only memoize a pure
@@ -81,6 +95,12 @@ type Sample struct {
 	// PrMonthlyRate holds the 12 monthly precipitation rates in kg m-2 s-1,
 	// January to December.
 	PrMonthlyRate [12]float64
+	// UaLowestMonthly holds the 12 monthly lowest-level eastward wind
+	// components in m s-1, January to December.
+	UaLowestMonthly [12]float64
+	// VaLowestMonthly holds the 12 monthly lowest-level northward wind
+	// components in m s-1, January to December.
+	VaLowestMonthly [12]float64
 	// TemperatureC is the annual mean temperature in °C.
 	TemperatureC float64
 	// PrecipitationMMPerYear is annual precipitation in mm/year.
@@ -152,14 +172,15 @@ func Read(dir string) (*Grid, error) {
 	if cells > math.MaxInt/Months {
 		return nil, fmt.Errorf("climate: %s grid %dx%d is too large", path, doc.NLat, doc.NLon)
 	}
-	if len(doc.Fields) != 2 {
-		return nil, fmt.Errorf("climate: %s fields has %d entries, want 2 (tas_monthly, pr_monthly)", path, len(doc.Fields))
+	if len(doc.Fields) != 4 {
+		return nil, fmt.Errorf("climate: %s fields has %d entries, want 4 (tas_monthly, pr_monthly, ua_lowest_monthly, va_lowest_monthly)", path, len(doc.Fields))
 	}
-	if doc.Fields[0].Name != "tas_monthly" {
-		return nil, fmt.Errorf("climate: %s fields[0] name is %q, want %q", path, doc.Fields[0].Name, "tas_monthly")
-	}
-	if doc.Fields[1].Name != "pr_monthly" {
-		return nil, fmt.Errorf("climate: %s fields[1] name is %q, want %q", path, doc.Fields[1].Name, "pr_monthly")
+	wantNames := []string{"tas_monthly", "pr_monthly", "ua_lowest_monthly", "va_lowest_monthly"}
+	wantUnits := []string{unitTas, unitPr, unitUa, unitVa}
+	for i, want := range wantNames {
+		if doc.Fields[i].Name != want {
+			return nil, fmt.Errorf("climate: %s fields[%d] name is %q, want %q", path, i, doc.Fields[i].Name, want)
+		}
 	}
 
 	if err := validateDescriptor("lat", doc.Lat, arrayTypeFloat64, 1, doc.NLat, unitDegreesNorth); err != nil {
@@ -168,11 +189,10 @@ func Read(dir string) (*Grid, error) {
 	if err := validateDescriptor("lon", doc.Lon, arrayTypeFloat64, 1, doc.NLon, unitDegreesEast); err != nil {
 		return nil, err
 	}
-	if err := validateDescriptor("tas_monthly", doc.Fields[0], arrayTypeFloat64, Months, cells, unitTas); err != nil {
-		return nil, err
-	}
-	if err := validateDescriptor("pr_monthly", doc.Fields[1], arrayTypeFloat64, Months, cells, unitPr); err != nil {
-		return nil, err
+	for i, want := range wantNames {
+		if err := validateDescriptor(want, doc.Fields[i], arrayTypeFloat64, Months, cells, wantUnits[i]); err != nil {
+			return nil, err
+		}
 	}
 
 	readArray := func(name string, desc arrayDescriptor) ([]byte, error) {
@@ -207,11 +227,21 @@ func Read(dir string) (*Grid, error) {
 	if err != nil {
 		return nil, err
 	}
+	uaData, err := readArray("ua_lowest_monthly", doc.Fields[2])
+	if err != nil {
+		return nil, err
+	}
+	vaData, err := readArray("va_lowest_monthly", doc.Fields[3])
+	if err != nil {
+		return nil, err
+	}
 
 	lat := decodeFloat64(latData)
 	lon := decodeFloat64(lonData)
 	tas := decodeFloat64(tasData)
 	pr := decodeFloat64(prData)
+	ua := decodeFloat64(uaData)
+	va := decodeFloat64(vaData)
 	if len(lat) != doc.NLat {
 		return nil, fmt.Errorf("climate: lat has %d values, want %d", len(lat), doc.NLat)
 	}
@@ -224,13 +254,26 @@ func Read(dir string) (*Grid, error) {
 	if len(pr) != cells*Months {
 		return nil, fmt.Errorf("climate: pr_monthly has %d values, want %d", len(pr), cells*Months)
 	}
+	if len(ua) != cells*Months {
+		return nil, fmt.Errorf("climate: ua_lowest_monthly has %d values, want %d", len(ua), cells*Months)
+	}
+	if len(va) != cells*Months {
+		return nil, fmt.Errorf("climate: va_lowest_monthly has %d values, want %d", len(va), cells*Months)
+	}
 	if err := validateCoordinateOrder("lat", lat); err != nil {
 		return nil, err
 	}
 	if err := validateCoordinateOrder("lon", lon); err != nil {
 		return nil, err
 	}
-	return &Grid{Lat: lat, Lon: lon, TasMonthly: tas, PrMonthly: pr}, nil
+	return &Grid{
+		Lat:             lat,
+		Lon:             lon,
+		TasMonthly:      tas,
+		PrMonthly:       pr,
+		UaLowestMonthly: ua,
+		VaLowestMonthly: va,
+	}, nil
 }
 
 // validateDescriptor checks a descriptor's path, type, shape, byte length, and
@@ -352,6 +395,14 @@ func Write(dir string, g *Grid) error {
 	if err != nil {
 		return err
 	}
+	uaSHA, uaBytes, err := writeArray(fileUa, encodeFloat64(g.UaLowestMonthly))
+	if err != nil {
+		return err
+	}
+	vaSHA, vaBytes, err := writeArray(fileVa, encodeFloat64(g.VaLowestMonthly))
+	if err != nil {
+		return err
+	}
 
 	doc := climateJSON{
 		Magic:         Magic,
@@ -398,6 +449,26 @@ func Write(dir string, g *Grid) error {
 				Bytes:      prBytes,
 				Unit:       unitPr,
 			},
+			{
+				Name:       "ua_lowest_monthly",
+				Path:       fileUa,
+				Type:       arrayTypeFloat64,
+				Components: Months,
+				Count:      cells,
+				SHA256:     uaSHA,
+				Bytes:      uaBytes,
+				Unit:       unitUa,
+			},
+			{
+				Name:       "va_lowest_monthly",
+				Path:       fileVa,
+				Type:       arrayTypeFloat64,
+				Components: Months,
+				Count:      cells,
+				SHA256:     vaSHA,
+				Bytes:      vaBytes,
+				Unit:       unitVa,
+			},
 		},
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
@@ -442,6 +513,12 @@ func validateGrid(g *Grid) error {
 	}
 	if len(g.PrMonthly) != want {
 		return fmt.Errorf("climate: pr_monthly has %d values, want %d", len(g.PrMonthly), want)
+	}
+	if len(g.UaLowestMonthly) != want {
+		return fmt.Errorf("climate: ua_lowest_monthly has %d values, want %d", len(g.UaLowestMonthly), want)
+	}
+	if len(g.VaLowestMonthly) != want {
+		return fmt.Errorf("climate: va_lowest_monthly has %d values, want %d", len(g.VaLowestMonthly), want)
 	}
 	return nil
 }
@@ -573,6 +650,12 @@ func (g *Grid) checkSampleable() error {
 	if len(g.PrMonthly) < want {
 		return fmt.Errorf("climate: pr_monthly has %d values, want %d", len(g.PrMonthly), want)
 	}
+	if len(g.UaLowestMonthly) < want {
+		return fmt.Errorf("climate: ua_lowest_monthly has %d values, want %d", len(g.UaLowestMonthly), want)
+	}
+	if len(g.VaLowestMonthly) < want {
+		return fmt.Errorf("climate: va_lowest_monthly has %d values, want %d", len(g.VaLowestMonthly), want)
+	}
 	return nil
 }
 
@@ -583,6 +666,8 @@ func nanSample() Sample {
 	for m := 0; m < Months; m++ {
 		s.TasMonthlyK[m] = nan
 		s.PrMonthlyRate[m] = nan
+		s.UaLowestMonthly[m] = nan
+		s.VaLowestMonthly[m] = nan
 	}
 	s.TemperatureC = nan
 	s.PrecipitationMMPerYear = nan
@@ -625,6 +710,16 @@ func (g *Grid) sampleAt(pos [3]float64, globalMeanPr float64) Sample {
 		out.PrMonthlyRate[m] = bilinear(
 			g.PrMonthly[c00+m], g.PrMonthly[c01+m],
 			g.PrMonthly[c10+m], g.PrMonthly[c11+m],
+			w00, w01, w10, w11,
+		)
+		out.UaLowestMonthly[m] = bilinear(
+			g.UaLowestMonthly[c00+m], g.UaLowestMonthly[c01+m],
+			g.UaLowestMonthly[c10+m], g.UaLowestMonthly[c11+m],
+			w00, w01, w10, w11,
+		)
+		out.VaLowestMonthly[m] = bilinear(
+			g.VaLowestMonthly[c00+m], g.VaLowestMonthly[c01+m],
+			g.VaLowestMonthly[c10+m], g.VaLowestMonthly[c11+m],
 			w00, w01, w10, w11,
 		)
 	}
@@ -837,10 +932,12 @@ func (g *Grid) ApplyToWorld(w *yaee.World, heightAttribute string, monthly bool)
 	precip := make([]float64, n)
 	prMM := make([]float64, n)
 	runoff := make([]float64, n)
-	var tasMonthly, prMonthly []float64
+	var tasMonthly, prMonthly, uaMonthly, vaMonthly []float64
 	if monthly {
 		tasMonthly = make([]float64, n*Months)
 		prMonthly = make([]float64, n*Months)
+		uaMonthly = make([]float64, n*Months)
+		vaMonthly = make([]float64, n*Months)
 	}
 	for i := 0; i < n; i++ {
 		s := g.sampleAt(w.Positions[i], globalMeanPr)
@@ -852,6 +949,8 @@ func (g *Grid) ApplyToWorld(w *yaee.World, heightAttribute string, monthly bool)
 			for m := 0; m < Months; m++ {
 				tasMonthly[i*Months+m] = s.TasMonthlyK[m]
 				prMonthly[i*Months+m] = s.PrMonthlyRate[m]
+				uaMonthly[i*Months+m] = s.UaLowestMonthly[m]
+				vaMonthly[i*Months+m] = s.VaLowestMonthly[m]
 			}
 		}
 	}
@@ -870,6 +969,10 @@ func (g *Grid) ApplyToWorld(w *yaee.World, heightAttribute string, monthly bool)
 		names = append(names, "tas_monthly")
 		setFloat64Attribute(w, "pr_monthly", "kg m-2 s-1", Months, prMonthly)
 		names = append(names, "pr_monthly")
+		setFloat64Attribute(w, "ua_lowest_monthly", "m s-1", Months, uaMonthly)
+		names = append(names, "ua_lowest_monthly")
+		setFloat64Attribute(w, "va_lowest_monthly", "m s-1", Months, vaMonthly)
+		names = append(names, "va_lowest_monthly")
 	}
 	return names, nil
 }

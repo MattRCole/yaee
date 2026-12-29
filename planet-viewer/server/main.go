@@ -5,7 +5,8 @@
 // It reads a packed feature-engine artifact (a yaee datafile and a layer
 // stack), a plain yaee datafile, or a world directory (world from climate-world,
 // erosion-world, or base in that order; stack from feature-stack when present;
-// optional native erosion-domain and climate-grid data), builds the world
+// optional native erosion-domain, climate-downscaled, and climate-grid data),
+// builds the world
 // context once, and answers the tile and metadata endpoints of PROTOCOL.md.
 // Every other path is served from the front-end directory.
 //
@@ -182,8 +183,9 @@ func loadArtifactInput(path string) (fengine.Artifact, *loadedDomain, error) {
 // from a world directory. The world is the climate-world, erosion-world, or
 // base role in that order; the stack is the feature-stack role when present,
 // otherwise empty. An erosion-domain role supplies domain fields evaluated
-// directly on the domain. A climate-grid role is applied to the world in
-// memory, so the Surface view works without a climate-world datafile.
+// directly on the domain. A climate-downscaled role is applied to the world
+// in memory when present, otherwise a climate-grid role is applied, so the
+// Surface view works without a climate-world datafile.
 func loadWorldDirArtifact(path string) (fengine.Artifact, *loadedDomain, error) {
 	worldFile, worldPath, err := worlddir.Select(path,
 		worlddir.RoleClimateWorld, worlddir.RoleErosionWorld, worlddir.RoleBase)
@@ -240,7 +242,37 @@ func loadWorldDirArtifact(path string) (fengine.Artifact, *loadedDomain, error) 
 		domainRole = worlddir.RoleErosionDomain
 	}
 	climateRole := "none"
-	if _, ok := m.Find(worlddir.RoleClimateGrid); ok {
+	if _, ok := m.Find(worlddir.RoleClimateDownscaled); ok {
+		if domain == nil || domain.artifact == nil || domain.artifact.Domain == nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: climate-downscaled requires an erosion-domain role", path)
+		}
+		dsPath, err := m.Path(path, worlddir.RoleClimateDownscaled)
+		if err != nil {
+			return fengine.Artifact{}, nil, err
+		}
+		ds, err := climate.ReadDownscaled(filepath.Dir(dsPath))
+		if err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: %w", dsPath, err)
+		}
+		if ds.NodeCount != len(domain.artifact.Domain.Positions) || ds.DomainPositionsSHA256 != climate.HashPositions(domain.artifact.Domain.Positions) {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: climate-downscaled does not match the erosion domain", dsPath)
+		}
+		world, err := yaee.Read(bytes.NewReader(worldData))
+		if err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: read world: %w", worldPath, err)
+		}
+		if _, err := climate.ApplyDownscaledToWorld(world, ds, func(values []float64, components int) ([]float64, error) {
+			return domain.artifact.Domain.ResampleFieldToWorld(world, values, components)
+		}, true); err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: apply climate downscaled: %w", dsPath, err)
+		}
+		var buf bytes.Buffer
+		if err := yaee.Write(&buf, world); err != nil {
+			return fengine.Artifact{}, nil, fmt.Errorf("%s: encode climate world: %w", dsPath, err)
+		}
+		worldData = buf.Bytes()
+		climateRole = worlddir.RoleClimateDownscaled
+	} else if _, ok := m.Find(worlddir.RoleClimateGrid); ok {
 		gridPath, err := m.Path(path, worlddir.RoleClimateGrid)
 		if err != nil {
 			return fengine.Artifact{}, nil, err

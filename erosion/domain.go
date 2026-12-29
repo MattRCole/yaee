@@ -101,6 +101,13 @@ type DomainOptions struct {
 	// Domain.Inputs.Runoff is annual precipitation divided by the grid's
 	// land mean precipitation at each domain node.
 	ClimateDir string
+	// DownscaledClimateDir is a directory holding a CLIMDOWN downscaled
+	// climate artifact written by internal/climate. When non-empty,
+	// p.RunoffAttribute is empty, and the artifact's node count and positions
+	// hash match the built domain, Domain.Inputs.Runoff is the artifact's
+	// runoff. If it does not match, ClimateDir is used instead when set;
+	// otherwise the build fails.
+	DownscaledClimateDir string
 }
 
 // BuildContinentDomain builds an erosion domain around the land of w at the
@@ -418,27 +425,43 @@ func BuildContinentDomainWithOptions(w *yaee.World, p Params, opts DomainOptions
 			return nil, err
 		}
 		inputs.Runoff = runoff
-	} else if opts.ClimateDir != "" {
-		grid, err := climate.Read(opts.ClimateDir)
-		if err != nil {
-			return nil, fmt.Errorf("erosion: read climate grid %q: %w", opts.ClimateDir, err)
+	} else {
+		useDownscaled := false
+		if opts.DownscaledClimateDir != "" {
+			ds, err := climate.ReadDownscaled(opts.DownscaledClimateDir)
+			if err != nil {
+				return nil, fmt.Errorf("erosion: read downscaled climate %q: %w", opts.DownscaledClimateDir, err)
+			}
+			if ds.NodeCount == len(positions) && ds.DomainPositionsSHA256 == climate.HashPositions(positions) {
+				inputs.Runoff = append([]float64(nil), ds.Runoff...)
+				useDownscaled = true
+			} else if opts.ClimateDir == "" {
+				return nil, fmt.Errorf("erosion: downscaled climate %q does not match the domain (node_count %d, want %d)",
+					opts.DownscaledClimateDir, ds.NodeCount, len(positions))
+			}
 		}
-		landMeanPr := grid.LandMeanPr(func(pos [3]float64) bool {
-			h, ok := heightAt(sphere.Vec{X: pos[0], Y: pos[1], Z: pos[2]})
-			return ok && h > 0
-		})
-		if heightErr != nil {
-			return nil, heightErr
+		if !useDownscaled && opts.ClimateDir != "" {
+			grid, err := climate.Read(opts.ClimateDir)
+			if err != nil {
+				return nil, fmt.Errorf("erosion: read climate grid %q: %w", opts.ClimateDir, err)
+			}
+			landMeanPr := grid.LandMeanPr(func(pos [3]float64) bool {
+				h, ok := heightAt(sphere.Vec{X: pos[0], Y: pos[1], Z: pos[2]})
+				return ok && h > 0
+			})
+			if heightErr != nil {
+				return nil, heightErr
+			}
+			if math.IsNaN(landMeanPr) || math.IsInf(landMeanPr, 0) || landMeanPr <= 0 {
+				landMeanPr = 1
+			}
+			runoff := make([]float64, len(nodes))
+			for i, nd := range nodes {
+				sample := grid.Sample([3]float64{nd.pos.X, nd.pos.Y, nd.pos.Z})
+				runoff[i] = sample.PrAnnual / landMeanPr
+			}
+			inputs.Runoff = runoff
 		}
-		if math.IsNaN(landMeanPr) || math.IsInf(landMeanPr, 0) || landMeanPr <= 0 {
-			landMeanPr = 1
-		}
-		runoff := make([]float64, len(nodes))
-		for i, nd := range nodes {
-			sample := grid.Sample([3]float64{nd.pos.X, nd.pos.Y, nd.pos.Z})
-			runoff[i] = sample.PrAnnual / landMeanPr
-		}
-		inputs.Runoff = runoff
 	}
 	if p.UpliftAttribute != "" {
 		field, err := upliftField(w, p.UpliftAttribute, p.UpliftScale)
@@ -492,6 +515,48 @@ func (d *Domain) Run(ctx context.Context, p Params) (*Result, error) {
 		return nil, fmt.Errorf("erosion: domain mesh is nil")
 	}
 	return RunOnMesh(ctx, d.Mesh, d.Elevation, d.Outlets, d.Inputs, p)
+}
+
+// ResampleFieldToWorld interpolates a continuous per-node field onto the
+// samples of w using the domain triangulation. values has length
+// len(d.Positions)*components, laid out [node*components + component]. The
+// returned slice has length w.NumSamples()*components, laid out
+// [sample*components + component]. It reports an error if a world sample
+// cannot be located in the domain.
+//
+// ResampleFieldToWorld does not change w or d.
+func (d *Domain) ResampleFieldToWorld(w *yaee.World, values []float64, components int) ([]float64, error) {
+	if d == nil {
+		return nil, fmt.Errorf("erosion: domain is nil")
+	}
+	if w == nil {
+		return nil, fmt.Errorf("erosion: nil world")
+	}
+	if components < 1 {
+		return nil, fmt.Errorf("erosion: components must be positive: %d", components)
+	}
+	if len(values) != len(d.Positions)*components {
+		return nil, fmt.Errorf("erosion: field has %d values, want %d (nodes %d x components %d)",
+			len(values), len(d.Positions)*components, len(d.Positions), components)
+	}
+	sampler, err := NewDomainSampler(d)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]float64, w.NumSamples()*components)
+	for i, pos := range w.Positions {
+		tri, weights, ok := sampler.Locate(pos)
+		if !ok {
+			return nil, fmt.Errorf("erosion: cannot locate world sample %d in domain", i)
+		}
+		c := d.Triangles[tri]
+		for k := 0; k < components; k++ {
+			out[i*components+k] = weights[0]*values[int(c[0])*components+k] +
+				weights[1]*values[int(c[1])*components+k] +
+				weights[2]*values[int(c[2])*components+k]
+		}
+	}
+	return out, nil
 }
 
 // ResampleToWorld resamples a domain Result back onto the samples of w.

@@ -32,10 +32,12 @@ func unitVec(latDeg, lonDeg float64) [3]float64 {
 func syntheticSampleGrid() *Grid {
 	const nlat, nlon = 3, 4
 	g := &Grid{
-		Lat:        []float64{60, 0, -60},
-		Lon:        []float64{0, 90, 180, 270},
-		TasMonthly: make([]float64, nlat*nlon*Months),
-		PrMonthly:  make([]float64, nlat*nlon*Months),
+		Lat:             []float64{60, 0, -60},
+		Lon:             []float64{0, 90, 180, 270},
+		TasMonthly:      make([]float64, nlat*nlon*Months),
+		PrMonthly:       make([]float64, nlat*nlon*Months),
+		UaLowestMonthly: make([]float64, nlat*nlon*Months),
+		VaLowestMonthly: make([]float64, nlat*nlon*Months),
 	}
 	for j := 0; j < nlat; j++ {
 		for i := 0; i < nlon; i++ {
@@ -43,6 +45,8 @@ func syntheticSampleGrid() *Grid {
 			for m := 0; m < Months; m++ {
 				g.TasMonthly[base+m] = 250 + 100*float64(j) + 10*float64(i) + float64(m)
 				g.PrMonthly[base+m] = 1e-5 * (1 + 100*float64(j) + 10*float64(i) + float64(m))
+				g.UaLowestMonthly[base+m] = 1 + 0.1*float64(j) + 0.01*float64(i) + 0.001*float64(m)
+				g.VaLowestMonthly[base+m] = -2 + 0.2*float64(j) + 0.02*float64(i) + 0.002*float64(m)
 			}
 		}
 	}
@@ -131,16 +135,21 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	}
 	checkDescriptor(t, dir, doc.Lat, "lat.f64", 1, 3, "degrees_north")
 	checkDescriptor(t, dir, doc.Lon, "lon.f64", 1, 4, "degrees_east")
-	if len(doc.Fields) != 2 {
-		t.Fatalf("fields has %d entries, want 2", len(doc.Fields))
+	if len(doc.Fields) != 4 {
+		t.Fatalf("fields has %d entries, want 4", len(doc.Fields))
 	}
-	if doc.Fields[0].Name != "tas_monthly" || doc.Fields[1].Name != "pr_monthly" {
-		t.Fatalf("field names = %q, %q", doc.Fields[0].Name, doc.Fields[1].Name)
+	wantNames := []string{"tas_monthly", "pr_monthly", "ua_lowest_monthly", "va_lowest_monthly"}
+	for i, want := range wantNames {
+		if doc.Fields[i].Name != want {
+			t.Fatalf("fields[%d] name = %q, want %q", i, doc.Fields[i].Name, want)
+		}
 	}
 	checkDescriptor(t, dir, doc.Fields[0], "tas_monthly.f64", Months, 12, "K")
 	checkDescriptor(t, dir, doc.Fields[1], "pr_monthly.f64", Months, 12, "kg m-2 s-1")
+	checkDescriptor(t, dir, doc.Fields[2], "ua_lowest_monthly.f64", Months, 12, "m s-1")
+	checkDescriptor(t, dir, doc.Fields[3], "va_lowest_monthly.f64", Months, 12, "m s-1")
 
-	for _, name := range []string{"lat.f64", "lon.f64", "tas_monthly.f64", "pr_monthly.f64"} {
+	for _, name := range []string{"lat.f64", "lon.f64", "tas_monthly.f64", "pr_monthly.f64", "ua_lowest_monthly.f64", "va_lowest_monthly.f64"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("stat %s: %v", name, err)
 		}
@@ -184,6 +193,12 @@ func TestSample(t *testing.T) {
 			}
 			if !almostEqual(s.PrMonthlyRate[m], g.PrMonthly[base+m], 1e-9) {
 				t.Errorf("PrMonthlyRate[%d] = %v, want %v", m, s.PrMonthlyRate[m], g.PrMonthly[base+m])
+			}
+			if !almostEqual(s.UaLowestMonthly[m], g.UaLowestMonthly[base+m], 1e-9) {
+				t.Errorf("UaLowestMonthly[%d] = %v, want %v", m, s.UaLowestMonthly[m], g.UaLowestMonthly[base+m])
+			}
+			if !almostEqual(s.VaLowestMonthly[m], g.VaLowestMonthly[base+m], 1e-9) {
+				t.Errorf("VaLowestMonthly[%d] = %v, want %v", m, s.VaLowestMonthly[m], g.VaLowestMonthly[base+m])
 			}
 			tasSum += g.TasMonthly[base+m]
 			prSum += g.PrMonthly[base+m]
@@ -506,11 +521,11 @@ func TestApplyToWorld(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyToWorld monthly: %v", err)
 	}
-	wantMonthlyNames := append(append([]string{}, wantNames...), "tas_monthly", "pr_monthly")
+	wantMonthlyNames := append(append([]string{}, wantNames...), "tas_monthly", "pr_monthly", "ua_lowest_monthly", "va_lowest_monthly")
 	if !reflect.DeepEqual(names, wantMonthlyNames) {
 		t.Fatalf("monthly names = %v, want %v", names, wantMonthlyNames)
 	}
-	wantAttrs = append(wantAttrs, "tas_monthly", "pr_monthly")
+	wantAttrs = append(wantAttrs, "tas_monthly", "pr_monthly", "ua_lowest_monthly", "va_lowest_monthly")
 	if got := attributeNames(w); !reflect.DeepEqual(got, wantAttrs) {
 		t.Fatalf("monthly attribute order = %v, want %v", got, wantAttrs)
 	}
@@ -622,7 +637,7 @@ func TestReadErrors(t *testing.T) {
 		{
 			name: "bad version",
 			mutate: func(t *testing.T, dir string) {
-				mutateJSON(t, dir, func(doc map[string]any) { doc["format_version"] = 2 })
+				mutateJSON(t, dir, func(doc map[string]any) { doc["format_version"] = 1 })
 			},
 			wantSub: "format_version",
 		},
@@ -815,31 +830,49 @@ func TestWriteValidation(t *testing.T) {
 		{"nil grid", nil},
 		{
 			"one latitude",
-			&Grid{Lat: []float64{0}, Lon: []float64{0, 90}, TasMonthly: make([]float64, 24), PrMonthly: make([]float64, 24)},
+			&Grid{Lat: []float64{0}, Lon: []float64{0, 90}, TasMonthly: make([]float64, 24), PrMonthly: make([]float64, 24),
+				UaLowestMonthly: make([]float64, 24), VaLowestMonthly: make([]float64, 24)},
 		},
 		{
 			"one longitude",
-			&Grid{Lat: []float64{0, 60}, Lon: []float64{0}, TasMonthly: make([]float64, 24), PrMonthly: make([]float64, 24)},
+			&Grid{Lat: []float64{0, 60}, Lon: []float64{0}, TasMonthly: make([]float64, 24), PrMonthly: make([]float64, 24),
+				UaLowestMonthly: make([]float64, 24), VaLowestMonthly: make([]float64, 24)},
 		},
 		{
 			"short tas",
 			&Grid{Lat: append([]float64(nil), base.Lat...), Lon: append([]float64(nil), base.Lon...),
-				TasMonthly: make([]float64, 12), PrMonthly: append([]float64(nil), base.PrMonthly...)},
+				TasMonthly: make([]float64, 12), PrMonthly: append([]float64(nil), base.PrMonthly...),
+				UaLowestMonthly: append([]float64(nil), base.UaLowestMonthly...), VaLowestMonthly: append([]float64(nil), base.VaLowestMonthly...)},
 		},
 		{
 			"short pr",
 			&Grid{Lat: append([]float64(nil), base.Lat...), Lon: append([]float64(nil), base.Lon...),
-				TasMonthly: append([]float64(nil), base.TasMonthly...), PrMonthly: make([]float64, 12)},
+				TasMonthly: append([]float64(nil), base.TasMonthly...), PrMonthly: make([]float64, 12),
+				UaLowestMonthly: append([]float64(nil), base.UaLowestMonthly...), VaLowestMonthly: append([]float64(nil), base.VaLowestMonthly...)},
+		},
+		{
+			"short ua",
+			&Grid{Lat: append([]float64(nil), base.Lat...), Lon: append([]float64(nil), base.Lon...),
+				TasMonthly: append([]float64(nil), base.TasMonthly...), PrMonthly: append([]float64(nil), base.PrMonthly...),
+				UaLowestMonthly: make([]float64, 12), VaLowestMonthly: append([]float64(nil), base.VaLowestMonthly...)},
+		},
+		{
+			"short va",
+			&Grid{Lat: append([]float64(nil), base.Lat...), Lon: append([]float64(nil), base.Lon...),
+				TasMonthly: append([]float64(nil), base.TasMonthly...), PrMonthly: append([]float64(nil), base.PrMonthly...),
+				UaLowestMonthly: append([]float64(nil), base.UaLowestMonthly...), VaLowestMonthly: make([]float64, 12)},
 		},
 		{
 			"non-monotonic lat",
 			&Grid{Lat: []float64{60, 0, 60}, Lon: append([]float64(nil), base.Lon...),
-				TasMonthly: append([]float64(nil), base.TasMonthly...), PrMonthly: append([]float64(nil), base.PrMonthly...)},
+				TasMonthly: append([]float64(nil), base.TasMonthly...), PrMonthly: append([]float64(nil), base.PrMonthly...),
+				UaLowestMonthly: append([]float64(nil), base.UaLowestMonthly...), VaLowestMonthly: append([]float64(nil), base.VaLowestMonthly...)},
 		},
 		{
 			"non-monotonic lon",
 			&Grid{Lat: append([]float64(nil), base.Lat...), Lon: []float64{0, 180, 90, 270},
-				TasMonthly: append([]float64(nil), base.TasMonthly...), PrMonthly: append([]float64(nil), base.PrMonthly...)},
+				TasMonthly: append([]float64(nil), base.TasMonthly...), PrMonthly: append([]float64(nil), base.PrMonthly...),
+				UaLowestMonthly: append([]float64(nil), base.UaLowestMonthly...), VaLowestMonthly: append([]float64(nil), base.VaLowestMonthly...)},
 		},
 	}
 	for _, tc := range cases {

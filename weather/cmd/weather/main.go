@@ -17,6 +17,8 @@ import (
 	"strings"
 
 	"github.com/mattrcole/yaee"
+	"github.com/mattrcole/yaee/erosion"
+	"github.com/mattrcole/yaee/internal/climate"
 	"github.com/mattrcole/yaee/internal/worlddir"
 	"github.com/mattrcole/yaee/weather"
 )
@@ -28,6 +30,7 @@ Commands:
   surface   write PlaSiC cold-start NetCDF surface files from a yaee datafile
   run       run the PlaSiC executable through mpirun
   attach    attach final-year PlaSiC monthly climate to a yaee datafile
+  downscale downscale a GCM climate grid onto an erosion domain
 
 Commands accept a world directory for -in and a -world directory to read
 from and write roles into. Run "weather <command> -h" for flags.
@@ -46,6 +49,8 @@ func main() {
 		os.Exit(runModel(os.Args[2:]))
 	case "attach":
 		os.Exit(runAttach(os.Args[2:]))
+	case "downscale":
+		os.Exit(runDownscale(os.Args[2:]))
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -544,5 +549,113 @@ func runAttach(args []string) int {
 	}
 	fi, _ := os.Stat(outPath)
 	fmt.Printf("attached %d climate attributes to %s (%d bytes; %d total attributes)\n", len(added), outPath, fi.Size(), len(w.Attributes))
+	return 0
+}
+
+func runDownscale(args []string) int {
+	fs := flag.NewFlagSet("weather downscale", flag.ContinueOnError)
+	climateDir := fs.String("climate", "", "climate-grid directory (default <world>/climate/grid with -world)")
+	domainDir := fs.String("domain", "", "erosion-domain directory (default <world>/erosion/domain with -world)")
+	out := fs.String("out", "", "output climate-downscaled directory (default <world>/climate/downscaled with -world)")
+	world := fs.String("world", "", "world directory to read climate-grid and erosion-domain from and register climate-downscaled into")
+	heightAttr := fs.String("height-attribute", "elevation", "domain artifact field to use as the fine surface height: elevation or initial_elevation")
+	lapseRate := fs.Float64("lapse-rate", climate.DefaultLapseRateKPerKm, "temperature fall with height, K/km")
+	blendKm := fs.Float64("blend-km", climate.DefaultBlendKm, "smooth land-to-ocean blend width measured inland from the shoreline, km; 0 keeps a sharp land mask")
+	orographicGain := fs.Float64("orographic-gain", climate.DefaultOrographicGain, "multiplier on terrain slope along the lowest-level wind for the precipitation factor")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	climatePath := *climateDir
+	domainPath := *domainDir
+	outPath := *out
+	if *world != "" {
+		if climatePath == "" {
+			climatePath = filepath.Join(*world, "climate", "grid")
+		}
+		if domainPath == "" {
+			domainPath = filepath.Join(*world, "erosion", "domain")
+		}
+		if outPath == "" {
+			outPath = filepath.Join(*world, "climate", "downscaled")
+		}
+	}
+	if climatePath == "" || domainPath == "" || outPath == "" {
+		fmt.Fprintln(os.Stderr, "weather downscale: -climate, -domain, and -out are required unless -world is set")
+		return 2
+	}
+	grid, err := climate.Read(climatePath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	da, err := erosion.ReadDomainArtifact(domainPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	var fineElevation []float64
+	switch *heightAttr {
+	case "elevation":
+		fineElevation = da.Result.Elevation
+	case "initial_elevation":
+		fineElevation = da.Domain.Elevation
+	default:
+		fmt.Fprintf(os.Stderr, "weather downscale: -height-attribute must be elevation or initial_elevation, got %q\n", *heightAttr)
+		return 2
+	}
+	ds, err := climate.Downscale(grid, climate.DownscaleSurface{
+		Positions:       da.Domain.Positions,
+		Triangles:       da.Domain.Triangles,
+		Elevation:       fineElevation,
+		RadiusKm:        da.Domain.RadiusKm,
+		SpacingKm:       da.Domain.SpacingKm,
+		HeightAttribute: *heightAttr,
+	}, climate.DownscaleOptions{
+		LapseRateKPerKm: *lapseRate,
+		BlendKm:         *blendKm,
+		OrographicGain:  *orographicGain,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if err := climate.WriteDownscaled(outPath, ds); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if *world != "" {
+		rel, err := relativeToWorld(*world, filepath.Join(outPath, "climate.json"))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "weather downscale: output must be inside the world directory: %v\n", err)
+			return 1
+		}
+		inputs := make([]string, 0, 2)
+		for _, role := range []string{worlddir.RoleClimateGrid, worlddir.RoleErosionDomain} {
+			ok, err := manifestHasRole(*world, role)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			if ok {
+				inputs = append(inputs, role)
+			}
+		}
+		if _, err := worlddir.Register(*world, worlddir.File{
+			Role:    worlddir.RoleClimateDownscaled,
+			Kind:    worlddir.KindFile,
+			Stage:   "weather",
+			Format:  worlddir.FormatClimateDownscaled,
+			Path:    rel,
+			Inputs:  inputs,
+			Command: "weather downscale",
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	fmt.Printf("downscaled climate written: nodes=%d spacing_km=%g radius_km=%g height_attribute=%s lapse_rate_k_per_km=%g blend_km=%g orographic_gain=%g global_mean_pr=%.9g land_mean_pr=%.9g dir=%s\n",
+		ds.NodeCount, ds.DomainSpacingKm, ds.DomainRadiusKm, ds.HeightAttribute,
+		ds.LapseRateKPerKm, ds.BlendKm, ds.OrographicGain,
+		ds.GlobalMeanPr, ds.LandMeanPr, outPath)
 	return 0
 }
