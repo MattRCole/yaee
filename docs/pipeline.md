@@ -57,11 +57,15 @@ When a world directory has a `climate-downscaled` role, `erosion`, `simulation`,
 and `planet-viewer` prefer it to the coarse `climate-grid`: it carries the GCM
 climate evaluated on the erosion domain's nodes with a lapse-rate temperature
 correction, wind-driven orographic precipitation, and a smooth blend to the
-coarse GCM at the shoreline. When only a `climate-grid` role is present,
-`simulation` and `planet-viewer` read the native PlaSiC grid directly instead
-of requiring a `climate-world` file: simulation applies its annual temperature
-and precipitation in memory, and the viewer applies its monthly fields so the
-Surface view works. The viewer's `-height` chooses the base attribute (such as
+coarse GCM at the shoreline. The viewer's Surface view samples its monthly
+temperature and precipitation directly from the artifact on the erosion domain
+at every tile vertex, while still applying the climate attributes to the world
+in memory. When only a `climate-grid` role is present, `simulation` and
+`planet-viewer` read the native PlaSiC grid directly instead of requiring a
+`climate-world` file: simulation applies its annual temperature and
+precipitation in memory, and the viewer applies its monthly fields to the world
+and samples them from the world samples for the Surface view. The viewer's
+`-height` chooses the base attribute (such as
 `eroded_elevation`), and the feature stack adds its modifiers on top; for a
 world directory with an `erosion-domain` role it defaults to `eroded_elevation`.
 

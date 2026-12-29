@@ -267,7 +267,7 @@ role listed here; existing single-file behavior is unchanged.
 | `erode` (input world) | `base` |
 | `weather surface`, `weather attach` (input world) | `erosion-world`, then `base` |
 | `weather downscale` | `climate-grid` and `erosion-domain` (or the `-climate` and `-domain` directories) |
-| `simulation run`, `simulation rivers`, `simulation lakes` (input world) | `climate-world`, then `erosion-world`, then `base` |
+| `simulation run`, `simulation rivers`, `simulation lakes` (input world) | `erosion-domain` when present (native nodes), otherwise `climate-world`, then `erosion-world`, then `base` |
 | `simulation` commands taking a `SIMU` artifact (`query`, `events`, `changes`, `log`, `explain`, `entities`, `beliefs`, `records`, `travel`, `tellings`, and the mutating commands) | `simulation` |
 | `planet-viewer/server` (`-in`) | world from `climate-world`, then `erosion-world`, then `base`; stack from `feature-stack` when present; native `erosion-domain`, `climate-downscaled`, and `climate-grid` are evaluated directly when present |
 
@@ -287,7 +287,7 @@ directory and manifest if needed. Existing `-out` file flags keep working, and
 | `weather run -world DIR` | `climate-monthly` at `climate/monthly` (directory) | `-data-dir` defaults to `<DIR>/climate/surface`; `-monthly-dir` defaults to `<DIR>/climate/monthly` |
 | `weather attach -world DIR` | `climate-grid` at `climate/grid/climate.json`; with `-write-world`, also `climate-world` at `climate/world.yaee` | `-monthly` defaults to `<DIR>/climate/monthly`; `-write-world` reads `-in` or the directory's `erosion-world` then `base` and writes the sample-grid world too |
 | `weather downscale -world DIR` | `climate-downscaled` at `climate/downscaled/climate.json` | Reads `climate-grid` and `erosion-domain` under `DIR`; `-climate`, `-domain`, and `-out` override the directories; `-height-attribute` is `elevation` (default) or `initial_elevation`; `-lapse-rate` defaults to 6.5 K/km, `-blend-km` to 50 km, and `-orographic-gain` to 5 |
-| `simulation run -world DIR` | `simulation` at `simulation/sim.json` | Input world is derived from the directory: `erosion-domain` over `base` when present, otherwise `climate-world`, `erosion-world`, `base`; `climate-downscaled` overrides climate attributes when present, otherwise `climate-grid` does |
+| `simulation run -world DIR` | `simulation` at `simulation/sim.json` | Input world is built directly on `erosion-domain` nodes when present, otherwise from `climate-world`, `erosion-world`, or `base`; `climate-downscaled` overrides climate attributes on those nodes when present, otherwise `climate-grid` does |
 
 When a command writes an output derived from a role in the same directory, it
 records that role in the entry's `inputs`.
@@ -596,13 +596,23 @@ Consumers:
   is its `runoff`; otherwise it falls back to `climate-grid` when present, or
   fails when not. A missing or corrupt artifact is an error.
 - **`simulation run -world DIR`**: prefers `climate-downscaled` over
-  `climate-grid`, resamples it onto the base world through the erosion domain
-  (`Domain.ResampleFieldToWorld` and `climate.ApplyDownscaledToWorld`), and
+  `climate-grid`. When an `erosion-domain` role is present, the in-memory
+  world is built directly on the domain's nodes and the downscaled fields are
+  applied directly to those same nodes with
+  `climate.ApplyDownscaledToWorld` (no resampling onto the base world); it
   writes `temperature_c`, `precipitation`, `precipitation_mm_per_year`, and
   `runoff`.
 - **`planet-viewer/server`**: prefers `climate-downscaled` over
-  `climate-grid` and applies the same attributes plus `tas_monthly` and
-  `pr_monthly` in memory.
+  `climate-grid`. When the downscaled role is present and matches the erosion
+  domain, the Surface view samples `tas_monthly` and `pr_monthly` directly from
+  the artifact on the erosion domain at every tile vertex (locating the vertex
+  once and interpolating all 12 months from the containing triangle's corners);
+  the attributes `temperature_c`, `precipitation`, `precipitation_mm_per_year`,
+  `runoff`, `tas_monthly`, and `pr_monthly` are still applied to the world in
+  memory. When no `climate-downscaled` role is present, `climate-grid` is
+  applied to the world samples and the Surface view samples those attributes as
+  before. `/meta`'s `surface.inputs` lists `tas_monthly`, `pr_monthly`, and the
+  domain hydrology attributes when present.
 
 Go API in `github.com/mattrcole/yaee/internal/climate`:
 
@@ -730,9 +740,11 @@ Consumers:
   domain surface already contains the feature modifier, so the server does not
   add the composer again on domain-served points (it adds it only on the
   pre-erosion portion of the blend). If `climate-downscaled` is present, its
-  monthly fields are applied in memory to the world; otherwise `climate-grid`
-  is used. If `-height` is not given explicitly and an `erosion-domain` role
-  exists, the server uses `eroded_elevation`.
+  monthly fields are applied in memory to the world and the Surface view
+  samples them directly on the erosion domain at every tile vertex; otherwise
+  `climate-grid` is used and the Surface view samples the world attributes.
+  If `-height` is not given explicitly and an `erosion-domain` role exists, the
+  server uses `eroded_elevation`.
 
 ## 11. Inspecting a world directory
 

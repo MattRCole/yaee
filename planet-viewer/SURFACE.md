@@ -40,6 +40,13 @@ mode, not a test convenience: when it is used, no month-to-month variation is
 inferred, and the classification is identical to a world whose months are all
 equal to the annual value.
 
+When the server loads a world directory with a `climate-downscaled` role
+whose node count and positions hash match the erosion domain, the monthly
+temperature and precipitation values come directly from that artifact on the
+erosion domain's nodes instead of from the world's `tas_monthly` and
+`pr_monthly` attributes. The server still applies the same climate attributes
+to the world in memory.
+
 The server's height attribute (`-height`, default `elevation`, normally
 `eroded_elevation`) is already required by the tile endpoint. A vertex's height
 `h`, in km, is the same `base + dz` value the tile's height block carries: the
@@ -56,9 +63,16 @@ A missing optional attribute is not an error: that class simply never occurs.
 
 ## 2. Per-vertex climate summaries
 
-All attributes are interpolated at the vertex with the same barycentric
+For a world directory with a matching `climate-downscaled` role, the server
+locates the vertex direction once on the erosion domain triangulation
+(`erosion.DomainSampler.Locate`) and interpolates all 12 months of temperature
+and precipitation from the containing triangle's corners, where the artifact
+arrays are laid out `[node*12 + month]` (January to December). Otherwise,
+attributes are interpolated at the vertex with the same barycentric
 `Env.SampleWeights` the attribute mask uses (`planet-viewer/server/classes.go`,
-`attributeMasker`). The height is the tile height.
+`attributeMasker`); for a world directory without a downscaled role, a
+`climate-grid` role's monthly fields are applied to the world samples first.
+The height is the tile height.
 
 For month `m` from 0 (January) to 11 (December):
 
@@ -249,9 +263,13 @@ When the required climate is absent:
 annual pair is present; the plain-text `/surface` error says both acceptable
 forms. When the annual fallback is in use, `inputs` contains
 `["temperature_c", "precipitation_mm_per_year"]` plus whichever optional
-hydrology attributes are present. `classes`, `ocean_stops`, and `thresholds`
-are omitted when `available` is false. `thresholds` holds the live values of
-`SurfaceParams`; the numbers in the table in section 3 are the defaults.
+hydrology attributes are present. For a world directory with a matching
+`climate-downscaled` role, `inputs` contains `tas_monthly`, `pr_monthly`, and
+whichever domain hydrology attributes are present, even though the climate
+values are sampled directly from the downscaled artifact. `classes`,
+`ocean_stops`, and `thresholds` are omitted when `available` is false.
+`thresholds` holds the live values of `SurfaceParams`; the numbers in the table
+in section 3 are the defaults.
 
 ### 5.2 `GET /surface/{z}/{x}/{y}`
 
@@ -317,7 +335,10 @@ composite colour, analogous to `/mask` for the feature/field colour.
 - Server tests: `/meta` surface shape when climate is present and absent;
   `/surface` header, byte length, row-major orientation, known pixel RGB values;
   `/surface` with missing climate returns `400`; `/tile` remains version 3 and
-  unchanged; optional hydrology absent emits no lake/river.
+  unchanged; optional hydrology absent emits no lake/river; a world directory
+  with a `climate-downscaled` role samples climate directly from the domain
+  nodes rather than the resampled world samples, and falls back to `climate-grid`
+  when the downscaled role is absent.
 - Web tests: `PSRF` decoding, surface buffer binding, base-mode selection, URL
   state fallback, and atlas class swatches. Existing node tests and Go tests
   keep passing.

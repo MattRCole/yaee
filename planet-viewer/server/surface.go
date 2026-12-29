@@ -11,6 +11,7 @@ import (
 	"github.com/mattrcole/yaee"
 	"github.com/mattrcole/yaee/erosion"
 	"github.com/mattrcole/yaee/feature-engine"
+	"github.com/mattrcole/yaee/internal/climate"
 )
 
 // The surface response layout, little endian: the same 36-byte header as a
@@ -338,14 +339,38 @@ type surfaceState struct {
 	lakeDepth    []float64
 	drainageArea []float64
 
-	// Optional native erosion-domain hydrology. When domainSampler and a
-	// field are present, they are sampled directly on the domain instead of
-	// from the world samples.
+	// Optional native erosion-domain data. When domainSampler is present,
+	// hydrology fields are sampled directly on the domain instead of from the
+	// world samples, and a downscaled climate artifact is sampled on its
+	// triangulation at each vertex.
 	domainSampler      *erosion.DomainSampler
+	domainTriangles    [][3]int32
 	domainLakeDepth    []float64
 	domainDrainageArea []float64
 
+	// downscaled, when non-nil, is a climate-downscaled artifact validated
+	// against the erosion domain. The Surface view then samples tas_monthly
+	// and pr_monthly directly from its per-node arrays at each vertex instead
+	// of from the world-sample summaries above.
+	downscaled *climate.Downscaled
+
 	params SurfaceParams
+}
+
+// useDownscaled configures the Surface view to sample climate directly from a
+// validated climate-downscaled artifact on the erosion domain.
+func (st *surfaceState) useDownscaled(ds *climate.Downscaled) {
+	if ds == nil {
+		return
+	}
+	st.downscaled = ds
+	st.available = true
+	if !containsString(st.inputs, attrTasMonthly) {
+		st.inputs = append(st.inputs, attrTasMonthly)
+	}
+	if !containsString(st.inputs, attrPrMonthly) {
+		st.inputs = append(st.inputs, attrPrMonthly)
+	}
 }
 
 // usableAttribute returns the named attribute when it is a float64 attribute
@@ -504,36 +529,88 @@ func (s surfaceSampler) sample(values []float64, components, component int) (flo
 	return v, true
 }
 
+// downscaledClimateAt locates p once on the erosion domain and interpolates
+// all 12 monthly temperature and precipitation values from the containing
+// triangle's corners of the downscaled artifact. It reports false when the
+// direction cannot be located or the artifact arrays do not cover a corner.
+func (st surfaceState) downscaledClimateAt(p [3]float64) (SurfaceClimate, bool) {
+	if st.downscaled == nil || st.domainSampler == nil {
+		return SurfaceClimate{}, false
+	}
+	if !finiteNumber(p[0]) || !finiteNumber(p[1]) || !finiteNumber(p[2]) {
+		return SurfaceClimate{}, false
+	}
+	tri, weights, ok := st.domainSampler.Locate(p)
+	if !ok || tri < 0 || tri >= len(st.domainTriangles) {
+		return SurfaceClimate{}, false
+	}
+	if weights[0] == 0 && weights[1] == 0 && weights[2] == 0 {
+		return SurfaceClimate{}, false
+	}
+	corners := st.domainTriangles[tri]
+	var tasK, prRate [12]float64
+	for k, corner := range corners {
+		if weights[k] == 0 {
+			continue
+		}
+		if corner < 0 || int(corner) >= st.downscaled.NodeCount {
+			return SurfaceClimate{}, false
+		}
+		base := int(corner) * climate.Months
+		if base < 0 || base+climate.Months > len(st.downscaled.TasMonthly) ||
+			base+climate.Months > len(st.downscaled.PrMonthly) {
+			return SurfaceClimate{}, false
+		}
+		for m := 0; m < climate.Months; m++ {
+			tasK[m] += weights[k] * st.downscaled.TasMonthly[base+m]
+			prRate[m] += weights[k] * st.downscaled.PrMonthly[base+m]
+		}
+	}
+	return summarizeMonthlyValues(tasK, prRate), true
+}
+
 // colorAt samples the climate and hydrology at p and returns the surface RGB
-// at height h. Any invalid or non-finite required climate value gives black;
-// a non-finite optional hydrology value never triggers its class.
+// at height h. Climate comes directly from the downscaled artifact when one is
+// attached, otherwise from the world-sample summaries. Any invalid or
+// non-finite required climate value gives black; a non-finite optional
+// hydrology value never triggers its class.
 func (st surfaceState) colorAt(env *fengine.Env, p [3]float64, h float64) [3]uint8 {
 	if !st.available {
 		return [3]uint8{}
 	}
-	sampler := newSurfaceSampler(env, p)
-	if !sampler.ok {
-		return [3]uint8{}
+	var sampler surfaceSampler
+	var summary SurfaceClimate
+	if st.downscaled != nil {
+		var ok bool
+		summary, ok = st.downscaledClimateAt(p)
+		if !ok {
+			return [3]uint8{}
+		}
+	} else {
+		sampler = newSurfaceSampler(env, p)
+		if !sampler.ok {
+			return [3]uint8{}
+		}
+		tAnn, ok := sampler.sample(st.tAnn, 1, 0)
+		if !ok {
+			return [3]uint8{}
+		}
+		tWarm, ok := sampler.sample(st.tWarm, 1, 0)
+		if !ok {
+			return [3]uint8{}
+		}
+		pAnn, ok := sampler.sample(st.pAnn, 1, 0)
+		if !ok {
+			return [3]uint8{}
+		}
+		tBio, ok := sampler.sample(st.tBio, 1, 0)
+		if !ok {
+			return [3]uint8{}
+		}
+		summary = SurfaceClimate{TAnn: tAnn, TWarm: tWarm, PAnn: pAnn, TBio: tBio}
 	}
-	tAnn, ok := sampler.sample(st.tAnn, 1, 0)
-	if !ok {
-		return [3]uint8{}
-	}
-	tWarm, ok := sampler.sample(st.tWarm, 1, 0)
-	if !ok {
-		return [3]uint8{}
-	}
-	pAnn, ok := sampler.sample(st.pAnn, 1, 0)
-	if !ok {
-		return [3]uint8{}
-	}
-	tBio, ok := sampler.sample(st.tBio, 1, 0)
-	if !ok {
-		return [3]uint8{}
-	}
-	climate := SurfaceClimate{TAnn: tAnn, TWarm: tWarm, PAnn: pAnn, TBio: tBio}
-	if !finiteNumber(climate.TAnn) || !finiteNumber(climate.TWarm) ||
-		!finiteNumber(climate.PAnn) || !finiteNumber(climate.TBio) {
+	if !finiteNumber(summary.TAnn) || !finiteNumber(summary.TWarm) ||
+		!finiteNumber(summary.PAnn) || !finiteNumber(summary.TBio) {
 		return [3]uint8{}
 	}
 
@@ -544,9 +621,14 @@ func (st surfaceState) colorAt(env *fengine.Env, p [3]float64, h float64) [3]uin
 			lakeDepth, hasLake = v, true
 		}
 	} else if st.lakeDepth != nil {
-		v, ok := sampler.sample(st.lakeDepth, 1, 0)
-		if ok {
-			lakeDepth, hasLake = v, true
+		if !sampler.ok {
+			sampler = newSurfaceSampler(env, p)
+		}
+		if sampler.ok {
+			v, ok := sampler.sample(st.lakeDepth, 1, 0)
+			if ok {
+				lakeDepth, hasLake = v, true
+			}
 		}
 	}
 	drainage, hasDrainage := 0.0, false
@@ -556,12 +638,17 @@ func (st surfaceState) colorAt(env *fengine.Env, p [3]float64, h float64) [3]uin
 			drainage, hasDrainage = v, true
 		}
 	} else if st.drainageArea != nil {
-		v, ok := sampler.sample(st.drainageArea, 1, 0)
-		if ok {
-			drainage, hasDrainage = v, true
+		if !sampler.ok {
+			sampler = newSurfaceSampler(env, p)
+		}
+		if sampler.ok {
+			v, ok := sampler.sample(st.drainageArea, 1, 0)
+			if ok {
+				drainage, hasDrainage = v, true
+			}
 		}
 	}
-	return st.params.Color(h, lakeDepth, hasLake, drainage, hasDrainage, climate)
+	return st.params.Color(h, lakeDepth, hasLake, drainage, hasDrainage, summary)
 }
 
 // surfacePath splits /surface/{z}/{x}/{y} into its three numbers.

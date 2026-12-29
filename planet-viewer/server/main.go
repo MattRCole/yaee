@@ -113,6 +113,9 @@ type loadedDomain struct {
 	// feature stack as its height input, so its surface already contains the
 	// composed feature modifier.
 	includesFeatures bool
+	// downscaled is the climate-downscaled artifact when the role is present
+	// and its node count and positions hash match the erosion domain.
+	downscaled *climate.Downscaled
 }
 
 // newLoadedDomain builds the sampler and field map for a decoded domain
@@ -183,9 +186,10 @@ func loadArtifactInput(path string) (fengine.Artifact, *loadedDomain, error) {
 // from a world directory. The world is the climate-world, erosion-world, or
 // base role in that order; the stack is the feature-stack role when present,
 // otherwise empty. An erosion-domain role supplies domain fields evaluated
-// directly on the domain. A climate-downscaled role is applied to the world
-// in memory when present, otherwise a climate-grid role is applied, so the
-// Surface view works without a climate-world datafile.
+// directly on the domain. A climate-downscaled role is returned on the domain
+// for direct Surface sampling and is also applied to the world in memory;
+// otherwise a climate-grid role is applied, so the Surface view works without
+// a climate-world datafile.
 func loadWorldDirArtifact(path string) (fengine.Artifact, *loadedDomain, error) {
 	worldFile, worldPath, err := worlddir.Select(path,
 		worlddir.RoleClimateWorld, worlddir.RoleErosionWorld, worlddir.RoleBase)
@@ -257,6 +261,7 @@ func loadWorldDirArtifact(path string) (fengine.Artifact, *loadedDomain, error) 
 		if ds.NodeCount != len(domain.artifact.Domain.Positions) || ds.DomainPositionsSHA256 != climate.HashPositions(domain.artifact.Domain.Positions) {
 			return fengine.Artifact{}, nil, fmt.Errorf("%s: climate-downscaled does not match the erosion domain", dsPath)
 		}
+		domain.downscaled = ds
 		world, err := yaee.Read(bytes.NewReader(worldData))
 		if err != nil {
 			return fengine.Artifact{}, nil, fmt.Errorf("%s: read world: %w", worldPath, err)
@@ -402,8 +407,14 @@ func newServerWithDomain(artifact fengine.Artifact, heightAttr string, maxLevel,
 		s.domainMask = domain.denseMask
 		s.domainIncludesFeatures = domain.includesFeatures
 		s.surface.domainSampler = domain.sampler
+		if domain.artifact != nil && domain.artifact.Domain != nil {
+			s.surface.domainTriangles = domain.artifact.Domain.Triangles
+		}
 		s.surface.domainLakeDepth = domain.fields["lake_depth"]
 		s.surface.domainDrainageArea = domain.fields["drainage_area"]
+		if domain.downscaled != nil {
+			s.surface.useDownscaled(domain.downscaled)
+		}
 		if s.surface.available {
 			if len(s.surface.domainLakeDepth) > 0 && !containsString(s.surface.inputs, attrLakeDepth) {
 				s.surface.inputs = append(s.surface.inputs, attrLakeDepth)
